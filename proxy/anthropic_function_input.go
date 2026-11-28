@@ -15,7 +15,28 @@ func (t *anthropicStreamTranslator) checkToolInputItem(id string) bool {
 	return false
 }
 
-func (t *anthropicStreamTranslator) finishFunctionToolInput(final gjson.Result) []anthropicStreamEvent {
+func validAnthropicFunctionInput(arguments string) bool {
+	return arguments == "" || gjson.Valid(arguments) && gjson.Parse(arguments).IsObject()
+}
+
+func (t *anthropicStreamTranslator) matchesTerminalTool(item gjson.Result, itemType string) bool {
+	if t.currentToolCustom != (itemType == "custom_tool_call") {
+		return false
+	}
+	if t.currentToolItemID != "" && t.currentToolItemID == item.Get("id").String() {
+		return true
+	}
+	callID := item.Get("call_id").String()
+	if callID == "" {
+		return false
+	}
+	if t.currentToolCustom {
+		return t.currentToolUseID == anthropicCustomToolID(callID, item.Get("namespace").String())
+	}
+	return t.currentToolUseID == fromCodexCallID(callID)
+}
+
+func (t *anthropicStreamTranslator) finishFunctionToolInput(final gjson.Result, truncated bool) []anthropicStreamEvent {
 	current := t.currentToolInputBuffer.String()
 	candidate := current
 	if final.Exists() {
@@ -35,7 +56,7 @@ func (t *anthropicStreamTranslator) finishFunctionToolInput(final gjson.Result) 
 		t.toolInputError = fmt.Errorf("function tool arguments do not match streamed deltas")
 		return nil
 	}
-	if candidate != "" && (!gjson.Valid(candidate) || !gjson.Parse(candidate).IsObject()) {
+	if !truncated && !validAnthropicFunctionInput(candidate) {
 		t.toolInputError = fmt.Errorf("function tool arguments must contain a valid JSON object")
 		return nil
 	}

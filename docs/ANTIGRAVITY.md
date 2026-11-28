@@ -115,6 +115,8 @@ The switch is on by default. `0`, `false`, `off`, `none`, and `no` (case-insensi
 
 Cooldown correctness is independent of this switch and always applies: the public and shared wire keys are cooled together (the Gemini-family key is added when the quota bucket is exhausted), a shared wire/family deadline is never shortened by a briefer event on the same account, and cooldowns written by another instance are honoured during selection. Entries whose candidate pool excludes Antigravity accounts (`/v1/responses/compact`, native remote compaction, the `/v1/responses` WebSocket upgrade path) never apply the weighting, even behind an Antigravity key.
 
+When Cloud Code returns HTTP 429 with `ErrorInfo.reason=QUOTA_EXHAUSTED`, the gateway passes that response directly to account selection. The scheduler uses the original reset hint for the model cooldown and can select another eligible account within the configured retry budget. This applies across Cloud Code endpoints serving the same credential.
+
 ## Per-account scheduling, auto-pause and request-count limits
 
 The Antigravity account editor exposes the same per-account scheduling fields as Codex accounts (score bias, base concurrency, scheduler priority, skip warm tier, keep concurrency on degrade, request-count limit, allowed API keys, tags). They are saved through the shared `PATCH /api/admin/accounts/:id/scheduler` endpoint.

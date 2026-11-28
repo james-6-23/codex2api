@@ -302,7 +302,14 @@ func executeAntigravityOAuthRequest(ctx context.Context, account *auth.Account, 
 				}
 				resp.Body = io.NopCloser(bytes.NewReader(body))
 				resp.ContentLength = int64(len(body))
-				if wait, retry := sameEndpointBudget.retryDelay(resp.StatusCode, body); retry {
+				quota, _ := parseAntigravityQuotaError(resp.StatusCode, body)
+				// An explicit account quota spans all Cloud Code endpoints. Pass its
+				// reset to the scheduler before another endpoint can mask the 429.
+				if resp.StatusCode == http.StatusTooManyRequests && quota.Reason == antigravityReasonQuotaExhausted {
+					discardLastRetryable()
+					return resp, nil
+				}
+				if wait, retry := sameEndpointBudget.retryDelay(quota); retry {
 					if sleepErr := antigravitySleep(ctx, wait); sleepErr == nil {
 						continue
 					}
@@ -2085,8 +2092,10 @@ func newAntigravityJSONResponseBodyAtWithThoughts(r io.ReadCloser, model string,
 	} else if status == "incomplete" {
 		response["incomplete_details"] = map[string]any{"reason": "max_output_tokens"}
 	}
-	if usage, ok := env["usageMetadata"].(map[string]any); ok {
-		response["usage"] = antigravityUsage(usage)
+	if metadata, ok := restoreAntigravityNativeGeminiUsage(env)["usageMetadata"].(map[string]any); ok {
+		if usage := antigravityUsage(metadata); usage != nil {
+			response["usage"] = usage
+		}
 	}
 	out, _ := json.Marshal(response)
 	return io.NopCloser(bytes.NewReader(out)), nil
@@ -2202,6 +2211,7 @@ type antigravitySSEBody struct {
 	sequence   int64
 	started    bool
 	terminal   bool
+	usage      geminiNativeUsage
 	// textStarted records that the assistant message item and its text part
 	// have been opened downstream, so later fragments go out as deltas.
 	textStarted bool
@@ -2281,10 +2291,14 @@ func (b *antigravitySSEBody) response(status string, output []any) map[string]an
 	if output == nil {
 		output = []any{}
 	}
-	return map[string]any{
+	response := map[string]any{
 		"id": b.responseID, "object": "response", "created_at": b.createdAt,
 		"status": status, "model": b.model, "output": output,
 	}
+	if status != "in_progress" && b.usage.reported {
+		response["usage"] = b.usage.responsesUsage()
+	}
+	return response
 }
 
 func (b *antigravitySSEBody) enqueueStart() {
@@ -2420,7 +2434,7 @@ func (b *antigravitySSEBody) closeReasoningItem() map[string]any {
 	return item
 }
 
-func (b *antigravitySSEBody) enqueueSuccess(status string, usage map[string]any) {
+func (b *antigravitySSEBody) enqueueSuccess(status string) {
 	if b.terminal {
 		return
 	}
@@ -2490,9 +2504,6 @@ func (b *antigravitySSEBody) enqueueSuccess(status string, usage map[string]any)
 	}
 	response := b.response(status, output)
 	response["output_text"] = text
-	if usage != nil {
-		response["usage"] = usage
-	}
 	eventType := "response.completed"
 	if status == "incomplete" {
 		eventType = "response.incomplete"
@@ -2533,6 +2544,9 @@ func (b *antigravitySSEBody) Read(p []byte) (int, error) {
 		}
 		if v, ok := env["response"].(map[string]any); ok {
 			env = v
+		}
+		if metadata, ok := restoreAntigravityNativeGeminiUsage(env)["usageMetadata"].(map[string]any); ok {
+			b.usage.observeDecodedMetadata(metadata)
 		}
 		if upstreamError, ok := env["error"]; ok {
 			b.enqueueUpstreamError(upstreamError)
@@ -2578,11 +2592,7 @@ func (b *antigravitySSEBody) Read(p []byte) (int, error) {
 		b.emitTextDelta(fragment)
 		b.addFunctionCalls(calls)
 		if finishReason != "" {
-			var usage map[string]any
-			if metadata, ok := env["usageMetadata"].(map[string]any); ok {
-				usage = antigravityUsage(metadata)
-			}
-			b.enqueueSuccess(finishStatus, usage)
+			b.enqueueSuccess(finishStatus)
 		}
 	}
 	return b.queue.Read(p)
@@ -2723,44 +2733,47 @@ func geminiHasUnsupportedOutput(v map[string]any) bool {
 	return false
 }
 
-func antigravityUsage(usage map[string]any) map[string]any {
-	inputTokens := antigravityUsageTokenCount(usage["promptTokenCount"])
-	outputTokens := antigravityUsageTokenCount(usage["candidatesTokenCount"])
-	reasoningTokens := antigravityUsageTokenCount(usage["thoughtsTokenCount"])
-	outputTokens += reasoningTokens
-	totalTokens := antigravityUsageTokenCount(usage["totalTokenCount"])
-	if minimum := inputTokens + outputTokens; totalTokens < minimum {
-		totalTokens = minimum
+func antigravityUsage(metadata map[string]any) map[string]any {
+	var usage geminiNativeUsage
+	usage.observeDecodedMetadata(metadata)
+	return usage.responsesUsage()
+}
+
+func (u *geminiNativeUsage) responsesUsage() map[string]any {
+	if !u.reported {
+		return nil
 	}
+	usage := u.usageInfo()
 	result := map[string]any{
-		"input_tokens":  inputTokens,
-		"output_tokens": outputTokens,
-		"total_tokens":  totalTokens,
+		"input_tokens":  int64(usage.InputTokens),
+		"output_tokens": int64(usage.OutputTokens),
+		"total_tokens":  int64(usage.TotalTokens),
 	}
-	if cached := usage["cachedContentTokenCount"]; cached != nil {
-		result["input_tokens_details"] = map[string]any{"cached_tokens": cached}
+	if u.cachedReported {
+		result["input_tokens_details"] = map[string]any{"cached_tokens": int64(usage.CachedTokens)}
 	}
-	if reasoningTokens > 0 {
-		result["output_tokens_details"] = map[string]any{"reasoning_tokens": reasoningTokens}
+	if u.thoughtsReported {
+		result["output_tokens_details"] = map[string]any{"reasoning_tokens": int64(usage.ReasoningTokens)}
 	}
 	return result
 }
 
-func antigravityUsageTokenCount(value any) int64 {
-	switch typed := value.(type) {
-	case float64:
-		return int64(typed)
-	case float32:
-		return int64(typed)
-	case int:
-		return int64(typed)
-	case int64:
-		return typed
-	case json.Number:
-		count, _ := typed.Int64()
-		return count
-	default:
-		return 0
+func (u *geminiNativeUsage) observeDecodedMetadata(metadata map[string]any) {
+	for name, value := range metadata {
+		switch count := value.(type) {
+		case float64:
+			u.observeCounter(name, int(count))
+		case float32:
+			u.observeCounter(name, int(count))
+		case int:
+			u.observeCounter(name, count)
+		case int64:
+			u.observeCounter(name, int(count))
+		case json.Number:
+			if n, err := count.Int64(); err == nil {
+				u.observeCounter(name, int(n))
+			}
+		}
 	}
 }
 func antigravityJSON(v any) string { b, _ := json.Marshal(v); return string(b) }

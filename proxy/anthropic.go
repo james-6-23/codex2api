@@ -219,6 +219,8 @@ type anthropicStreamEvent struct {
 	ContentBlock *anthropicContentBlock `json:"content_block,omitempty"`
 	Delta        *anthropicDelta        `json:"delta,omitempty"`
 	Usage        *anthropicUsage        `json:"usage,omitempty"`
+	// Partial JSON is valid in SSE deltas, but cannot be an executable tool_use in a buffered message.
+	omitTruncatedTool bool
 }
 
 type anthropicDelta struct {
@@ -1296,7 +1298,7 @@ func (t *anthropicStreamTranslator) translateEvent(eventData []byte) []anthropic
 		return t.handleToolInputDelta(eventData)
 	case "response.function_call_arguments.done":
 		if t.contentBlockOpen && t.currentBlockType == "tool_use" && !t.currentToolCustom && t.checkToolInputItem(gjson.GetBytes(eventData, "item_id").String()) {
-			return t.finishFunctionToolInput(gjson.GetBytes(eventData, "arguments"))
+			return t.finishFunctionToolInput(gjson.GetBytes(eventData, "arguments"), false)
 		}
 		return nil
 	case "response.custom_tool_call_input.done":
@@ -1590,7 +1592,7 @@ func (t *anthropicStreamTranslator) handleOutputItemDone(data []byte) []anthropi
 		if !t.checkToolInputItem(gjson.GetBytes(data, "item.id").String()) {
 			return nil
 		}
-		events := t.finishFunctionToolInput(gjson.GetBytes(data, "item.arguments"))
+		events := t.finishFunctionToolInput(gjson.GetBytes(data, "item.arguments"), false)
 		if t.toolInputError != nil {
 			return nil
 		}
@@ -1617,18 +1619,43 @@ func (t *anthropicStreamTranslator) handleCompleted(data []byte) []anthropicStre
 		events = append(events, t.handleCreated()...)
 	}
 
-	if t.contentBlockOpen && t.currentBlockType == "tool_use" && !t.currentToolCustom {
-		for _, item := range gjson.GetBytes(data, "response.output").Array() {
-			if item.Get("type").String() == "function_call" && ((t.currentToolItemID != "" && item.Get("id").String() == t.currentToolItemID) || (t.currentToolUseID != "" && fromCodexCallID(item.Get("call_id").String()) == t.currentToolUseID)) {
-				events = append(events, t.finishFunctionToolInput(item.Get("arguments"))...)
-				break
-			}
+	terminal := gjson.ParseBytes(data)
+	atLimit := isOutputTokenLimitTerminal(terminal)
+	openTool := t.contentBlockOpen && t.currentBlockType == "tool_use"
+	truncated := atLimit && openTool && !t.currentToolInputFinalized
+	var finalItem gjson.Result
+	for _, item := range terminal.Get("response.output").Array() {
+		itemType := item.Get("type").String()
+		if itemType != "function_call" && itemType != "custom_tool_call" {
+			continue
+		}
+		incompleteItem := atLimit && item.Get("status").String() != "completed"
+		if openTool && t.matchesTerminalTool(item, itemType) {
+			finalItem = item
+			truncated = incompleteItem && !t.currentToolInputFinalized
+			continue
+		}
+		arguments := item.Get("arguments")
+		if itemType == "function_call" && !incompleteItem && arguments.Exists() && (arguments.Type != gjson.String || len(arguments.Str) > responseCacheMaxEntry || !validAnthropicFunctionInput(arguments.Str)) {
+			t.toolInputError = fmt.Errorf("function tool arguments must contain a valid JSON object within the size limit")
+			return nil
 		}
 	}
-	events = append(events, t.closeCurrentBlock()...)
+	if openTool {
+		if t.currentToolCustom {
+			events = append(events, t.finishCustomToolInput(finalItem.Get("input"))...)
+		} else {
+			events = append(events, t.finishFunctionToolInput(finalItem.Get("arguments"), truncated)...)
+		}
+	}
+	closing := t.closeCurrentBlock()
 	if t.toolInputError != nil {
 		return nil
 	}
+	if truncated {
+		closing[len(closing)-1].omitTruncatedTool = true
+	}
+	events = append(events, closing...)
 
 	// 提取 usage
 	usage := gjson.GetBytes(data, "response.usage")
@@ -1645,7 +1672,7 @@ func (t *anthropicStreamTranslator) handleCompleted(data []byte) []anthropicStre
 	// 确定 stop_reason
 	stopReason := "end_turn"
 	status := gjson.GetBytes(data, "response.status").String()
-	if status == "incomplete" {
+	if atLimit || status == "incomplete" {
 		reason := gjson.GetBytes(data, "response.incomplete_details.reason").String()
 		if reason == "max_output_tokens" {
 			stopReason = "max_tokens"
@@ -1705,7 +1732,7 @@ func (t *anthropicStreamTranslator) closeCurrentBlock() []anthropicStreamEvent {
 		events = append(events, t.finishCustomToolInput(gjson.Result{})...)
 	}
 	if t.currentBlockType == "tool_use" && !t.currentToolCustom && !t.currentToolInputFinalized {
-		events = append(events, t.finishFunctionToolInput(gjson.Result{})...)
+		events = append(events, t.finishFunctionToolInput(gjson.Result{}, false)...)
 	}
 	if t.toolInputError != nil {
 		return nil
@@ -1783,6 +1810,10 @@ func (a *anthropicResponseAccumulator) apply(events []anthropicStreamEvent) {
 					merged = append(merged, fragment...)
 					a.content[*evt.Index].Input = merged
 				}
+			}
+		case "content_block_stop":
+			if evt.omitTruncatedTool && evt.Index != nil {
+				a.content[*evt.Index] = anthropicContentBlock{}
 			}
 		case "message_delta":
 			if evt.Delta != nil && evt.Delta.StopReason != nil {
@@ -2005,7 +2036,9 @@ func buildAnthropicResponseFromCompleted(completedData []byte, model string) *an
 	}
 
 	// 提取 output 数组
-	outputs := gjson.GetBytes(completedData, "response.output")
+	terminal := gjson.ParseBytes(completedData)
+	atLimit := isOutputTokenLimitTerminal(terminal)
+	outputs := terminal.Get("response.output")
 	if !outputs.Exists() || !outputs.IsArray() {
 		return resp
 	}
@@ -2061,6 +2094,9 @@ func buildAnthropicResponseFromCompleted(completedData []byte, model string) *an
 			lastBlockIsToolUse = false
 
 		case "function_call", "custom_tool_call":
+			if atLimit && item.Get("status").String() != "completed" {
+				return true
+			}
 			// function_call/custom_tool_call → tool_use block
 			callID := fromCodexCallID(item.Get("call_id").String())
 			if callID == "" {
@@ -2096,8 +2132,8 @@ func buildAnthropicResponseFromCompleted(completedData []byte, model string) *an
 
 	// 确定 stop_reason
 	status := gjson.GetBytes(completedData, "response.status").String()
-	switch status {
-	case "incomplete":
+	switch {
+	case atLimit || status == "incomplete":
 		reason := gjson.GetBytes(completedData, "response.incomplete_details.reason").String()
 		if reason == "max_output_tokens" {
 			resp.StopReason = anthropicStopReason("max_tokens")

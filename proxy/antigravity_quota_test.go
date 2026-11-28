@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/codex2api/auth"
+	"github.com/codex2api/config"
 	"github.com/codex2api/database"
 	"github.com/gin-gonic/gin"
 )
@@ -156,6 +157,83 @@ func TestAntigravityExecutorWaitsOutSubSecondRateLimitButNotQuota(t *testing.T) 
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusTooManyRequests || hits != 1 || len(*waits) != 0 {
 		t.Fatalf("status=%d hits=%d waits=%v, want the quota 429 returned without in-place retries", resp.StatusCode, hits, *waits)
+	}
+}
+
+func TestAntigravityQuotaExhaustedAcrossEndpoints(t *testing.T) {
+	const model = "gemini-3.7-flash-high"
+	for _, withSpare := range []bool{false, true} {
+		name := "return original limit"
+		if withSpare {
+			name = "switch to available account"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(antigravityOAuthEndpointModeEnv, "")
+			var quotaHits, spareHits, fallbackHits atomic.Int32
+			primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.Header.Get("Authorization") {
+				case "Bearer quota-test":
+					quotaHits.Add(1)
+					w.Header().Set("Retry-After", "290")
+					w.WriteHeader(http.StatusTooManyRequests)
+					_, _ = io.WriteString(w, antigravityQuotaExhaustedBody)
+				case "Bearer spare-test":
+					spareHits.Add(1)
+					_, _ = io.WriteString(w, `{"candidates":[{"content":{"parts":[{"text":"served by spare"}]},"finishReason":"STOP"}]}`)
+				default:
+					w.WriteHeader(http.StatusUnauthorized)
+				}
+			}))
+			defer primary.Close()
+			fallback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				fallbackHits.Add(1)
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = io.WriteString(w, `{"error":{"message":"endpoint unavailable"}}`)
+			}))
+			defer fallback.Close()
+			previous := antigravityOAuthEndpointBases
+			antigravityOAuthEndpointBases = []string{primary.URL, fallback.URL}
+			t.Cleanup(func() { antigravityOAuthEndpointBases = previous })
+
+			store := auth.NewStore(nil, nil, &database.SystemSettings{MaxConcurrency: 2})
+			defer store.Stop()
+			store.SetMaxRetries(0)
+			store.SetMaxRateLimitRetries(0)
+			exhausted := &auth.Account{
+				DBID: 7103, UpstreamType: auth.UpstreamAntigravity, AccessToken: "quota-test", AntigravityProjectID: "test-project",
+				Models: []string{"gemini-3.7-flash-tiered"}, HealthTier: auth.HealthTierHealthy, SchedulerPriority: 10,
+			}
+			store.AddAccount(exhausted)
+			if withSpare {
+				store.SetMaxRateLimitRetries(1)
+				store.AddAccount(&auth.Account{
+					DBID: 7104, UpstreamType: auth.UpstreamAntigravity, AccessToken: "spare-test", AntigravityProjectID: "another-project",
+					Models: []string{"gemini-3.7-flash-tiered"}, HealthTier: auth.HealthTierHealthy,
+				})
+			}
+			handler := NewHandler(store, nil, &config.Config{AllowAnonymousV1: true}, nil)
+			router := gin.New()
+			handler.RegisterRoutes(router)
+			request := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"model":"`+model+`","input":"hello","stream":false}`))
+			request.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, request)
+
+			if quotaHits.Load() != 1 || fallbackHits.Load() != 0 {
+				t.Fatalf("quota hits=%d, fallback hits=%d, status=%d body=%s", quotaHits.Load(), fallbackHits.Load(), rec.Code, rec.Body.String())
+			}
+			if withSpare {
+				if spareHits.Load() != 1 || rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "served by spare") {
+					t.Fatalf("spare hits=%d, status=%d body=%s", spareHits.Load(), rec.Code, rec.Body.String())
+				}
+			} else if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") != "290" || !strings.Contains(rec.Body.String(), "exhausted your capacity") {
+				t.Fatalf("status=%d Retry-After=%q body=%s", rec.Code, rec.Header().Get("Retry-After"), rec.Body.String())
+			}
+			if remaining := exhausted.ModelCooldownRemaining(model); remaining < 4*time.Minute+45*time.Second || remaining > 4*time.Minute+50*time.Second {
+				t.Fatalf("model cooldown=%v, want upstream reset of 4m50s", remaining)
+			}
+		})
 	}
 }
 

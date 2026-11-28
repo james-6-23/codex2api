@@ -3943,6 +3943,10 @@ type TokenDetails struct {
 	CachedTokens int `json:"cached_tokens,omitempty"`
 }
 
+type CompletionTokenDetails struct {
+	ReasoningTokens int `json:"reasoning_tokens"`
+}
+
 type UsageInfo struct {
 	ImageInputTokens       int `json:"image_input_tokens,omitempty"`
 	ImageOutputTokens      int `json:"image_output_tokens,omitempty"`
@@ -3959,9 +3963,10 @@ type UsageInfo struct {
 	CacheWrite5mTokens int `json:"cache_write_5m_tokens,omitempty"`
 	CacheWrite1hTokens int `json:"cache_write_1h_tokens,omitempty"`
 	// anthropicTotalApplied 标记 InputTokens 已转换为 Anthropic 总输入口径，避免重复累加。
-	anthropicTotalApplied bool
-	PromptTokensDetails   *TokenDetails `json:"prompt_tokens_details,omitempty"`
-	InputTokensDetails    *TokenDetails `json:"input_tokens_details,omitempty"`
+	anthropicTotalApplied   bool
+	PromptTokensDetails     *TokenDetails           `json:"prompt_tokens_details,omitempty"`
+	InputTokensDetails      *TokenDetails           `json:"input_tokens_details,omitempty"`
+	CompletionTokensDetails *CompletionTokenDetails `json:"completion_tokens_details,omitempty"`
 }
 
 func newUsageInfo(inputTokens, outputTokens, reasoningTokens, cachedTokens int) *UsageInfo {
@@ -4345,14 +4350,23 @@ func (st *StreamTranslator) finalizeOrdinaryToolArguments(idx int, finalArgument
 	return newToolCallDeltaChunk(st.ChunkID, st.Model, st.Created, idx, normalized[len(current):]), false
 }
 
+func isOutputTokenLimitTerminal(event gjson.Result) bool {
+	return event.Get("type").String() == "response.incomplete" &&
+		event.Get("response.incomplete_details.reason").String() == "max_output_tokens"
+}
+
 func (st *StreamTranslator) validateTerminalFunctionCalls(parsed gjson.Result) {
 	if st.invalidToolArguments != nil {
 		return
 	}
+	atLimit := isOutputTokenLimitTerminal(parsed)
 	output := parsed.Get("response.output")
 	if output.IsArray() {
 		output.ForEach(func(_, item gjson.Result) bool {
 			if item.Get("type").String() != "function_call" {
+				return true
+			}
+			if atLimit && item.Get("status").String() != "completed" {
 				return true
 			}
 			if _, valid := normalizeOrdinaryFunctionCallArguments(item.Get("arguments").String()); !valid {
@@ -4366,7 +4380,9 @@ func (st *StreamTranslator) validateTerminalFunctionCalls(parsed gjson.Result) {
 			return true
 		})
 	}
-	if st.invalidToolArguments != nil {
+	// A length stop can leave an open call midway through a JSON argument.
+	// Explicit done events already validated the calls that actually finished.
+	if st.invalidToolArguments != nil || atLimit {
 		return
 	}
 	for idx, itemType := range st.toolCallTypes {
@@ -4666,9 +4682,15 @@ func extractUsageFromResult(usage gjson.Result) *UsageInfo {
 	}
 	inputTokens := int(usage.Get("input_tokens").Int())
 	outputTokens := int(usage.Get("output_tokens").Int())
-	reasoningTokens := int(usage.Get("output_tokens_details.reasoning_tokens").Int())
+	reasoning := usage.Get("output_tokens_details.reasoning_tokens")
 	cachedTokens := int(usage.Get("input_tokens_details.cached_tokens").Int())
-	result := newUsageInfo(inputTokens, outputTokens, reasoningTokens, cachedTokens)
+	result := newUsageInfo(inputTokens, outputTokens, int(reasoning.Int()), cachedTokens)
+	if reasoning.Type == gjson.Number && reasoning.Num >= 0 {
+		result.CompletionTokensDetails = &CompletionTokenDetails{ReasoningTokens: result.ReasoningTokens}
+	}
+	if total := usage.Get("total_tokens"); total.Type == gjson.Number {
+		result.TotalTokens = max(result.TotalTokens, int(total.Int()))
+	}
 	result.ImageInputTokens = min(max(0, int(usage.Get("input_tokens_details.image_tokens").Int())), max(0, inputTokens))
 	result.ImageOutputTokens = min(max(0, int(usage.Get("output_tokens_details.image_tokens").Int())), max(0, outputTokens))
 	result.CachedImageInputTokens = min(max(0, int(usage.Get("input_tokens_details.cached_tokens_details.image_tokens").Int())), min(result.ImageInputTokens, max(0, cachedTokens)))
@@ -4683,14 +4705,15 @@ func extractUsageFromResult(usage gjson.Result) *UsageInfo {
 	return result
 }
 
-// ExtractToolCallsFromOutputValidated extracts completed tool calls and rejects
-// malformed ordinary function arguments. Custom tool input remains free-form.
+// ExtractToolCallsFromOutputValidated validates finished function calls. At a
+// token limit, Chat carries unfinished argument strings alongside finish_reason=length.
 func ExtractToolCallsFromOutputValidated(eventData []byte) ([]ToolCallResult, error) {
 	var toolCalls []ToolCallResult
 	output := gjson.GetBytes(eventData, "response.output")
 	if !output.IsArray() {
 		return nil, nil
 	}
+	atLimit := isOutputTokenLimitTerminal(jsonbody.View(eventData))
 	var validationErr error
 	output.ForEach(func(_, item gjson.Result) bool {
 		itemType := item.Get("type").String()
@@ -4702,7 +4725,7 @@ func ExtractToolCallsFromOutputValidated(eventData []byte) ([]ToolCallResult, er
 			arguments := item.Get("arguments").String()
 			if itemType == "custom_tool_call" {
 				arguments = item.Get("input").String()
-			} else {
+			} else if !atLimit || item.Get("status").String() == "completed" {
 				normalized, valid := normalizeOrdinaryFunctionCallArguments(arguments)
 				if !valid {
 					name := strings.TrimSpace(item.Get("name").String())

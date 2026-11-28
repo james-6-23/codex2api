@@ -2,14 +2,17 @@ package proxy
 
 import "github.com/tidwall/gjson"
 
-// Native Gemini usage is a cumulative snapshot, not a per-frame delta. Keep
+// Gemini usage is a cumulative snapshot, not a per-frame delta. Keep
 // only counters, and preserve fields omitted by a later usage-only tail.
 type geminiNativeUsage struct {
-	inputTokens     int
-	outputTokens    int
-	reasoningTokens int
-	cachedTokens    int
-	totalTokens     int
+	inputTokens      int
+	outputTokens     int
+	reasoningTokens  int
+	cachedTokens     int
+	totalTokens      int
+	reported         bool
+	cachedReported   bool
+	thoughtsReported bool
 }
 
 func (u *geminiNativeUsage) observe(body []byte) {
@@ -19,20 +22,31 @@ func (u *geminiNativeUsage) observe(body []byte) {
 	if !metadata.IsObject() {
 		return
 	}
-	for _, field := range []struct {
-		name  string
-		value *int
-	}{
-		{"promptTokenCount", &u.inputTokens},
-		{"candidatesTokenCount", &u.outputTokens},
-		{"thoughtsTokenCount", &u.reasoningTokens},
-		{"cachedContentTokenCount", &u.cachedTokens},
-		{"totalTokenCount", &u.totalTokens},
-	} {
-		if count := metadata.Get(field.name); count.Type == gjson.Number {
-			*field.value = max(0, int(count.Int()))
+	metadata.ForEach(func(key, count gjson.Result) bool {
+		if count.Type == gjson.Number {
+			u.observeCounter(key.String(), int(count.Int()))
 		}
+		return true
+	})
+}
+
+func (u *geminiNativeUsage) observeCounter(name string, count int) {
+	count = max(0, count)
+	switch name {
+	case "promptTokenCount":
+		u.inputTokens = count
+	case "candidatesTokenCount":
+		u.outputTokens = count
+	case "thoughtsTokenCount":
+		u.reasoningTokens, u.thoughtsReported = count, true
+	case "cachedContentTokenCount":
+		u.cachedTokens, u.cachedReported = count, true
+	case "totalTokenCount":
+		u.totalTokens = count
+	default:
+		return
 	}
+	u.reported = true
 }
 
 func (u *geminiNativeUsage) usageInfo() UsageInfo {

@@ -22,6 +22,12 @@ X-Codex2API-Strict-Compatibility: true
 
 这是一套已知有损转换门禁，**不是完整 schema 验证器或全字段无损证明**。账号映射、管理员 Payload Rules、上游模型限制和未知嵌套扩展仍可能影响最终行为。启用严格模式可能使过去被自动修复的请求改为报错，应据字段列表修正请求或改用支持该语义的上游。
 
+## 跨协议流的工具调用与用量
+
+Grok 或 OpenCode 经 Chat 上游服务 Responses 请求时，会按工具调用的索引或 ID 还原并行调用。上游以 `finish_reason=length` 结束时，Responses 发送 `response.incomplete`，原因为 `max_output_tokens`。此时工具参数可能是未闭合的 JSON，客户端应按截断结果处理。
+
+Messages 和 Antigravity 的 Gemini 流转换为 Responses 时，会按字段保留上游已经报告的累计用量。后续帧省略字段或只带空用量对象时仍保留前值。上游报告的思考 token 作为输出 token 的明细展示。
+
 ## HTTP 续链的恢复要求
 
 HTTP Responses/Compact 在处理原始 JSON 时拒绝重复的顶层 `input` 或 `previous_response_id`，返回 `400 invalid_request`，避免不同解析器选取不同值；JSON 转义后的同名键也算重复。嵌套字段和正常原生 Responses relay 的数值、父引用不受此检查改写。

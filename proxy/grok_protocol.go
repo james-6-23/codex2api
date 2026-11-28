@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -787,20 +788,26 @@ func responseEvent(eventType string, fields map[string]any) []byte {
 }
 
 type chatToResponsesReader struct {
-	source      io.ReadCloser
-	reader      *bufio.Reader
-	queue       bytes.Buffer
-	responseID  string
-	model       string
-	createdAt   int64
-	created     bool
-	terminal    bool
-	output      []chatResponseOutputRef
-	tools       map[int]*chatResponseTool
-	reasoningID string
-	messageID   string
-	text        strings.Builder
-	reasoning   strings.Builder
+	source       io.ReadCloser
+	reader       *bufio.Reader
+	queue        bytes.Buffer
+	responseID   string
+	model        string
+	createdAt    int64
+	created      bool
+	terminal     bool
+	output       []chatResponseOutputRef
+	indexedTools map[int]*chatResponseTool
+	toolsByID    map[string]*chatResponseTool
+	lastTool     *chatResponseTool
+	toolBatch    []*chatResponseTool
+	toolNames    []string
+	// Messages clients can consume only one open Anthropic tool_use block.
+	serializeTools bool
+	reasoningID    string
+	messageID      string
+	text           strings.Builder
+	reasoning      strings.Builder
 	// pendingStatus 记录已收到 finish_reason 但尚未发出的终态:include_usage 流
 	// 会在 finish chunk 之后、[DONE] 之前追加一个 choices 为空的 usage-only chunk,
 	// 终态必须等到拿到 usage(或流结束)再发,否则用量统计恒为 0。
@@ -817,24 +824,25 @@ const (
 )
 
 type chatResponseOutputRef struct {
-	kind      chatResponseOutputKind
-	toolIndex int
+	kind chatResponseOutputKind
+	tool *chatResponseTool
 }
 
 type chatResponseTool struct {
 	id              string
-	name            string
+	name            strings.Builder
+	indexed         bool
 	arguments       strings.Builder
 	outputIndex     int
 	itemAdded       bool
 	emittedArgsSize int
 }
 
-func newChatToResponsesReader(source io.ReadCloser, model string) io.ReadCloser {
+func newChatToResponsesReader(source io.ReadCloser, model string) *chatToResponsesReader {
 	return &chatToResponsesReader{
 		source: source, reader: bufio.NewReader(source),
 		responseID: "resp_" + uuid.NewString(), model: model, createdAt: time.Now().Unix(),
-		tools: make(map[int]*chatResponseTool),
+		indexedTools: make(map[int]*chatResponseTool), toolsByID: make(map[string]*chatResponseTool),
 	}
 }
 
@@ -861,22 +869,69 @@ func (r *chatToResponsesReader) ensureMessageOutput() {
 	r.output = append(r.output, chatResponseOutputRef{kind: chatResponseOutputMessage})
 }
 
-func (r *chatToResponsesReader) ensureToolOutput(index int) *chatResponseTool {
-	if tool := r.tools[index]; tool != nil {
-		return tool
+// An explicit index is authoritative, even when a later chunk repeats it
+// with conflicting metadata. Index-less providers identify calls by ID or,
+// for anonymous continuations, by their position in a parallel batch.
+func (r *chatToResponsesReader) resolveTool(delta gjson.Result, hint *chatResponseTool) *chatResponseTool {
+	index := delta.Get("index")
+	id := delta.Get("id").String()
+	var tool *chatResponseTool
+	if index.Type == gjson.Number {
+		tool = r.indexedTools[int(index.Int())]
 	}
-	tool := &chatResponseTool{outputIndex: len(r.output)}
-	r.tools[index] = tool
-	r.output = append(r.output, chatResponseOutputRef{kind: chatResponseOutputTool, toolIndex: index})
+	if tool == nil && id != "" {
+		tool = r.toolsByID[id]
+	}
+	if tool == nil && hint != nil && (id == "" || hint.id == "") && (index.Type != gjson.Number || !hint.indexed) {
+		tool = hint
+	}
+	if tool == nil {
+		tool = &chatResponseTool{outputIndex: len(r.output)}
+		r.output = append(r.output, chatResponseOutputRef{kind: chatResponseOutputTool, tool: tool})
+	}
+	if index.Type == gjson.Number {
+		r.indexedTools[int(index.Int())] = tool
+		tool.indexed = true
+	}
+	if id != "" && tool.id == "" {
+		tool.id = id
+		r.toolsByID[id] = tool
+	}
 	return tool
 }
 
+func chatBridgeToolNames(body []byte) []string {
+	var names []string
+	gjson.GetBytes(body, "tools.#.function.name").ForEach(func(_, name gjson.Result) bool {
+		if name.Type == gjson.String && name.Str != "" {
+			names = append(names, name.Str)
+		}
+		return true
+	})
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
+// Responses publishes the name exactly once on output_item.added. Wait when
+// it could still be a prefix of a declared name, even if arguments arrived
+// first. For undeclared tools the first argument delta is the usual boundary.
+func (r *chatToResponsesReader) toolNameReady(name string, hasArgumentDelta bool) bool {
+	i, exact := slices.BinarySearch(r.toolNames, name)
+	if exact {
+		i++
+	}
+	if i < len(r.toolNames) && strings.HasPrefix(r.toolNames[i], name) {
+		return false
+	}
+	return exact || hasArgumentDelta
+}
+
 func (r *chatToResponsesReader) enqueueToolProgress(tool *chatResponseTool) {
-	if tool == nil || tool.id == "" || tool.name == "" {
+	if tool.id == "" || tool.name.Len() == 0 {
 		return
 	}
 	if !tool.itemAdded {
-		r.queue.Write(responseEvent("response.output_item.added", map[string]any{"output_index": tool.outputIndex, "item": map[string]any{"id": tool.id, "type": "function_call", "call_id": tool.id, "name": tool.name, "arguments": "", "status": "in_progress"}}))
+		r.queue.Write(responseEvent("response.output_item.added", map[string]any{"output_index": tool.outputIndex, "item": map[string]any{"id": tool.id, "type": "function_call", "call_id": tool.id, "name": tool.name.String(), "arguments": "", "status": "in_progress"}}))
 		tool.itemAdded = true
 	}
 	arguments := tool.arguments.String()
@@ -891,7 +946,7 @@ func (r *chatToResponsesReader) enqueueToolProgress(tool *chatResponseTool) {
 func chatResponseToolItem(tool *chatResponseTool, status string) map[string]any {
 	return map[string]any{
 		"id": tool.id, "type": "function_call", "call_id": tool.id,
-		"name": tool.name, "arguments": tool.arguments.String(), "status": status,
+		"name": tool.name.String(), "arguments": tool.arguments.String(), "status": status,
 	}
 }
 
@@ -899,7 +954,7 @@ func (r *chatToResponsesReader) enqueueToolCompletion(tool *chatResponseTool) ma
 	if tool.id == "" {
 		tool.id = "call_" + uuid.NewString()
 	}
-	if tool.name == "" {
+	if tool.name.Len() == 0 {
 		return chatResponseToolItem(tool, "incomplete")
 	}
 	r.enqueueToolProgress(tool)
@@ -979,26 +1034,54 @@ func (r *chatToResponsesReader) translate(data []byte) {
 		r.text.WriteString(text)
 		r.queue.Write(responseEvent("response.output_text.delta", map[string]any{"delta": text, "response_id": r.responseID}))
 	}
-	choice.Get("delta.tool_calls").ForEach(func(_, tool gjson.Result) bool {
-		index := int(tool.Get("index").Int())
-		state := r.ensureToolOutput(index)
-		id := tool.Get("id").String()
-		name := tool.Get("function.name").String()
-		// Chat tool metadata normally arrives only on the first delta. Later
-		// argument-only/name-only deltas must not erase or rewrite the stable
-		// upstream call identity.
-		if state.id == "" && id != "" {
-			state.id = id
+	calls := choice.Get("delta.tool_calls").Array()
+	if len(calls) > 1 && len(r.toolBatch) == 0 {
+		// The upstream may announce each call separately and send its first
+		// parallel batch later, with only positional argument fragments.
+		for _, item := range r.output {
+			if item.tool != nil {
+				r.toolBatch = append(r.toolBatch, item.tool)
+			}
 		}
-		if state.name == "" && name != "" {
-			state.name = name
+	}
+	for pos, delta := range calls {
+		hint := r.lastTool
+		if len(calls) > 1 {
+			hint = nil
+			if pos < len(r.toolBatch) {
+				hint = r.toolBatch[pos]
+			}
 		}
-		if delta := tool.Get("function.arguments").String(); delta != "" {
-			state.arguments.WriteString(delta)
+		tool := r.resolveTool(delta, hint)
+		r.lastTool = tool
+		if len(calls) > 1 {
+			if pos < len(r.toolBatch) {
+				r.toolBatch[pos] = tool
+			} else {
+				r.toolBatch = append(r.toolBatch, tool)
+			}
 		}
-		r.enqueueToolProgress(state)
-		return true
-	})
+		id, name := delta.Get("id").String(), delta.Get("function.name").String()
+		if id != "" && name == tool.name.String() && r.toolNameReady(name, true) {
+			// Some providers repeat the full ID and name on argument chunks.
+			name = ""
+		}
+		if !tool.itemAdded && (id == "" || id == tool.id) && name != "" {
+			if tool.name.Len() > maxSSEEventBytes-len(name) {
+				response := r.response("failed")
+				response["error"] = map[string]any{"code": ErrorCodeUpstreamError, "message": "upstream tool name exceeded the SSE event limit"}
+				r.queue.Write(responseEvent("response.failed", map[string]any{"response": response}))
+				r.terminal = true
+				return
+			}
+			tool.name.WriteString(name)
+		}
+		arguments := delta.Get("function.arguments").String()
+		tool.arguments.WriteString(arguments)
+		if !r.serializeTools && (tool.itemAdded || r.toolNameReady(tool.name.String(), arguments != "")) {
+			r.enqueueToolProgress(tool)
+		}
+	}
 	finish := choice.Get("finish_reason").String()
 	if finish == "" {
 		return
@@ -1051,10 +1134,7 @@ func (r *chatToResponsesReader) emitChatTerminal(status string) {
 				output = append(output, map[string]any{"id": r.messageID, "type": "message", "role": "assistant", "status": "completed", "content": []any{map[string]any{"type": "output_text", "text": r.text.String(), "annotations": []any{}}}})
 			}
 		case chatResponseOutputTool:
-			tool := r.tools[item.toolIndex]
-			if tool == nil {
-				continue
-			}
+			tool := item.tool
 			if status == "completed" {
 				output = append(output, r.enqueueToolCompletion(tool))
 				continue
@@ -1062,21 +1142,22 @@ func (r *chatToResponsesReader) emitChatTerminal(status string) {
 			if tool.id == "" {
 				tool.id = "call_" + uuid.NewString()
 			}
+			if status == "incomplete" && !r.serializeTools {
+				r.enqueueToolProgress(tool)
+			}
 			output = append(output, chatResponseToolItem(tool, "incomplete"))
 		}
 	}
 	response := r.response(status)
 	response["output"] = output
 	response["usage"] = usage
-	if status == "completed" || status == "incomplete" {
-		if status == "incomplete" {
-			response["incomplete_details"] = map[string]any{"reason": "max_output_tokens"}
-		}
-		r.queue.Write(responseEvent("response.completed", map[string]any{"response": response}))
-	} else {
+	switch status {
+	case "incomplete":
+		response["incomplete_details"] = map[string]any{"reason": "max_output_tokens"}
+	case "failed":
 		response["error"] = map[string]any{"code": "content_filter", "message": "upstream content filter stopped the response"}
-		r.queue.Write(responseEvent("response.failed", map[string]any{"response": response}))
 	}
+	r.queue.Write(responseEvent("response."+status, map[string]any{"response": response}))
 	r.terminal = true
 	r.pendingStatus = ""
 }
@@ -1207,9 +1288,31 @@ func newMessagesToResponsesReader(source io.ReadCloser, model string) io.ReadClo
 }
 
 func (r *messagesToResponsesReader) response(status string) map[string]any {
-	return map[string]any{
+	response := map[string]any{
 		"id": r.responseID, "object": "response", "created_at": r.createdAt,
 		"status": status, "model": r.model,
+	}
+	if status == "in_progress" || (status == "failed" && len(r.usage) == 0) {
+		return response
+	}
+	input, output := r.usage["input_tokens"], r.usage["output_tokens"]
+	usage := map[string]any{
+		"input_tokens": input, "output_tokens": output, "total_tokens": input + output,
+		"input_tokens_details": map[string]any{"cached_tokens": r.usage["cache_read_input_tokens"]},
+	}
+	if thinking, reported := r.usage["output_tokens_details.thinking_tokens"]; reported {
+		usage["output_tokens_details"] = map[string]any{"reasoning_tokens": min(thinking, output)}
+	}
+	response["usage"] = usage
+	return response
+}
+
+// Messages reports cumulative counters. A later delta may omit any of them.
+func (r *messagesToResponsesReader) observeUsage(usage gjson.Result) {
+	for _, field := range [...]string{"input_tokens", "output_tokens", "cache_read_input_tokens", "output_tokens_details.thinking_tokens"} {
+		if value := usage.Get(field); value.Type == gjson.Number && value.Num >= 0 {
+			r.usage[field] = value.Int()
+		}
 	}
 }
 
@@ -1531,8 +1634,7 @@ func (r *messagesToResponsesReader) translate(data []byte) {
 		if model := event.Get("message.model").String(); model != "" {
 			r.model = model
 		}
-		r.usage["input_tokens"] = event.Get("message.usage.input_tokens").Int()
-		r.usage["cached_tokens"] = event.Get("message.usage.cache_read_input_tokens").Int()
+		r.observeUsage(event.Get("message.usage"))
 		r.queue.Write(responseEvent("response.created", map[string]any{"response": r.response("in_progress")}))
 	case "content_block_start":
 		index := int(event.Get("index").Int())
@@ -1637,10 +1739,7 @@ func (r *messagesToResponsesReader) translate(data []byte) {
 			r.enqueueToolCompletion(block)
 		}
 	case "message_delta":
-		r.usage["output_tokens"] = event.Get("usage.output_tokens").Int()
-		if value := event.Get("usage.input_tokens"); value.Exists() {
-			r.usage["input_tokens"] = value.Int()
-		}
+		r.observeUsage(event.Get("usage"))
 		stop := event.Get("delta.stop_reason").String()
 		if stop == "" {
 			return
@@ -1679,7 +1778,6 @@ func (r *messagesToResponsesReader) translate(data []byte) {
 				}
 			}
 		}
-		usage := map[string]any{"input_tokens": r.usage["input_tokens"], "output_tokens": r.usage["output_tokens"], "total_tokens": r.usage["input_tokens"] + r.usage["output_tokens"], "input_tokens_details": map[string]any{"cached_tokens": r.usage["cached_tokens"]}}
 		output := make([]any, 0, len(r.output))
 		for _, block := range r.output {
 			if block == nil {
@@ -1695,7 +1793,6 @@ func (r *messagesToResponsesReader) translate(data []byte) {
 		}
 		response := r.response(status)
 		response["output"] = output
-		response["usage"] = usage
 		if status == "incomplete" {
 			response["incomplete_details"] = map[string]any{"reason": "max_output_tokens"}
 		}
@@ -1733,7 +1830,7 @@ func (r *messagesToResponsesReader) Read(p []byte) (int, error) {
 
 func (r *messagesToResponsesReader) Close() error { return r.source.Close() }
 
-func adaptGrokProtocolResponse(resp *http.Response, protocol GrokProtocol, model string, upstreamStreaming bool) {
+func adaptGrokProtocolResponse(resp *http.Response, inbound, protocol GrokProtocol, model string, upstreamStreaming bool, upstreamBody []byte) {
 	if resp == nil || resp.Body == nil || resp.StatusCode < 200 || resp.StatusCode >= 300 || protocol == GrokProtocolResponses {
 		return
 	}
@@ -1745,7 +1842,10 @@ func adaptGrokProtocolResponse(resp *http.Response, protocol GrokProtocol, model
 	}
 	switch protocol {
 	case GrokProtocolChatCompletions:
-		resp.Body = newChatToResponsesReader(resp.Body, model)
+		reader := newChatToResponsesReader(resp.Body, model)
+		reader.toolNames = chatBridgeToolNames(upstreamBody)
+		reader.serializeTools = auth.NormalizeGrokProtocol(string(inbound)) == GrokProtocolMessages
+		resp.Body = reader
 	case GrokProtocolMessages:
 		resp.Body = newMessagesToResponsesReader(resp.Body, model)
 	}
@@ -2170,7 +2270,7 @@ func ExecuteGrokProtocolRequest(ctx context.Context, account *auth.Account, inbo
 	// concrete handler streams/copies it directly; converted routes continue to
 	// project through canonical Responses SSE for the existing translators.
 	if !isGrokNativeRouteResponse(resp) {
-		adaptGrokProtocolResponse(resp, route.Protocol, model, grokProtocolBodyStream(preflight.Body))
+		adaptGrokProtocolResponse(resp, inbound, route.Protocol, model, grokProtocolBodyStream(preflight.Body), preflight.Body)
 	}
 	if len(preflight.Aliases) > 0 && resp.Body != nil {
 		streaming := strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "event-stream")

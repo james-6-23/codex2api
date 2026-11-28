@@ -431,7 +431,7 @@ func ExecuteOpenCodeProtocolRequest(ctx context.Context, account *auth.Account, 
 		}
 		resp.Header.Set(grokNativeRouteHeader, "1")
 	} else {
-		adaptGrokProtocolResponse(resp, route.Protocol, route.Model, upstreamStream)
+		adaptGrokProtocolResponse(resp, inbound, route.Protocol, route.Model, upstreamStream, outboundBody)
 	}
 	return resp, nil
 }

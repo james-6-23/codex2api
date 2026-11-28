@@ -230,12 +230,8 @@ type antigravitySameEndpointRetryBudget struct {
 
 // retryDelay reports whether a retryable Cloud Code failure should be waited
 // out on the same endpoint and account, and for how long.
-func (b *antigravitySameEndpointRetryBudget) retryDelay(statusCode int, body []byte) (time.Duration, bool) {
+func (b *antigravitySameEndpointRetryBudget) retryDelay(quota antigravityQuotaError) (time.Duration, bool) {
 	if b == nil {
-		return 0, false
-	}
-	quota, ok := parseAntigravityQuotaError(statusCode, body)
-	if !ok {
 		return 0, false
 	}
 	switch quota.Kind {

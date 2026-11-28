@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -3426,6 +3427,31 @@ func TestStreamTranslatorRejectsMalformedFunctionArgumentsBeforeSuccess(t *testi
 	}
 	if !gjson.GetBytes(result.Chunk, "error").Exists() || st.ToolArgumentsError() == nil {
 		t.Fatalf("malformed call should produce an explicit protocol error: %s", result.Chunk)
+	}
+}
+
+func TestChatTranslationKeepsPartialArgumentsAtOutputLimit(t *testing.T) {
+	const prefix = `{"query":`
+	st := NewStreamTranslator("chatcmpl-test", "model", 0)
+	st.Translate([]byte(`{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"search"}}`))
+	st.Translate([]byte(`{"type":"response.function_call_arguments.delta","output_index":0,"delta":"{\"query\":"}`))
+	terminal := []byte(`{"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":8,"output_tokens":3},"output":[{"type":"function_call","status":"incomplete","id":"fc_1","call_id":"call_1","name":"search","arguments":"{\"query\":"}]}}`)
+	result := st.TranslateParsedResult(gjson.ParseBytes(terminal))
+	if result.Failed || !result.Terminal || gjson.GetBytes(result.Chunk, "choices.0.finish_reason").String() != "length" || gjson.GetBytes(result.Chunk, "usage.completion_tokens").Int() != 3 {
+		t.Errorf("streamed truncation = %s, failed=%v, terminal=%v", result.Chunk, result.Failed, result.Terminal)
+	}
+	calls, err := ExtractToolCallsFromOutputValidated(terminal)
+	if err != nil || len(calls) != 1 || calls[0].Arguments != prefix {
+		t.Errorf("buffered truncation = %#v, %v", calls, err)
+	}
+
+	// The same response can also contain earlier calls which finished normally.
+	completedItem := bytes.Replace(terminal, []byte(`"status":"incomplete","id":"fc_1"`), []byte(`"status":"completed","id":"fc_1"`), 1)
+	if !NewStreamTranslator("id", "model", 0).TranslateParsedResult(gjson.ParseBytes(completedItem)).Failed {
+		t.Error("streamed truncation accepted malformed arguments on a completed call")
+	}
+	if _, err := ExtractToolCallsFromOutputValidated(completedItem); err == nil {
+		t.Error("buffered truncation accepted malformed arguments on a completed call")
 	}
 }
 
