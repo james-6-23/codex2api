@@ -8,7 +8,6 @@ import {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router-dom";
 import { api } from "../api";
 import APIKeyConcurrencyBadge, { useAPIKeyConcurrency } from "../components/APIKeyConcurrencyBadge";
 import KeyUsageAccountPermissions from "../components/KeyUsageAccountPermissions";
@@ -22,10 +21,18 @@ import ChannelLogo from "../components/ChannelLogo";
 import PageHeader from "../components/PageHeader";
 import { SegmentedTabs } from "../components/SegmentedTabs";
 import StateShell from "../components/StateShell";
-import StatCard from "../components/StatCard";
+import { GlideMenu, ValuePill } from "@/components/ui/beautiful";
+import APIKeyPortalsTab from "./api-keys/APIKeyPortalsTab";
+import {
+  APIKeyPromptPolicyChip,
+  KeyScopeBudgetChip,
+  WindowCostPills,
+} from "./api-keys/APIKeyPolicyChips";
+import "./api-keys.css";
 import { useConfirmDialog } from "../hooks/useConfirmDialog";
 import { useDataLoader } from "../hooks/useDataLoader";
 import { useToast } from "../hooks/useToast";
+import { useVisibleChannels } from "../visibleChannels";
 import type {
   AccountGroup,
   APIKeyLimits,
@@ -36,7 +43,6 @@ import type {
   APIKeyScopeCumulativeUsage,
   APIKeyScopeSummaryItem,
   APIKeyRow,
-  APIKeyWindowUsage,
   PromptFilterNewAPIBinding,
   SystemSettings,
 } from "../types";
@@ -56,6 +62,15 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select, type SelectOption } from "@/components/ui/select";
+import {
+  Sheet,
+  SheetBody,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
 import {
   Table,
@@ -67,15 +82,14 @@ import {
 } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import {
+  Activity,
+  BarChart3,
   Check,
-  ClipboardCheck,
   Copy,
   CalendarClock,
   CircleDollarSign,
-  ChevronDown,
   Eye,
   EyeOff,
-  ExternalLink,
   ArrowUpDown,
   Gauge,
   KeyRound,
@@ -91,12 +105,14 @@ import {
   SlidersHorizontal,
   Waypoints,
   Trash2,
+  X,
   XCircle,
 } from "lucide-react";
 
 type ExpireMode = "never" | "7" | "30" | "90" | "custom";
 type TokenLimitUnit = "token" | "k" | "m" | "b";
 type StatusFilter = "all" | "active" | "expired" | "quota_exhausted" | "expiring_soon" | "disabled";
+type ChannelFilter = "all" | UpstreamChannel;
 type APIKeyStatus = "active" | "expired" | "quota_exhausted" | "disabled";
 type SortMode = "created_desc" | "last_used_desc" | "quota_usage_desc" | "name_asc";
 
@@ -306,11 +322,13 @@ export default function APIKeys() {
   const [createdRevealAck, setCreatedRevealAck] = useState(false);
   const [visibleKeys, setVisibleKeys] = useState<Set<number>>(new Set());
   const revealTimers = useRef<Map<number, number>>(new Map());
-  const [activeTab, setActiveTab] = useState<"keys" | "token-usage">("keys");
+  const [copiedToken, setCopiedToken] = useState<string | null>(null);
+  const copyFeedbackTimer = useRef<number | null>(null);
+  const [activeTab, setActiveTab] = useState<"keys" | "token-usage" | "portals">("keys");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [channelFilter, setChannelFilter] = useState<ChannelFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [sortMode, setSortMode] = useState<SortMode>("created_desc");
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [deletingIds, setDeletingIds] = useState<Set<number>>(new Set());
   const [editingKey, setEditingKey] = useState<APIKeyRow | null>(null);
@@ -324,7 +342,7 @@ export default function APIKeys() {
     Record<string, APIKeyScopeSummaryItem[]>
   >({});
   const [editForm, setEditForm] = useState<EditKeyFormState>(initialEditForm);
-  const [editTab, setEditTab] = useState<"basic" | "limits">("basic");
+  const [editTab, setEditTab] = useState<"basic" | "limits" | "permissions">("basic");
   const [editDirty, setEditDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [resettingAll, setResettingAll] = useState(false);
@@ -338,6 +356,17 @@ export default function APIKeys() {
   const [refreshing, setRefreshing] = useState(false);
   const { showToast } = useToast();
   const { confirm, confirmDialog } = useConfirmDialog();
+  const { channels: visibleChannels, isChannelVisible } = useVisibleChannels();
+
+  useEffect(() => {
+    if (
+      channelFilter !== "all" &&
+      channelFilter !== "auto" &&
+      !isChannelVisible(channelFilter)
+    ) {
+      setChannelFilter("all");
+    }
+  }, [channelFilter, isChannelVisible]);
 
   useEffect(() => {
     let cancelled = false;
@@ -363,6 +392,9 @@ export default function APIKeys() {
     return () => {
       revealTimers.current.forEach((timer) => window.clearTimeout(timer));
       revealTimers.current.clear();
+      if (copyFeedbackTimer.current) {
+        window.clearTimeout(copyFeedbackTimer.current);
+      }
     };
   }, []);
 
@@ -564,6 +596,20 @@ export default function APIKeys() {
     return counts;
   }, [keys]);
 
+  const activeConcurrencyTotal = useMemo(
+    () =>
+      Object.values(concurrency ?? {}).reduce(
+        (sum, count) => sum + (Number.isFinite(count) && count > 0 ? count : 0),
+        0,
+      ),
+    [concurrency],
+  );
+
+  const enabledPortalsCount =
+    Number(publicUsagePageEnabled) +
+    Number(publicImageStudioPageEnabled) +
+    Number(publicAccountPortalPageEnabled);
+
   const filteredKeys = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const now = Date.now();
@@ -579,6 +625,10 @@ export default function APIKeys() {
         const expiresAt = new Date(keyRow.expires_at).getTime();
         if (!(expiresAt > now && expiresAt - now <= EXPIRING_SOON_MS))
           return false;
+      }
+      if (channelFilter !== "all") {
+        const keyChannel = keyRow.limits?.upstream_channel || "auto";
+        if (keyChannel !== channelFilter) return false;
       }
       if (!q) return true;
       const haystack = [
@@ -630,7 +680,28 @@ export default function APIKeys() {
       }
     });
     return sorted;
-  }, [keys, searchQuery, sortMode, statusFilter]);
+  }, [channelFilter, keys, searchQuery, sortMode, statusFilter]);
+
+  const channelFilterOptions = useMemo<SelectOption[]>(() => {
+    const channelLabels: Record<Exclude<UpstreamChannel, "auto">, string> = {
+      codex: t("apiKeys.limits.upstreamChannelCodex"),
+      grok: t("apiKeys.limits.upstreamChannelGrok"),
+      antigravity: t("apiKeys.limits.upstreamChannelAntigravity"),
+      claude: t("apiKeys.limits.upstreamChannelClaude"),
+      kiro: t("apiKeys.limits.upstreamChannelKiro"),
+      opencode: t("apiKeys.limits.upstreamChannelOpenCode", {
+        defaultValue: "OpenCode",
+      }),
+    };
+    return [
+      { label: t("apiKeys.channelFilterAll"), value: "all" },
+      { label: t("apiKeys.limits.upstreamChannelAutoTab"), value: "auto" },
+      ...visibleChannels.map((ch) => ({
+        label: channelLabels[ch] ?? ch,
+        value: ch,
+      })),
+    ];
+  }, [t, visibleChannels]);
 
   const sortOptions = useMemo(
     () => [
@@ -807,6 +878,7 @@ export default function APIKeys() {
       setCreateForm(initialCreateForm);
       setCreateDialogOpen(false);
       setStatusFilter("all");
+      setChannelFilter("all");
       setSearchQuery("");
       setActiveTab("keys");
       showToast(t("apiKeys.keyCreateSuccess"));
@@ -1042,10 +1114,21 @@ export default function APIKeys() {
     }
   };
 
-  const handleCopy = async (text: string) => {
+  const handleCopy = async (text: string, token?: string) => {
+    const markCopied = () => {
+      if (!token) return;
+      if (copyFeedbackTimer.current) {
+        window.clearTimeout(copyFeedbackTimer.current);
+      }
+      setCopiedToken(token);
+      copyFeedbackTimer.current = window.setTimeout(() => {
+        setCopiedToken((current) => (current === token ? null : current));
+      }, 1500);
+    };
     try {
       if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(text);
+        markCopied();
         showToast(t("common.copied"));
         return;
       }
@@ -1063,6 +1146,7 @@ export default function APIKeys() {
       document.body.removeChild(textarea);
 
       if (!copied) throw new Error("copy failed");
+      markCopied();
       showToast(t("common.copied"));
     } catch {
       showToast(t("common.copyFailed"), "error");
@@ -1293,6 +1377,17 @@ export default function APIKeys() {
     return <APIKeysSkeleton />;
   }
 
+  const issueKeysCount = statusCounts.expired + statusCounts.quota_exhausted;
+  const metricRatio = (count: number) =>
+    statusCounts.all > 0 ? Math.round((count / statusCounts.all) * 100) : 0;
+  const liveEditingKey = editingKey
+    ? keys.find((item) => item.id === editingKey.id) ?? editingKey
+    : null;
+  const hasActiveFilters =
+    statusFilter !== "all" ||
+    channelFilter !== "all" ||
+    searchQuery.trim().length > 0;
+
   return (
     <StateShell
       variant="page"
@@ -1303,7 +1398,7 @@ export default function APIKeys() {
       loadingDescription={t("apiKeys.loadingDesc")}
       errorTitle={t("apiKeys.errorTitle")}
     >
-      <>
+      <div className="api-keys-page space-y-5">
         <PageHeader
           title={t("apiKeys.title")}
           description={t("apiKeys.description")}
@@ -1312,17 +1407,15 @@ export default function APIKeys() {
             refreshing ? t("common.loading") : t("common.refresh")
           }
           actionMeta={
-            <span className="inline-flex items-center gap-1.5">
-              <span
-                className={cn(
-                  "size-1.5 rounded-full",
-                  keys.length > 0 ? "bg-[hsl(var(--success))]" : "bg-[hsl(var(--warning))]",
-                )}
-              />
+            <ValuePill
+              tone={keys.length > 0 ? "success" : "warning"}
+              dot
+              pulse={keys.length > 0}
+            >
               {keys.length > 0
                 ? t("apiKeys.authEnabledDesc")
                 : t("apiKeys.authDisabledDesc")}
-            </span>
+            </ValuePill>
           }
           actions={
             <>
@@ -1351,207 +1444,375 @@ export default function APIKeys() {
           }
         />
 
-        <div className="mb-4 grid grid-cols-2 gap-3 xl:grid-cols-4">
-          <button
-            type="button"
-            className="text-left"
-            onClick={() => {
-              setStatusFilter("all");
-              setActiveTab("keys");
-            }}
-          >
-            <StatCard
-              icon={<KeyRound className="size-[18px]" />}
-              iconClass="purple"
-              label={t("apiKeys.totalKeys")}
-              value={statusCounts.all}
-              sub={
-                keys.length > 0
-                  ? t("apiKeys.totalKeysDesc")
-                  : t("apiKeys.noKeysShort")
-              }
-              className={cn(
-                "h-full cursor-pointer",
-                statusFilter === "all" && "ring-2 ring-primary/30",
-              )}
-            />
-          </button>
-          <button
-            type="button"
-            className="text-left"
-            onClick={() => {
-              setStatusFilter("active");
-              setActiveTab("keys");
-            }}
-          >
-            <StatCard
-              icon={<ShieldCheck className="size-[18px]" />}
-              iconClass="green"
-              label={t("apiKeys.status.active")}
-              value={statusCounts.active}
-              sub={t("apiKeys.filterActiveDesc")}
-              className={cn(
-                "h-full cursor-pointer",
-                statusFilter === "active" && "ring-2 ring-primary/30",
-              )}
-            />
-          </button>
-          <button
-            type="button"
-            className="text-left"
-            onClick={() => {
-              setStatusFilter("expiring_soon");
-              setActiveTab("keys");
-            }}
-          >
-            <StatCard
-              icon={<CalendarClock className="size-[18px]" />}
-              iconClass="amber"
-              label={t("apiKeys.status.expiring_soon")}
-              value={statusCounts.expiring_soon}
-              sub={t("apiKeys.filterExpiringDesc")}
-              className={cn(
-                "h-full cursor-pointer",
-                statusFilter === "expiring_soon" && "ring-2 ring-primary/30",
-              )}
-            />
-          </button>
-          <button
-            type="button"
-            className="text-left"
-            onClick={() => {
-              setStatusFilter(
-                statusCounts.quota_exhausted > 0
-                  ? "quota_exhausted"
-                  : "expired",
-              );
-              setActiveTab("keys");
-            }}
-          >
-            <StatCard
-              icon={<XCircle className="size-[18px]" />}
-              iconClass="red"
-              label={t("apiKeys.filterIssues")}
-              value={statusCounts.expired + statusCounts.quota_exhausted}
-              sub={t("apiKeys.filterIssuesDesc", {
-                expired: statusCounts.expired,
-                exhausted: statusCounts.quota_exhausted,
-              })}
-              className={cn(
-                "h-full cursor-pointer",
-                (statusFilter === "expired" ||
-                  statusFilter === "quota_exhausted") &&
-                  "ring-2 ring-primary/30",
-              )}
-            />
-          </button>
+        <div className="ak-view-bar">
+          <SegmentedTabs
+            size="sm"
+            className="w-full sm:w-auto sm:min-w-[420px]"
+            tabs={[
+              {
+                value: "keys",
+                label: (
+                  <span className="inline-flex items-center gap-1.5">
+                    <KeyRound className="size-3.5" />
+                    <span>{t("apiKeys.tabKeys")}</span>
+                    <span className="rounded-md bg-muted/80 px-1.5 py-px font-mono text-[10px] font-semibold tabular-nums text-muted-foreground">
+                      {keys.length}
+                    </span>
+                  </span>
+                ),
+              },
+              {
+                value: "token-usage",
+                label: (
+                  <span className="inline-flex items-center gap-1.5">
+                    <BarChart3 className="size-3.5" />
+                    <span>{t("apiKeys.tabTokenUsage")}</span>
+                  </span>
+                ),
+              },
+              {
+                value: "portals",
+                label: (
+                  <span className="inline-flex items-center gap-1.5">
+                    <LockKeyhole className="size-3.5" />
+                    <span>{t("apiKeys.tabPortals")}</span>
+                    <span className="rounded-md bg-muted/80 px-1.5 py-px font-mono text-[10px] font-semibold tabular-nums text-muted-foreground">
+                      {enabledPortalsCount}/3
+                    </span>
+                  </span>
+                ),
+              },
+            ]}
+            value={activeTab}
+            onValueChange={(value) =>
+              setActiveTab(value as "keys" | "token-usage" | "portals")
+            }
+          />
+          {activeTab === "keys" ? (
+            <div className="flex flex-wrap items-center gap-2">
+              {activeConcurrencyTotal > 0 ? (
+                <ValuePill tone="primary" dot pulse>
+                  <span className="inline-flex items-center gap-1 font-mono tabular-nums">
+                    <Activity className="size-3" />
+                    {activeConcurrencyTotal}{" "}
+                    {t("apiKeys.limits.concurrencySuffix")}
+                  </span>
+                </ValuePill>
+              ) : null}
+              <ValuePill tone="neutral">
+                <span className="inline-flex items-center gap-1.5 font-mono tabular-nums">
+                  {refreshing ? (
+                    <Loader2 className="size-3 animate-spin" />
+                  ) : null}
+                  {t("apiKeys.showingCount", {
+                    shown: filteredKeys.length,
+                    total: keys.length,
+                  })}
+                </span>
+              </ValuePill>
+            </div>
+          ) : null}
         </div>
 
         <div className="space-y-4">
-          <SegmentedTabs
-            size="sm"
-            className="w-full max-w-[320px]"
-            tabs={[
-              { value: "keys", label: t("apiKeys.tabKeys") },
-              { value: "token-usage", label: t("apiKeys.tabTokenUsage") },
-            ]}
-            value={activeTab}
-            onValueChange={(value) => setActiveTab(value as "keys" | "token-usage")}
-          />
-
           {activeTab === "keys" && (
             <>
-              <div className="toolbar-surface flex flex-col gap-2.5">
-                <div className="flex items-center gap-1.5 overflow-x-auto [-mx-3] [px-3] [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                  <span className="shrink-0 whitespace-nowrap text-[12px] font-semibold text-foreground">
-                    {t("apiKeys.filter")}
+              <div className="ak-metrics">
+                <button
+                  type="button"
+                  className="ak-metric-card"
+                  data-tone="primary"
+                  data-active={statusFilter === "all"}
+                  onClick={() => setStatusFilter("all")}
+                >
+                  <span className="ak-metric-top">
+                    <span className="ak-metric-icon" aria-hidden="true">
+                      <KeyRound className="size-4" />
+                    </span>
+                    <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                      {statusCounts.all > 0 ? "100%" : "0%"}
+                    </span>
                   </span>
-                  {(
-                    [
-                      ["all", t("common.all"), statusCounts.all],
-                      [
-                        "active",
-                        t("apiKeys.status.active"),
-                        statusCounts.active,
-                      ],
-                      [
-                        "expiring_soon",
-                        t("apiKeys.status.expiring_soon"),
-                        statusCounts.expiring_soon,
-                      ],
-                      [
-                        "expired",
-                        t("apiKeys.status.expired"),
-                        statusCounts.expired,
-                      ],
-                      [
-                        "quota_exhausted",
-                        t("apiKeys.status.quota_exhausted"),
-                        statusCounts.quota_exhausted,
-                      ],
-                      [
-                        "disabled",
-                        t("apiKeys.status.disabled"),
-                        statusCounts.disabled,
-                      ],
-                    ] as const
-                  ).map(([key, label, count]) => (
-                    <button
-                      key={key}
-                      type="button"
-                      onClick={() => setStatusFilter(key)}
-                      className={cn(
-                        "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-[12px] font-semibold transition-all duration-150",
-                        statusFilter === key
-                          ? "bg-primary text-primary-foreground shadow-2xs ring-1 ring-primary/20 scale-[1.02]"
-                          : "bg-muted/50 text-muted-foreground hover:bg-muted hover:text-foreground",
-                      )}
-                    >
-                      <span>{label}</span>
-                      <span className={cn(
-                        "rounded-full px-1.5 py-0.2 text-[10px] font-mono tabular-nums font-bold",
-                        statusFilter === key
-                          ? "bg-primary-foreground/20 text-primary-foreground"
-                          : "bg-muted/80 text-muted-foreground",
-                      )}>
-                        {count}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-2">
-                  <div className="relative w-full min-w-0 flex-1 sm:max-w-sm">
-                    <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                  <div>
+                    <div className="ak-metric-value">{statusCounts.all}</div>
+                    <div className="ak-metric-label">
+                      {t("apiKeys.totalKeys")}
+                    </div>
+                    <div className="ak-metric-sub">
+                      {keys.length > 0
+                        ? t("apiKeys.totalKeysDesc")
+                        : t("apiKeys.noKeysShort")}
+                    </div>
+                  </div>
+                  <span className="ak-metric-bar" aria-hidden="true">
+                    <i
+                      style={{ width: statusCounts.all > 0 ? "100%" : "0%" }}
+                    />
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  className="ak-metric-card"
+                  data-tone="success"
+                  data-active={statusFilter === "active"}
+                  onClick={() => setStatusFilter("active")}
+                >
+                  <span className="ak-metric-top">
+                    <span className="ak-metric-icon" aria-hidden="true">
+                      <ShieldCheck className="size-4" />
+                    </span>
+                    <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                      {metricRatio(statusCounts.active)}%
+                    </span>
+                  </span>
+                  <div>
+                    <div className="ak-metric-value">{statusCounts.active}</div>
+                    <div className="ak-metric-label">
+                      {t("apiKeys.status.active")}
+                    </div>
+                    <div className="ak-metric-sub">
+                      {t("apiKeys.filterActiveDesc")}
+                    </div>
+                  </div>
+                  <span className="ak-metric-bar" aria-hidden="true">
+                    <i
+                      style={{ width: `${metricRatio(statusCounts.active)}%` }}
+                    />
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  className="ak-metric-card"
+                  data-tone="warning"
+                  data-active={statusFilter === "expiring_soon"}
+                  onClick={() => setStatusFilter("expiring_soon")}
+                >
+                  <span className="ak-metric-top">
+                    <span className="ak-metric-icon" aria-hidden="true">
+                      <CalendarClock className="size-4" />
+                    </span>
+                    <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                      {metricRatio(statusCounts.expiring_soon)}%
+                    </span>
+                  </span>
+                  <div>
+                    <div className="ak-metric-value">
+                      {statusCounts.expiring_soon}
+                    </div>
+                    <div className="ak-metric-label">
+                      {t("apiKeys.status.expiring_soon")}
+                    </div>
+                    <div className="ak-metric-sub">
+                      {t("apiKeys.filterExpiringDesc")}
+                    </div>
+                  </div>
+                  <span className="ak-metric-bar" aria-hidden="true">
+                    <i
+                      style={{
+                        width: `${metricRatio(statusCounts.expiring_soon)}%`,
+                      }}
+                    />
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  className="ak-metric-card"
+                  data-tone="danger"
+                  data-active={
+                    statusFilter === "expired" ||
+                    statusFilter === "quota_exhausted"
+                  }
+                  onClick={() =>
+                    setStatusFilter(
+                      statusCounts.quota_exhausted > 0
+                        ? "quota_exhausted"
+                        : "expired",
+                    )
+                  }
+                >
+                  <span className="ak-metric-top">
+                    <span className="ak-metric-icon" aria-hidden="true">
+                      <XCircle className="size-4" />
+                    </span>
+                    <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                      {metricRatio(issueKeysCount)}%
+                    </span>
+                  </span>
+                  <div>
+                    <div className="ak-metric-value">{issueKeysCount}</div>
+                    <div className="ak-metric-label">
+                      {t("apiKeys.filterIssues")}
+                    </div>
+                    <div className="ak-metric-sub">
+                      {t("apiKeys.filterIssuesDesc", {
+                        expired: statusCounts.expired,
+                        exhausted: statusCounts.quota_exhausted,
+                      })}
+                    </div>
+                  </div>
+                  <span className="ak-metric-bar" aria-hidden="true">
+                    <i style={{ width: `${metricRatio(issueKeysCount)}%` }} />
+                  </span>
+                </button>
+              </div>
+
+              <div className="ak-toolbar-shell">
+                <div className="ak-toolbar">
+                  <div className="ak-search">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
                     <Input
                       value={searchQuery}
                       onChange={(event: ChangeEvent<HTMLInputElement>) =>
                         setSearchQuery(event.target.value)
                       }
                       placeholder={t("apiKeys.searchPlaceholder")}
-                      className="h-8 pl-8 text-[13px]"
+                      className="h-9 rounded-xl border-input/80 bg-background/70 pl-9 pr-8 text-xs shadow-none focus-visible:bg-background"
                     />
+                    {searchQuery ? (
+                      <button
+                        type="button"
+                        onClick={() => setSearchQuery("")}
+                        className="absolute right-2 top-1/2 inline-flex size-5 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                        aria-label={t("apiKeys.clearFilters")}
+                      >
+                        <X className="size-3.5" />
+                      </button>
+                    ) : null}
                   </div>
-                  <div className="flex w-full min-w-0 items-center gap-1.5 sm:w-auto sm:min-w-[10.5rem]">
-                    <ArrowUpDown className="size-3.5 shrink-0 text-muted-foreground" />
-                    <Select
-                      className="w-full min-w-0"
-                      value={sortMode}
-                      onValueChange={(value) =>
-                        setSortMode(value as SortMode)
-                      }
-                      options={sortOptions}
-                      compact
-                    />
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <GlideMenu
+                      className="ak-status-rail"
+                      indicatorClassName="rounded-[9px]"
+                      aria-label={t("apiKeys.filter")}
+                    >
+                      {(
+                        [
+                          ["all", t("common.all"), statusCounts.all, ""],
+                          [
+                            "active",
+                            t("apiKeys.status.active"),
+                            statusCounts.active,
+                            "bg-emerald-500",
+                          ],
+                          [
+                            "expiring_soon",
+                            t("apiKeys.status.expiring_soon"),
+                            statusCounts.expiring_soon,
+                            "bg-amber-500",
+                          ],
+                          [
+                            "expired",
+                            t("apiKeys.status.expired"),
+                            statusCounts.expired,
+                            "bg-muted-foreground/60",
+                          ],
+                          [
+                            "quota_exhausted",
+                            t("apiKeys.status.quota_exhausted"),
+                            statusCounts.quota_exhausted,
+                            "bg-rose-500",
+                          ],
+                          [
+                            "disabled",
+                            t("apiKeys.status.disabled"),
+                            statusCounts.disabled,
+                            "bg-amber-500/70",
+                          ],
+                        ] as const
+                      ).map(([key, label, count, dotClass]) => {
+                        const active = statusFilter === key;
+                        const isDanger =
+                          (key === "quota_exhausted" || key === "expired") &&
+                          count > 0;
+                        return (
+                          <button
+                            key={key}
+                            type="button"
+                            role="tab"
+                            data-glide-item="true"
+                            aria-selected={active}
+                            onClick={() => setStatusFilter(key)}
+                            className="ak-status-tab"
+                          >
+                            {dotClass ? (
+                              <span
+                                className={cn(
+                                  "size-1.5 shrink-0 rounded-full",
+                                  dotClass,
+                                )}
+                              />
+                            ) : null}
+                            <span>{label}</span>
+                            <span
+                              className={cn(
+                                "rounded-md px-1.5 py-px font-mono text-[10px] font-semibold tabular-nums",
+                                active
+                                  ? isDanger
+                                    ? "bg-destructive/15 text-destructive"
+                                    : "bg-primary/12 text-primary"
+                                  : isDanger
+                                    ? "bg-destructive/10 text-destructive"
+                                    : "bg-muted/80 text-muted-foreground",
+                              )}
+                            >
+                              {count}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </GlideMenu>
+
+                    <div className="flex items-center gap-1.5">
+                      <Waypoints className="size-3.5 shrink-0 text-muted-foreground" />
+                      <Select
+                        className="w-auto shrink-0"
+                        triggerClassName="h-9 shrink-0 rounded-xl text-xs font-medium"
+                        value={channelFilter}
+                        onValueChange={(value) =>
+                          setChannelFilter(value as ChannelFilter)
+                        }
+                        options={channelFilterOptions}
+                        compact
+                        dropdownFitContent
+                      />
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <ArrowUpDown className="size-3.5 shrink-0 text-muted-foreground" />
+                      <Select
+                        className="w-auto shrink-0"
+                        triggerClassName="h-9 shrink-0 rounded-xl text-xs font-medium"
+                        value={sortMode}
+                        onValueChange={(value) =>
+                          setSortMode(value as SortMode)
+                        }
+                        options={sortOptions}
+                        compact
+                        dropdownFitContent
+                      />
+                    </div>
+
+                    {hasActiveFilters ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setStatusFilter("all");
+                          setChannelFilter("all");
+                          setSearchQuery("");
+                        }}
+                        className="h-9 px-2.5 text-xs text-muted-foreground hover:text-foreground"
+                      >
+                        <X className="size-3.5" />
+                        {t("apiKeys.clearFilters")}
+                      </Button>
+                    ) : null}
                   </div>
-                  <Badge variant="secondary" className="tabular-nums">
-                    {t("apiKeys.showingCount", {
-                      shown: filteredKeys.length,
-                      total: keys.length,
-                    })}
-                  </Badge>
-                  {refreshing ? (
-                    <Loader2 className="size-3.5 animate-spin text-muted-foreground" />
-                  ) : null}
                 </div>
               </div>
 
@@ -1581,6 +1842,7 @@ export default function APIKeys() {
                       size="sm"
                       onClick={() => {
                         setStatusFilter("all");
+                        setChannelFilter("all");
                         setSearchQuery("");
                       }}
                     >
@@ -1594,6 +1856,8 @@ export default function APIKeys() {
                       {filteredKeys.map((keyRow) => {
                         const isVisible = visibleKeys.has(keyRow.id);
                         const isNew = createdKeyId === keyRow.id;
+                        const isDisabled =
+                          getAPIKeyStatus(keyRow) === "disabled";
                         const isBusy =
                           resettingAll ||
                           deletingIds.has(keyRow.id) ||
@@ -1603,41 +1867,50 @@ export default function APIKeys() {
                           ? keyRow.raw_key || keyRow.key
                           : keyRow.key;
                         const copyValue = keyRow.raw_key || keyRow.key;
+                        const copyToken = `mobile-${keyRow.id}`;
+                        const isCopied = copiedToken === copyToken;
                         return (
                           <div
                             key={keyRow.id}
+                            data-new={isNew ? "true" : undefined}
                             className={cn(
-                              "rounded-2xl border border-border/80 bg-card p-3.5 shadow-sm transition-opacity",
-                              isNew &&
-                                "ring-1 ring-[hsl(var(--success))]/35 bg-[hsl(var(--success-bg))]",
+                              "ak-mobile-card",
                               isBusy && "opacity-70",
                             )}
                           >
                             <div className="flex items-start justify-between gap-2">
                               <div className="min-w-0">
                                 <div className="flex flex-wrap items-center gap-1.5">
-                                  <span className="truncate text-sm font-semibold text-foreground">
+                                  <button
+                                    type="button"
+                                    onClick={() => startEditing(keyRow)}
+                                    className="truncate text-left text-sm font-semibold text-foreground transition-colors hover:text-primary"
+                                  >
                                     {keyRow.name}
-                                  </span>
+                                  </button>
                                   <APIKeyConcurrencyBadge
-                                    current={concurrency?.[String(keyRow.id)] ?? (concurrency ? 0 : undefined)}
+                                    current={
+                                      concurrency?.[String(keyRow.id)] ??
+                                      (concurrency ? 0 : undefined)
+                                    }
                                     limit={keyRow.limits?.max_concurrency}
                                   />
                                   {isNew ? (
-                                    <Badge
-                                      variant="outline"
-                                      className="border-transparent bg-[hsl(var(--success-bg))] text-[hsl(var(--success))]"
-                                    >
+                                    <ValuePill tone="success">
                                       {t("apiKeys.newBadge")}
-                                    </Badge>
+                                    </ValuePill>
                                   ) : null}
                                   <KeyStatusBadge
                                     status={getAPIKeyStatus(keyRow)}
                                     t={t}
                                   />
-                                  <APIKeyChannelBadge channel={keyRow.limits?.upstream_channel} />
-                                  <APIKeyPromptPolicyBadge binding={promptBindingsByKey.get(keyRow.id)} />
-                                  <KeyScopeBudgetBadge
+                                  <APIKeyChannelBadge
+                                    channel={keyRow.limits?.upstream_channel}
+                                  />
+                                  <APIKeyPromptPolicyChip
+                                    binding={promptBindingsByKey.get(keyRow.id)}
+                                  />
+                                  <KeyScopeBudgetChip
                                     items={scopeSummary[String(keyRow.id)]}
                                     t={t}
                                   />
@@ -1654,38 +1927,55 @@ export default function APIKeys() {
                               </div>
                             </div>
 
-                            <div className="mt-3 flex items-center gap-1.5">
-                              <code
-                                className="min-w-0 flex-1 truncate rounded-lg bg-muted/70 px-2.5 py-1.5 font-mono text-[12px] tabular-nums text-foreground"
-                                title={displayKey}
+                            <div className="mt-3">
+                              <div
+                                className="ak-key-capsule w-full"
+                                data-revealed={isVisible ? "true" : undefined}
                               >
-                                {displayKey}
-                              </code>
-                              <Button
-                                variant="ghost"
-                                size="icon-sm"
-                                disabled={!keyRow.raw_key}
-                                onClick={() => toggleVisible(keyRow.id)}
-                                title={
-                                  isVisible
-                                    ? t("apiKeys.hideKey")
-                                    : t("apiKeys.showKey")
-                                }
-                              >
-                                {isVisible ? (
-                                  <EyeOff className="size-3.5" />
-                                ) : (
-                                  <Eye className="size-3.5" />
-                                )}
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="icon-sm"
-                                onClick={() => void handleCopy(copyValue)}
-                                title={t("common.copy")}
-                              >
-                                <Copy className="size-3.5" />
-                              </Button>
+                                <code
+                                  className="min-w-0 flex-1 truncate font-mono text-[12px] tabular-nums text-foreground"
+                                  title={displayKey}
+                                >
+                                  {displayKey}
+                                </code>
+                                <Button
+                                  variant="ghost"
+                                  size="icon-xs"
+                                  disabled={!keyRow.raw_key}
+                                  onClick={() => toggleVisible(keyRow.id)}
+                                  title={
+                                    isVisible
+                                      ? t("apiKeys.hideKey")
+                                      : t("apiKeys.showKey")
+                                  }
+                                  aria-label={
+                                    isVisible
+                                      ? t("apiKeys.hideKey")
+                                      : t("apiKeys.showKey")
+                                  }
+                                >
+                                  {isVisible ? (
+                                    <EyeOff className="size-3.5" />
+                                  ) : (
+                                    <Eye className="size-3.5" />
+                                  )}
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="icon-xs"
+                                  onClick={() =>
+                                    void handleCopy(copyValue, copyToken)
+                                  }
+                                  title={t("common.copy")}
+                                  aria-label={t("common.copy")}
+                                >
+                                  {isCopied ? (
+                                    <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+                                  ) : (
+                                    <Copy className="size-3.5" />
+                                  )}
+                                </Button>
+                              </div>
                             </div>
 
                             <div className="mt-3 space-y-2">
@@ -1713,7 +2003,7 @@ export default function APIKeys() {
                                   />
                                 ) : null}
                                 {keyRow.window_usage && keyRow.limits ? (
-                                  <WindowCostBars
+                                  <WindowCostPills
                                     limits={keyRow.limits}
                                     usage={keyRow.window_usage}
                                   />
@@ -1722,6 +2012,16 @@ export default function APIKeys() {
                             </div>
 
                             <div className="mt-3 flex flex-wrap gap-1.5">
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                disabled={isBusy}
+                                onClick={() => startEditing(keyRow)}
+                                className="min-w-[6rem] flex-1 border-primary/25 bg-primary/5 text-primary hover:bg-primary/10 hover:text-primary dark:border-primary/25 dark:bg-primary/10 dark:hover:bg-primary/15"
+                              >
+                                <Pencil className="size-3.5" />
+                                {t("apiKeys.editKey")}
+                              </Button>
                               <Button
                                 variant="outline"
                                 size="sm"
@@ -1743,7 +2043,9 @@ export default function APIKeys() {
                                   variant="outline"
                                   size="sm"
                                   disabled={isBusy}
-                                  onClick={() => void handleResetWeeklyQuota(keyRow)}
+                                  onClick={() =>
+                                    void handleResetWeeklyQuota(keyRow)
+                                  }
                                   title={t("apiKeys.resetWeeklyQuotaTitle")}
                                   className="min-w-[7rem] flex-1"
                                 >
@@ -1756,40 +2058,36 @@ export default function APIKeys() {
                                 size="sm"
                                 disabled={isBusy}
                                 onClick={() => void handleToggleEnabled(keyRow)}
-                                className="min-w-[6rem] flex-1"
+                                className={cn(
+                                  "min-w-[6rem] flex-1",
+                                  isDisabled
+                                    ? "border-emerald-500/25 text-emerald-600 hover:bg-emerald-500/10 hover:text-emerald-600 dark:border-emerald-500/25 dark:text-emerald-400 dark:hover:bg-emerald-500/10 dark:hover:text-emerald-400"
+                                    : "border-amber-500/25 text-amber-600 hover:bg-amber-500/10 hover:text-amber-600 dark:border-amber-500/25 dark:text-amber-400 dark:hover:bg-amber-500/10 dark:hover:text-amber-400",
+                                )}
                               >
                                 {togglingIds.has(keyRow.id) ? (
                                   <Loader2 className="size-3.5 animate-spin" />
                                 ) : (
                                   <Power className="size-3.5" />
                                 )}
-                                {getAPIKeyStatus(keyRow) === "disabled"
+                                {isDisabled
                                   ? t("apiKeys.enable")
                                   : t("apiKeys.disable")}
                               </Button>
                               <Button
-                                variant="outline"
-                                size="sm"
-                                disabled={isBusy}
-                                onClick={() => startEditing(keyRow)}
-                                className="min-w-[6rem] flex-1"
-                              >
-                                <Pencil className="size-3.5" />
-                                {t("apiKeys.editKey")}
-                              </Button>
-                              <Button
-                                variant="destructive"
-                                size="sm"
+                                variant="ghost"
+                                size="icon-sm"
                                 disabled={isBusy}
                                 onClick={() => void handleDeleteKey(keyRow.id)}
-                                className="min-w-[6rem] flex-1"
+                                className="text-destructive hover:bg-destructive/10 hover:text-destructive dark:hover:bg-destructive/10"
+                                title={t("common.delete")}
+                                aria-label={t("common.delete")}
                               >
                                 {deletingIds.has(keyRow.id) ? (
                                   <Loader2 className="size-3.5 animate-spin" />
                                 ) : (
                                   <Trash2 className="size-3.5" />
                                 )}
-                                {t("common.delete")}
                               </Button>
                             </div>
                           </div>
@@ -1798,7 +2096,7 @@ export default function APIKeys() {
                     </div>
 
                     {/* Desktop table */}
-                    <div className="data-table-shell hidden lg:block">
+                    <div className="ak-table-card hidden lg:block">
                       <Table>
                         <TableHeader>
                           <TableRow>
@@ -1808,7 +2106,7 @@ export default function APIKeys() {
                             <TableHead>{t("apiKeys.quotaColumn")}</TableHead>
                             <TableHead>{t("apiKeys.lastUsedColumn")}</TableHead>
                             <TableHead>{t("apiKeys.expiresColumn")}</TableHead>
-                            <TableHead className="text-right">
+                            <TableHead className="ak-sticky-actions-head text-right">
                               {t("common.actions")}
                             </TableHead>
                           </TableRow>
@@ -1817,6 +2115,8 @@ export default function APIKeys() {
                           {filteredKeys.map((keyRow) => {
                             const isVisible = visibleKeys.has(keyRow.id);
                             const isNew = createdKeyId === keyRow.id;
+                            const isDisabled =
+                              getAPIKeyStatus(keyRow) === "disabled";
                             const isBusy =
                               resettingAll ||
                               deletingIds.has(keyRow.id) ||
@@ -1826,34 +2126,42 @@ export default function APIKeys() {
                               ? keyRow.raw_key || keyRow.key
                               : keyRow.key;
                             const copyValue = keyRow.raw_key || keyRow.key;
+                            const copyToken = `row-${keyRow.id}`;
+                            const isCopied = copiedToken === copyToken;
                             return (
                               <TableRow
                                 key={keyRow.id}
+                                data-new={isNew ? "true" : undefined}
                                 className={cn(
                                   isNew && "bg-[hsl(var(--success-bg))]",
                                   isBusy && "opacity-70",
                                 )}
                               >
                                 <TableCell className="font-medium text-foreground">
-                                  <div className="flex min-w-[140px] flex-col gap-1.5">
-                                    <div className="flex flex-wrap items-center gap-1.5">
-                                      <span className="truncate">
+                                  <div className="flex min-w-[180px] max-w-[280px] flex-col gap-1.5">
+                                    <div className="flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => startEditing(keyRow)}
+                                        className="min-w-0 truncate text-left font-semibold text-foreground transition-colors hover:text-primary"
+                                        title={keyRow.name}
+                                      >
                                         {keyRow.name}
-                                      </span>
+                                      </button>
                                       <APIKeyConcurrencyBadge
-                                        current={concurrency?.[String(keyRow.id)] ?? (concurrency ? 0 : undefined)}
+                                        current={
+                                          concurrency?.[String(keyRow.id)] ??
+                                          (concurrency ? 0 : undefined)
+                                        }
                                         limit={keyRow.limits?.max_concurrency}
                                       />
                                       {isNew ? (
-                                        <Badge
-                                          variant="outline"
-                                          className="border-transparent bg-[hsl(var(--success-bg))] text-[hsl(var(--success))]"
-                                        >
+                                        <ValuePill tone="success">
                                           {t("apiKeys.newBadge")}
-                                        </Badge>
+                                        </ValuePill>
                                       ) : null}
                                       {isBusy ? (
-                                        <Loader2 className="size-3.5 animate-spin text-muted-foreground" />
+                                        <Loader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground" />
                                       ) : null}
                                     </div>
                                     <div className="flex flex-wrap items-center gap-1.5">
@@ -1861,9 +2169,17 @@ export default function APIKeys() {
                                         status={getAPIKeyStatus(keyRow)}
                                         t={t}
                                       />
-                                      <APIKeyChannelBadge channel={keyRow.limits?.upstream_channel} />
-                                      <APIKeyPromptPolicyBadge binding={promptBindingsByKey.get(keyRow.id)} />
-                                      <KeyScopeBudgetBadge
+                                      <APIKeyChannelBadge
+                                        channel={
+                                          keyRow.limits?.upstream_channel
+                                        }
+                                      />
+                                      <APIKeyPromptPolicyChip
+                                        binding={promptBindingsByKey.get(
+                                          keyRow.id,
+                                        )}
+                                      />
+                                      <KeyScopeBudgetChip
                                         items={scopeSummary[String(keyRow.id)]}
                                         t={t}
                                       />
@@ -1871,9 +2187,14 @@ export default function APIKeys() {
                                   </div>
                                 </TableCell>
                                 <TableCell>
-                                  <div className="flex min-w-[240px] items-center gap-1">
+                                  <div
+                                    className="ak-key-capsule"
+                                    data-revealed={
+                                      isVisible ? "true" : undefined
+                                    }
+                                  >
                                     <code
-                                      className="min-w-0 max-w-[360px] truncate rounded-md bg-muted/70 px-2 py-1 font-mono text-[12px] tabular-nums text-foreground"
+                                      className="min-w-0 max-w-[260px] truncate font-mono text-[12px] tabular-nums text-foreground"
                                       title={displayKey}
                                     >
                                       {displayKey}
@@ -1884,6 +2205,11 @@ export default function APIKeys() {
                                       disabled={!keyRow.raw_key}
                                       onClick={() => toggleVisible(keyRow.id)}
                                       title={
+                                        isVisible
+                                          ? t("apiKeys.hideKey")
+                                          : t("apiKeys.showKey")
+                                      }
+                                      aria-label={
                                         isVisible
                                           ? t("apiKeys.hideKey")
                                           : t("apiKeys.showKey")
@@ -1899,23 +2225,28 @@ export default function APIKeys() {
                                       variant="ghost"
                                       size="icon-xs"
                                       onClick={() =>
-                                        void handleCopy(copyValue)
+                                        void handleCopy(copyValue, copyToken)
                                       }
                                       title={t("common.copy")}
+                                      aria-label={t("common.copy")}
                                     >
-                                      <Copy className="size-3.5" />
+                                      {isCopied ? (
+                                        <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+                                      ) : (
+                                        <Copy className="size-3.5" />
+                                      )}
                                     </Button>
                                   </div>
                                 </TableCell>
-                                <TableCell className="min-w-[160px]">
+                                <TableCell className="min-w-[140px]">
                                   <AllowedGroupsDisplay
                                     ids={keyRow.allowed_group_ids ?? []}
                                     groups={groups}
                                     t={t}
                                   />
                                 </TableCell>
-                                <TableCell className="min-w-[160px] text-sm text-muted-foreground">
-                                  <div className="space-y-1">
+                                <TableCell className="min-w-[175px] text-sm text-muted-foreground">
+                                  <div className="space-y-1.5">
                                     <div className="font-medium tabular-nums text-foreground">
                                       {formatQuotaLimit(keyRow, t)}
                                     </div>
@@ -1923,12 +2254,12 @@ export default function APIKeys() {
                                       <UsageBar
                                         used={keyRow.quota_used}
                                         limit={keyRow.quota_limit}
-                                        className="w-28"
+                                        className="w-32"
                                         showPercent
                                       />
                                     ) : null}
                                     {keyRow.total_used > 0 ? (
-                                      <div className="text-[11px] text-muted-foreground">
+                                      <div className="text-[11px] tabular-nums text-muted-foreground">
                                         {t("apiKeys.totalUsedLabel", {
                                           amount: formatUSD(keyRow.total_used),
                                         })}
@@ -1944,7 +2275,7 @@ export default function APIKeys() {
                                       </div>
                                     ) : null}
                                     {keyRow.window_usage && keyRow.limits ? (
-                                      <WindowCostBars
+                                      <WindowCostPills
                                         limits={keyRow.limits}
                                         usage={keyRow.window_usage}
                                       />
@@ -1965,11 +2296,22 @@ export default function APIKeys() {
                                 <TableCell className="text-muted-foreground">
                                   {formatExpiration(keyRow, t)}
                                 </TableCell>
-                                <TableCell>
-                                  <div className="flex flex-wrap items-center justify-end gap-1.5">
+                                <TableCell className="ak-sticky-actions-cell">
+                                  <div className="flex flex-nowrap items-center justify-end gap-1">
                                     <Button
                                       variant="outline"
                                       size="sm"
+                                      disabled={isBusy}
+                                      onClick={() => startEditing(keyRow)}
+                                      className="whitespace-nowrap border-primary/20 bg-primary/5 text-primary hover:bg-primary/10 hover:text-primary dark:border-primary/25 dark:bg-primary/10 dark:hover:bg-primary/15"
+                                      title={t("apiKeys.editKey")}
+                                    >
+                                      <Pencil className="size-3.5" />
+                                      {t("apiKeys.editKey")}
+                                    </Button>
+                                    <Button
+                                      variant="ghost"
+                                      size="icon-sm"
                                       disabled={
                                         resettingAll ||
                                         resettingIds.has(keyRow.id)
@@ -1977,36 +2319,56 @@ export default function APIKeys() {
                                       onClick={() =>
                                         void handleResetQuota(keyRow)
                                       }
+                                      className="text-muted-foreground hover:text-foreground"
                                       title={t("apiKeys.resetQuota")}
+                                      aria-label={t("apiKeys.resetQuota")}
                                     >
                                       {resettingIds.has(keyRow.id) ? (
                                         <Loader2 className="size-3.5 animate-spin" />
                                       ) : (
                                         <RotateCcw className="size-3.5" />
                                       )}
-                                      {t("apiKeys.resetQuota")}
                                     </Button>
-                                    {canResetAPIKeyWeeklyQuota(keyRow.limits) ? (
+                                    {canResetAPIKeyWeeklyQuota(
+                                      keyRow.limits,
+                                    ) ? (
                                       <Button
-                                        variant="outline"
-                                        size="sm"
+                                        variant="ghost"
+                                        size="icon-sm"
                                         disabled={isBusy}
-                                        onClick={() => void handleResetWeeklyQuota(keyRow)}
-                                        title={t("apiKeys.resetWeeklyQuotaTitle")}
+                                        onClick={() =>
+                                          void handleResetWeeklyQuota(keyRow)
+                                        }
+                                        className="text-muted-foreground hover:text-foreground"
+                                        title={t(
+                                          "apiKeys.resetWeeklyQuotaTitle",
+                                        )}
+                                        aria-label={t(
+                                          "apiKeys.resetWeeklyQuota",
+                                        )}
                                       >
                                         <CalendarClock className="size-3.5" />
-                                        {t("apiKeys.resetWeeklyQuota")}
                                       </Button>
                                     ) : null}
                                     <Button
-                                      variant="outline"
-                                      size="sm"
+                                      variant="ghost"
+                                      size="icon-sm"
                                       disabled={isBusy}
                                       onClick={() =>
                                         void handleToggleEnabled(keyRow)
                                       }
+                                      className={
+                                        isDisabled
+                                          ? "text-emerald-600 hover:bg-emerald-500/10 hover:text-emerald-600 dark:text-emerald-400 dark:hover:bg-emerald-500/10 dark:hover:text-emerald-400"
+                                          : "text-amber-600 hover:bg-amber-500/10 hover:text-amber-600 dark:text-amber-400 dark:hover:bg-amber-500/10 dark:hover:text-amber-400"
+                                      }
                                       title={
-                                        getAPIKeyStatus(keyRow) === "disabled"
+                                        isDisabled
+                                          ? t("apiKeys.enable")
+                                          : t("apiKeys.disable")
+                                      }
+                                      aria-label={
+                                        isDisabled
                                           ? t("apiKeys.enable")
                                           : t("apiKeys.disable")
                                       }
@@ -2016,35 +2378,23 @@ export default function APIKeys() {
                                       ) : (
                                         <Power className="size-3.5" />
                                       )}
-                                      {getAPIKeyStatus(keyRow) === "disabled"
-                                        ? t("apiKeys.enable")
-                                        : t("apiKeys.disable")}
                                     </Button>
                                     <Button
-                                      variant="outline"
-                                      size="sm"
-                                      disabled={isBusy}
-                                      onClick={() => startEditing(keyRow)}
-                                      title={t("apiKeys.editKey")}
-                                    >
-                                      <Pencil className="size-3.5" />
-                                      {t("apiKeys.editKey")}
-                                    </Button>
-                                    <Button
-                                      variant="destructive"
-                                      size="sm"
+                                      variant="ghost"
+                                      size="icon-sm"
                                       disabled={isBusy}
                                       onClick={() =>
                                         void handleDeleteKey(keyRow.id)
                                       }
+                                      className="text-destructive hover:bg-destructive/10 hover:text-destructive dark:hover:bg-destructive/10"
                                       title={t("common.delete")}
+                                      aria-label={t("common.delete")}
                                     >
                                       {deletingIds.has(keyRow.id) ? (
                                         <Loader2 className="size-3.5 animate-spin" />
                                       ) : (
                                         <Trash2 className="size-3.5" />
                                       )}
-                                      {t("common.delete")}
                                     </Button>
                                   </div>
                                 </TableCell>
@@ -2057,247 +2407,12 @@ export default function APIKeys() {
                   </>
                 )}
               </StateShell>
-
-              <div className="overflow-hidden rounded-xl border border-border bg-card/85 shadow-sm">
-                <button
-                  type="button"
-                  onClick={() => setSettingsOpen((open) => !open)}
-                  className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/30"
-                >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                      <LockKeyhole className="size-3.5" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-sm font-semibold text-foreground">
-                        {t("apiKeys.securityTitle")}
-                      </div>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                        <span>
-                          {keys.length > 0
-                            ? t("apiKeys.authEnabled")
-                            : t("apiKeys.authDisabled")}
-                        </span>
-                        <span className="text-border">·</span>
-                        <Badge
-                          variant={
-                            publicUsagePageEnabled ? "secondary" : "outline"
-                          }
-                          className={
-                            publicUsagePageEnabled
-                              ? "text-[hsl(var(--success))]"
-                              : "text-muted-foreground"
-                          }
-                        >
-                          {publicUsagePageEnabled
-                            ? t("apiKeys.publicUsageEnabled")
-                            : t("apiKeys.publicUsageDisabled")}
-                        </Badge>
-                      </div>
-                    </div>
-                  </div>
-                  <ChevronDown
-                    className={cn(
-                      "size-4 shrink-0 text-muted-foreground transition-transform",
-                      settingsOpen && "rotate-180",
-                    )}
-                  />
-                </button>
-                {settingsOpen ? (
-                  <div className="space-y-3 border-t border-border px-4 py-3">
-                    <p className="text-sm leading-relaxed text-muted-foreground">
-                      {t("apiKeys.keyAuthNote")}
-                    </p>
-                    <KeyUsageAccountPermissions />
-                    <div className="flex flex-col gap-3 rounded-xl border border-border/80 bg-muted/20 p-3 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="min-w-0">
-                        <div className="text-sm font-semibold text-foreground">
-                          {t("apiKeys.publicUsageTitle")}
-                        </div>
-                        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                          {t("apiKeys.publicUsageDesc")}
-                        </p>
-                        {publicUsagePageEnabled ? (
-                          <div className="mt-2 flex flex-wrap items-center gap-2">
-                            <code
-                              className="min-w-0 max-w-full truncate rounded-md bg-muted px-2 py-1 font-mono text-[12px] text-foreground"
-                              title={keyUsageUrl}
-                            >
-                              {keyUsageUrl}
-                            </code>
-                            <Button
-                              variant="ghost"
-                              size="icon-xs"
-                              onClick={() => void handleCopy(keyUsageUrl)}
-                              title={t("apiKeys.publicUsageCopyUrl")}
-                            >
-                              <Copy className="size-3.5" />
-                            </Button>
-                            <a
-                              href={keyUsageUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
-                            >
-                              <ExternalLink className="size-3.5" />
-                              {t("apiKeys.publicUsageOpen")}
-                            </a>
-                          </div>
-                        ) : null}
-                      </div>
-                      <Button
-                        variant={
-                          publicUsagePageEnabled ? "outline" : "default"
-                        }
-                        size="sm"
-                        className="shrink-0"
-                        onClick={() => void handleTogglePublicUsagePage()}
-                        disabled={savingPublicUsagePage}
-                      >
-                        {publicUsagePageEnabled ? (
-                          <EyeOff className="size-3.5" />
-                        ) : (
-                          <Eye className="size-3.5" />
-                        )}
-                        {savingPublicUsagePage
-                          ? t("common.saving")
-                          : publicUsagePageEnabled
-                            ? t("apiKeys.disablePublicUsage")
-                            : t("apiKeys.enablePublicUsage")}
-                      </Button>
-                    </div>
-                    <div className="flex flex-col gap-3 rounded-xl border border-border/80 bg-muted/20 p-3 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="min-w-0">
-                        <div className="text-sm font-semibold text-foreground">
-                          {t("apiKeys.publicImageStudioTitle")}
-                        </div>
-                        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                          {t("apiKeys.publicImageStudioDesc")}
-                        </p>
-                        {publicImageStudioPageEnabled ? (
-                          <div className="mt-2 flex flex-wrap items-center gap-2">
-                            <code
-                              className="min-w-0 max-w-full truncate rounded-md bg-muted px-2 py-1 font-mono text-[12px] text-foreground"
-                              title={imageStudioUrl}
-                            >
-                              {imageStudioUrl}
-                            </code>
-                            <Button
-                              variant="ghost"
-                              size="icon-xs"
-                              onClick={() => void handleCopy(imageStudioUrl)}
-                              title={t("apiKeys.publicUsageCopyUrl")}
-                            >
-                              <Copy className="size-3.5" />
-                            </Button>
-                            <a
-                              href={imageStudioUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
-                            >
-                              <ExternalLink className="size-3.5" />
-                              {t("apiKeys.publicUsageOpen")}
-                            </a>
-                          </div>
-                        ) : null}
-                      </div>
-                      <Button
-                        variant={
-                          publicImageStudioPageEnabled ? "outline" : "default"
-                        }
-                        size="sm"
-                        className="shrink-0"
-                        onClick={() => void handleTogglePublicImageStudioPage()}
-                        disabled={savingPublicImageStudioPage}
-                      >
-                        {publicImageStudioPageEnabled ? (
-                          <EyeOff className="size-3.5" />
-                        ) : (
-                          <Eye className="size-3.5" />
-                        )}
-                        {savingPublicImageStudioPage
-                          ? t("common.saving")
-                          : publicImageStudioPageEnabled
-                            ? t("apiKeys.disablePublicImageStudio")
-                            : t("apiKeys.enablePublicImageStudio")}
-                      </Button>
-                    </div>
-                    <div className="flex flex-col gap-3 rounded-xl border border-border/80 bg-muted/20 p-3 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="min-w-0">
-                        <div className="text-sm font-semibold text-foreground">
-                          {t("apiKeys.publicAccountPortalTitle")}
-                        </div>
-                        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                          {t("apiKeys.publicAccountPortalDesc")}
-                        </p>
-                        <div className="mt-2 flex flex-wrap items-center gap-2">
-                          {publicAccountPortalPageEnabled ? (
-                            <>
-                            <code
-                              className="min-w-0 max-w-full truncate rounded-md bg-muted px-2 py-1 font-mono text-[12px] text-foreground"
-                              title={accountPortalUrl}
-                            >
-                              {accountPortalUrl}
-                            </code>
-                            <Button
-                              variant="ghost"
-                              size="icon-xs"
-                              onClick={() => void handleCopy(accountPortalUrl)}
-                              title={t("apiKeys.publicUsageCopyUrl")}
-                            >
-                              <Copy className="size-3.5" />
-                            </Button>
-                            <a
-                              href={accountPortalUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
-                            >
-                              <ExternalLink className="size-3.5" />
-                              {t("apiKeys.publicUsageOpen")}
-                            </a>
-                            </>
-                          ) : null}
-                          <Link
-                            to="/accounts?pending=1"
-                            className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
-                          >
-                            <ClipboardCheck className="size-3.5" />
-                            {t("apiKeys.publicAccountPortalReview")}
-                          </Link>
-                        </div>
-                      </div>
-                      <Button
-                        variant={
-                          publicAccountPortalPageEnabled ? "outline" : "default"
-                        }
-                        size="sm"
-                        className="shrink-0"
-                        onClick={() => void handleTogglePublicAccountPortalPage()}
-                        disabled={savingPublicAccountPortalPage}
-                      >
-                        {publicAccountPortalPageEnabled ? (
-                          <EyeOff className="size-3.5" />
-                        ) : (
-                          <Eye className="size-3.5" />
-                        )}
-                        {savingPublicAccountPortalPage
-                          ? t("common.saving")
-                          : publicAccountPortalPageEnabled
-                            ? t("apiKeys.disablePublicAccountPortal")
-                            : t("apiKeys.enablePublicAccountPortal")}
-                      </Button>
-                    </div>
-                  </div>
-                ) : null}
-              </div>
             </>
           )}
 
           {activeTab === "token-usage" && (
-            <Card>
-              <CardContent className="p-3 sm:p-4">
+            <Card className="ak-table-card gap-0 py-0">
+              <CardContent className="p-4 sm:p-5">
                 <APIKeyTokenUsagePanel
                   showFullUsageNumbers={
                     data.settings?.show_full_usage_numbers ?? false
@@ -2305,6 +2420,30 @@ export default function APIKeys() {
                 />
               </CardContent>
             </Card>
+          )}
+
+          {activeTab === "portals" && (
+            <APIKeyPortalsTab
+              keyCount={keys.length}
+              enabledPortalsCount={enabledPortalsCount}
+              copiedToken={copiedToken}
+              onCopy={handleCopy}
+              onCreateKey={() => setCreateDialogOpen(true)}
+              publicUsagePageEnabled={publicUsagePageEnabled}
+              savingPublicUsagePage={savingPublicUsagePage}
+              keyUsageUrl={keyUsageUrl}
+              onTogglePublicUsagePage={handleTogglePublicUsagePage}
+              publicImageStudioPageEnabled={publicImageStudioPageEnabled}
+              savingPublicImageStudioPage={savingPublicImageStudioPage}
+              imageStudioUrl={imageStudioUrl}
+              onTogglePublicImageStudioPage={handleTogglePublicImageStudioPage}
+              publicAccountPortalPageEnabled={publicAccountPortalPageEnabled}
+              savingPublicAccountPortalPage={savingPublicAccountPortalPage}
+              accountPortalUrl={accountPortalUrl}
+              onTogglePublicAccountPortalPage={
+                handleTogglePublicAccountPortalPage
+              }
+            />
           )}
         </div>
 
@@ -2478,234 +2617,383 @@ export default function APIKeys() {
           </form>
         </Modal>
 
-        <Modal
-          show={Boolean(editingKey)}
-          title={t("apiKeys.editTitle")}
-          onClose={() => void closeEditDialog()}
-          contentClassName="sm:max-w-[640px]"
-          footer={
-            <>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => void closeEditDialog()}
-                disabled={saving}
-              >
-                {t("common.cancel")}
-              </Button>
-              <Button
-                type="submit"
-                form="edit-api-key-form"
-                disabled={saving || !editForm.name.trim() || !editDirty}
-              >
-                {saving ? (
-                  <Loader2 className="size-3.5 animate-spin" />
-                ) : null}
-                {saving ? t("common.saving") : t("common.save")}
-              </Button>
-            </>
-          }
+        <Sheet
+          open={Boolean(liveEditingKey)}
+          onOpenChange={(open) => {
+            if (!open) void closeEditDialog();
+          }}
         >
-          {editingKey ? (
-            <form
-              id="edit-api-key-form"
-              className="space-y-5"
-              onSubmit={(event) => void handleSaveEdit(event)}
-            >
-              <div className="flex items-start gap-3 rounded-lg border border-border bg-muted/20 p-3">
-                <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                  <Pencil className="size-4" />
-                </div>
-                <div className="min-w-0">
-                  <div className="truncate text-sm font-semibold text-foreground">
-                    {editingKey.name}
-                  </div>
-                  <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
-                    {t("apiKeys.editDesc")}
-                  </p>
-                </div>
-              </div>
-
-              <SegmentedTabs
-                tabs={[
-                  { value: "basic", label: t("apiKeys.editTabBasic") },
-                  { value: "limits", label: t("apiKeys.editTabLimits") },
-                ]}
-                value={editTab}
-                onValueChange={(value) => setEditTab(value as "basic" | "limits")}
-              />
-
-              <APIKeyModelRequestUsageCard
-                items={modelRequestUsage}
-                loading={modelRequestUsageLoading}
-                error={modelRequestUsageError}
-              />
-
-              {/* Keep pending permission saves mounted while switching edit tabs. */}
-              <div hidden={editTab !== "basic"}>
-                <KeyUsageAccountPermissions key={editingKey.id} keyID={editingKey.id} />
-              </div>
-
-              {editTab === "basic" ? (
-                <>
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <FormField label={t("apiKeys.nameLabel")}>
-                      <Input
-                        placeholder={t("apiKeys.keyNamePlaceholder")}
-                        value={editForm.name}
-                        onChange={(event: ChangeEvent<HTMLInputElement>) =>
-                          updateEditForm({ name: event.target.value })
-                        }
-                        autoFocus
+          <SheetContent
+            side="right"
+            className="w-[min(calc(100%-1.5rem),740px)] max-w-[min(calc(100%-1.5rem),740px)] sm:w-[min(calc(100%-2rem),740px)] sm:max-w-[min(calc(100%-2rem),740px)]"
+          >
+            {liveEditingKey ? (
+              <>
+                <SheetHeader className="space-y-3">
+                  <div className="min-w-0">
+                    <SheetTitle className="flex flex-wrap items-center gap-2">
+                      <span>{t("apiKeys.editTitle")}</span>
+                      <KeyStatusBadge
+                        status={getAPIKeyStatus(liveEditingKey)}
+                        t={t}
                       />
-                    </FormField>
-                    <FormField
-                      label={t("apiKeys.quotaLimitLabel")}
-                      icon={<CircleDollarSign className="size-3.5" />}
-                    >
-                      <Input
-                        type="number"
-                        min="0"
-                        step="0.000001"
-                        inputMode="decimal"
-                        placeholder={t("apiKeys.quotaLimitPlaceholder")}
-                        value={editForm.quotaLimit}
-                        onChange={(event: ChangeEvent<HTMLInputElement>) =>
-                          updateEditForm({ quotaLimit: event.target.value })
-                        }
+                      <APIKeyChannelBadge
+                        channel={liveEditingKey.limits?.upstream_channel}
                       />
-                    </FormField>
+                      <APIKeyConcurrencyBadge
+                        current={
+                          concurrency?.[String(liveEditingKey.id)] ??
+                          (concurrency ? 0 : undefined)
+                        }
+                        limit={liveEditingKey.limits?.max_concurrency}
+                      />
+                    </SheetTitle>
+                    <SheetDescription className="mt-1">
+                      {t("apiKeys.editDesc")}
+                    </SheetDescription>
                   </div>
 
-                  <FormField
-                    label={t("apiKeys.limits.upstreamChannel")}
-                    icon={<Waypoints className="size-3.5" />}
-                    as="div"
+                  {/* Sticky Identity & Quick Actions Hero */}
+                  <div className="ak-drawer-hero">
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <div className="truncate text-sm font-semibold text-foreground">
+                        {liveEditingKey.name}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="ak-key-capsule max-w-full">
+                          <code
+                            className="min-w-0 max-w-[220px] truncate font-mono text-[11.5px] tabular-nums text-foreground"
+                            title={liveEditingKey.raw_key || liveEditingKey.key}
+                          >
+                            {liveEditingKey.key}
+                          </code>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-xs"
+                            onClick={() =>
+                              void handleCopy(
+                                liveEditingKey.raw_key || liveEditingKey.key,
+                                `drawer-${liveEditingKey.id}`,
+                              )
+                            }
+                            title={t("common.copy")}
+                            aria-label={t("common.copy")}
+                          >
+                            {copiedToken === `drawer-${liveEditingKey.id}` ? (
+                              <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+                            ) : (
+                              <Copy className="size-3.5" />
+                            )}
+                          </Button>
+                        </div>
+                        <span className="text-[11px] tabular-nums text-muted-foreground">
+                          {formatQuotaLimit(liveEditingKey, t)}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={
+                          resettingAll || resettingIds.has(liveEditingKey.id)
+                        }
+                        onClick={() => void handleResetQuota(liveEditingKey)}
+                        title={t("apiKeys.resetQuota")}
+                      >
+                        {resettingIds.has(liveEditingKey.id) ? (
+                          <Loader2 className="size-3.5 animate-spin" />
+                        ) : (
+                          <RotateCcw className="size-3.5" />
+                        )}
+                        <span className="hidden sm:inline">
+                          {t("apiKeys.resetQuota")}
+                        </span>
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={togglingIds.has(liveEditingKey.id)}
+                        onClick={() => void handleToggleEnabled(liveEditingKey)}
+                        className={
+                          getAPIKeyStatus(liveEditingKey) === "disabled"
+                            ? "border-emerald-500/25 text-emerald-600 hover:bg-emerald-500/10 hover:text-emerald-600 dark:text-emerald-400"
+                            : "border-amber-500/25 text-amber-600 hover:bg-amber-500/10 hover:text-amber-600 dark:text-amber-400"
+                        }
+                        title={
+                          getAPIKeyStatus(liveEditingKey) === "disabled"
+                            ? t("apiKeys.enable")
+                            : t("apiKeys.disable")
+                        }
+                      >
+                        {togglingIds.has(liveEditingKey.id) ? (
+                          <Loader2 className="size-3.5 animate-spin" />
+                        ) : (
+                          <Power className="size-3.5" />
+                        )}
+                        <span className="hidden sm:inline">
+                          {getAPIKeyStatus(liveEditingKey) === "disabled"
+                            ? t("apiKeys.enable")
+                            : t("apiKeys.disable")}
+                        </span>
+                      </Button>
+                    </div>
+                  </div>
+                </SheetHeader>
+
+                <SheetBody>
+                  <form
+                    id="edit-api-key-form"
+                    className="space-y-5"
+                    onSubmit={(event) => void handleSaveEdit(event)}
                   >
-                    <UpstreamChannelPicker
-                      value={editForm.limits.upstreamChannel}
-                      onChange={updateEditUpstreamChannel}
-                    />
-                  </FormField>
-                  {supportsChatGPTLive(editForm.limits.upstreamChannel) ? (
-                    <LimitSwitchField
-                      label={t("apiKeys.limits.allowLive")}
-                      hint={t("apiKeys.limits.allowLiveHint")}
-                      checked={editForm.limits.allowLive}
-                      onCheckedChange={(allowLive) =>
-                        updateEditForm({
-                          limits: { ...editForm.limits, allowLive },
-                        })
+                    <SegmentedTabs
+                      tabs={[
+                        { value: "basic", label: t("apiKeys.editTabBasic") },
+                        { value: "limits", label: t("apiKeys.editTabLimits") },
+                        {
+                          value: "permissions",
+                          label: t("apiKeys.editTabPermissions"),
+                        },
+                      ]}
+                      value={editTab}
+                      onValueChange={(value) =>
+                        setEditTab(
+                          value as "basic" | "limits" | "permissions",
+                        )
                       }
                     />
-                  ) : null}
-                  <LimitSwitchField
-                    label={t("apiKeys.limits.externalScheduler")}
-                    hint={t("apiKeys.limits.externalSchedulerHint")}
-                    checked={editForm.limits.externalScheduler}
-                    onCheckedChange={(externalScheduler) =>
-                      updateEditForm({
-                        limits: { ...editForm.limits, externalScheduler },
-                      })
-                    }
-                  />
 
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <FormField
-                      label={t("apiKeys.expireModeLabel")}
-                      icon={<CalendarClock className="size-3.5" />}
-                    >
-                      <Select
-                        value={editForm.expireMode}
-                        onValueChange={(value) =>
-                          updateEditForm({ expireMode: value as ExpireMode })
-                        }
-                        options={expireOptions}
-                        compact
+                    <APIKeyModelRequestUsageCard
+                      items={modelRequestUsage}
+                      loading={modelRequestUsageLoading}
+                      error={modelRequestUsageError}
+                    />
+
+                    {/* Keep pending permission saves mounted while switching edit tabs. */}
+                    <div hidden={editTab !== "permissions"}>
+                      <KeyUsageAccountPermissions
+                        key={liveEditingKey.id}
+                        keyID={liveEditingKey.id}
                       />
-                    </FormField>
-                    {editForm.expireMode === "custom" ? (
-                      <FormField label={t("apiKeys.expiresAtLabel")}>
-                        <Input
-                          type="datetime-local"
-                          value={editForm.expiresAt}
-                          onChange={(event: ChangeEvent<HTMLInputElement>) =>
-                            updateEditForm({ expiresAt: event.target.value })
+                    </div>
+
+                    {editTab === "basic" ? (
+                      <>
+                        <div className="grid gap-4 sm:grid-cols-2">
+                          <FormField label={t("apiKeys.nameLabel")}>
+                            <Input
+                              placeholder={t("apiKeys.keyNamePlaceholder")}
+                              value={editForm.name}
+                              onChange={(
+                                event: ChangeEvent<HTMLInputElement>,
+                              ) => updateEditForm({ name: event.target.value })}
+                              autoFocus
+                            />
+                          </FormField>
+                          <FormField
+                            label={t("apiKeys.quotaLimitLabel")}
+                            icon={<CircleDollarSign className="size-3.5" />}
+                          >
+                            <Input
+                              type="number"
+                              min="0"
+                              step="0.000001"
+                              inputMode="decimal"
+                              placeholder={t("apiKeys.quotaLimitPlaceholder")}
+                              value={editForm.quotaLimit}
+                              onChange={(
+                                event: ChangeEvent<HTMLInputElement>,
+                              ) =>
+                                updateEditForm({
+                                  quotaLimit: event.target.value,
+                                })
+                              }
+                            />
+                          </FormField>
+                        </div>
+
+                        <FormField
+                          label={t("apiKeys.limits.upstreamChannel")}
+                          icon={<Waypoints className="size-3.5" />}
+                          as="div"
+                        >
+                          <UpstreamChannelPicker
+                            value={editForm.limits.upstreamChannel}
+                            onChange={updateEditUpstreamChannel}
+                          />
+                        </FormField>
+                        {supportsChatGPTLive(
+                          editForm.limits.upstreamChannel,
+                        ) ? (
+                          <LimitSwitchField
+                            label={t("apiKeys.limits.allowLive")}
+                            hint={t("apiKeys.limits.allowLiveHint")}
+                            checked={editForm.limits.allowLive}
+                            onCheckedChange={(allowLive) =>
+                              updateEditForm({
+                                limits: { ...editForm.limits, allowLive },
+                              })
+                            }
+                          />
+                        ) : null}
+                        <LimitSwitchField
+                          label={t("apiKeys.limits.externalScheduler")}
+                          hint={t("apiKeys.limits.externalSchedulerHint")}
+                          checked={editForm.limits.externalScheduler}
+                          onCheckedChange={(externalScheduler) =>
+                            updateEditForm({
+                              limits: {
+                                ...editForm.limits,
+                                externalScheduler,
+                              },
+                            })
                           }
                         />
-                      </FormField>
-                    ) : editForm.expireMode === "never" ? (
-                      <div className="rounded-lg border border-border bg-muted/20 px-3 py-2 text-sm text-muted-foreground">
-                        {t("apiKeys.clearExpirationHint")}
-                      </div>
-                    ) : (
-                      <div className="rounded-lg border border-border bg-muted/20 px-3 py-2 text-sm text-muted-foreground">
-                        {t("apiKeys.relativeExpirationHint", {
-                          days: editForm.expireMode,
-                        })}
-                      </div>
-                    )}
+
+                        <div className="grid gap-4 sm:grid-cols-2">
+                          <FormField
+                            label={t("apiKeys.expireModeLabel")}
+                            icon={<CalendarClock className="size-3.5" />}
+                          >
+                            <Select
+                              value={editForm.expireMode}
+                              onValueChange={(value) =>
+                                updateEditForm({
+                                  expireMode: value as ExpireMode,
+                                })
+                              }
+                              options={expireOptions}
+                              compact
+                            />
+                          </FormField>
+                          {editForm.expireMode === "custom" ? (
+                            <FormField label={t("apiKeys.expiresAtLabel")}>
+                              <Input
+                                type="datetime-local"
+                                value={editForm.expiresAt}
+                                onChange={(
+                                  event: ChangeEvent<HTMLInputElement>,
+                                ) =>
+                                  updateEditForm({
+                                    expiresAt: event.target.value,
+                                  })
+                                }
+                              />
+                            </FormField>
+                          ) : editForm.expireMode === "never" ? (
+                            <div className="flex items-center rounded-lg border border-border bg-muted/20 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+                              {t("apiKeys.clearExpirationHint")}
+                            </div>
+                          ) : (
+                            <div className="flex items-center rounded-lg border border-border bg-muted/20 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+                              {t("apiKeys.relativeExpirationHint", {
+                                days: editForm.expireMode,
+                              })}
+                            </div>
+                          )}
+                        </div>
+
+                        <FormField
+                          label={t("apiKeys.allowedGroupsLabel")}
+                          icon={<ShieldCheck className="size-3.5" />}
+                          as="div"
+                        >
+                          <GroupMultiSelect
+                            groups={editSelectableGroups}
+                            value={editForm.allowedGroupIds}
+                            onChange={(allowedGroupIds) =>
+                              updateEditForm({ allowedGroupIds })
+                            }
+                            allLabel={t("apiKeys.allowedGroupsAll")}
+                            placeholder={t("apiKeys.allowedGroupsPlaceholder")}
+                            emptyLabel={t("accounts.groupsNone")}
+                          />
+                          <p className="mt-1.5 text-xs text-muted-foreground">
+                            {t("apiKeys.allowedGroupsHint")}
+                          </p>
+                        </FormField>
+
+                        <FormField
+                          label={t("apiKeys.noAffinityGroupsLabel")}
+                          icon={<Waypoints className="size-3.5" />}
+                          as="div"
+                        >
+                          <GroupMultiSelect
+                            groups={editSelectableGroups}
+                            value={editForm.limits.noAffinityGroupIds}
+                            onChange={(noAffinityGroupIds) =>
+                              updateEditForm({
+                                limits: {
+                                  ...editForm.limits,
+                                  noAffinityGroupIds,
+                                },
+                              })
+                            }
+                            allLabel={t("apiKeys.noAffinityGroupsDisabled")}
+                            placeholder={t(
+                              "apiKeys.noAffinityGroupsPlaceholder",
+                            )}
+                            emptyLabel={t("accounts.groupsNone")}
+                          />
+                          <p className="mt-1.5 text-xs text-muted-foreground">
+                            {t("apiKeys.noAffinityGroupsHint")}
+                          </p>
+                        </FormField>
+                      </>
+                    ) : editTab === "limits" ? (
+                      <LimitsEditor
+                        value={editForm.limits}
+                        onChange={(limits) => updateEditForm({ limits })}
+                        modelOptions={modelOptionsForChannel(
+                          editForm.limits.upstreamChannel,
+                        )}
+                        groups={groups}
+                        scopeUsage={scopeUsage}
+                        allowedGroupIds={editForm.allowedGroupIds}
+                        onResetQuota={resetScopeQuota}
+                        expanded
+                      />
+                    ) : null}
+                  </form>
+                </SheetBody>
+
+                <SheetFooter className="sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex items-center">
+                    {editDirty ? (
+                      <ValuePill tone="warning" dot>
+                        {t("apiKeys.unsavedChanges")}
+                      </ValuePill>
+                    ) : null}
                   </div>
-
-                  <FormField
-                    label={t("apiKeys.allowedGroupsLabel")}
-                    icon={<ShieldCheck className="size-3.5" />}
-                    as="div"
-                  >
-                    <GroupMultiSelect
-                      groups={editSelectableGroups}
-                      value={editForm.allowedGroupIds}
-                      onChange={(allowedGroupIds) =>
-                        updateEditForm({ allowedGroupIds })
-                      }
-                      allLabel={t("apiKeys.allowedGroupsAll")}
-                      placeholder={t("apiKeys.allowedGroupsPlaceholder")}
-                      emptyLabel={t("accounts.groupsNone")}
-                    />
-                    <p className="mt-1.5 text-xs text-muted-foreground">
-                      {t("apiKeys.allowedGroupsHint")}
-                    </p>
-                  </FormField>
-
-                  <FormField
-                    label={t("apiKeys.noAffinityGroupsLabel")}
-                    icon={<Waypoints className="size-3.5" />}
-                    as="div"
-                  >
-                    <GroupMultiSelect
-                      groups={editSelectableGroups}
-                      value={editForm.limits.noAffinityGroupIds}
-                      onChange={(noAffinityGroupIds) =>
-                        updateEditForm({
-                          limits: { ...editForm.limits, noAffinityGroupIds },
-                        })
-                      }
-                      allLabel={t("apiKeys.noAffinityGroupsDisabled")}
-                      placeholder={t("apiKeys.noAffinityGroupsPlaceholder")}
-                      emptyLabel={t("accounts.groupsNone")}
-                    />
-                    <p className="mt-1.5 text-xs text-muted-foreground">
-                      {t("apiKeys.noAffinityGroupsHint")}
-                    </p>
-                  </FormField>
-                </>
-              ) : (
-                <LimitsEditor
-                  value={editForm.limits}
-                  onChange={(limits) => updateEditForm({ limits })}
-                  modelOptions={modelOptionsForChannel(
-                    editForm.limits.upstreamChannel,
-                  )}
-                  groups={groups}
-                  scopeUsage={scopeUsage}
-                  allowedGroupIds={editForm.allowedGroupIds}
-                  onResetQuota={resetScopeQuota}
-                  expanded
-                />
-              )}
-            </form>
-          ) : null}
-        </Modal>
+                  <div className="flex items-center justify-end gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => void closeEditDialog()}
+                      disabled={saving}
+                    >
+                      {t("common.cancel")}
+                    </Button>
+                    <Button
+                      type="submit"
+                      form="edit-api-key-form"
+                      disabled={saving || !editForm.name.trim() || !editDirty}
+                    >
+                      {saving ? (
+                        <Loader2 className="size-3.5 animate-spin" />
+                      ) : null}
+                      {saving ? t("common.saving") : t("common.save")}
+                    </Button>
+                  </div>
+                </SheetFooter>
+              </>
+            ) : null}
+          </SheetContent>
+        </Sheet>
 
         <Modal
           show={Boolean(createdReveal)}
@@ -2718,11 +3006,19 @@ export default function APIKeys() {
                 type="button"
                 variant="outline"
                 onClick={() => {
-                  if (createdReveal) void handleCopy(createdReveal.key);
+                  if (createdReveal) {
+                    void handleCopy(createdReveal.key, "created-reveal");
+                  }
                 }}
               >
-                <Copy className="size-3.5" />
-                {t("common.copy")}
+                {copiedToken === "created-reveal" ? (
+                  <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+                ) : (
+                  <Copy className="size-3.5" />
+                )}
+                {copiedToken === "created-reveal"
+                  ? t("common.copied")
+                  : t("common.copy")}
               </Button>
               <Button
                 type="button"
@@ -2755,17 +3051,25 @@ export default function APIKeys() {
                 <div className="text-xs font-semibold text-muted-foreground">
                   {createdReveal.name}
                 </div>
-                <div className="flex items-center gap-2">
-                  <code className="min-w-0 flex-1 break-all rounded-xl border border-border bg-muted/50 px-3 py-2.5 font-mono text-[13px] leading-relaxed text-foreground">
+                <div className="ak-secret-vault">
+                  <code className="min-w-0 flex-1 break-all font-mono text-[13px] leading-relaxed text-foreground">
                     {createdReveal.key}
                   </code>
                   <Button
                     variant="outline"
-                    size="icon"
-                    onClick={() => void handleCopy(createdReveal.key)}
+                    size="icon-sm"
+                    onClick={() =>
+                      void handleCopy(createdReveal.key, "created-reveal")
+                    }
                     title={t("common.copy")}
+                    aria-label={t("common.copy")}
+                    className="shrink-0"
                   >
-                    <Copy className="size-4" />
+                    {copiedToken === "created-reveal" ? (
+                      <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+                    ) : (
+                      <Copy className="size-3.5" />
+                    )}
                   </Button>
                 </div>
               </div>
@@ -2788,7 +3092,7 @@ export default function APIKeys() {
         </Modal>
 
         {confirmDialog}
-      </>
+      </div>
     </StateShell>
   );
 }
@@ -2946,7 +3250,8 @@ function UpstreamChannelPicker({
   onChange: (next: UpstreamChannel) => void;
 }) {
   const { t } = useTranslation();
-  const options: Array<{
+  const { isChannelVisible } = useVisibleChannels();
+  const allOptions: Array<{
     key: UpstreamChannel;
     label: string;
     icon: ReactNode;
@@ -2987,21 +3292,22 @@ function UpstreamChannelPicker({
       icon: <ChannelLogo channel="opencode" size={18} />,
     },
   ];
+  const options = allOptions.filter(
+    (option) =>
+      option.key === "auto" ||
+      option.key === value ||
+      isChannelVisible(option.key),
+  );
   return (
     <div>
-      <div className="grid grid-cols-3 gap-1 rounded-xl border border-border bg-muted/30 p-1 sm:grid-cols-6">
+      <div className="ak-channel-picker">
         {options.map(({ key, label, icon }) => (
           <button
             key={key}
             type="button"
             onClick={() => onChange(key)}
             aria-pressed={value === key}
-            className={cn(
-              "inline-flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-sm font-semibold transition-all",
-              value === key
-                ? "bg-background text-foreground shadow-sm"
-                : "text-muted-foreground opacity-70 grayscale hover:opacity-100 hover:grayscale-0 hover:text-foreground",
-            )}
+            className="ak-channel-btn"
           >
             {icon}
             <span className="truncate">{label}</span>
@@ -3009,7 +3315,9 @@ function UpstreamChannelPicker({
         ))}
       </div>
       <p className="mt-1.5 text-xs text-muted-foreground">
-        {t(`apiKeys.limits.upstreamChannelHint.${value}`)}
+        {t(`apiKeys.limits.upstreamChannelHint.${value}`, {
+          defaultValue: t("apiKeys.limits.upstreamChannelHint.auto"),
+        })}
       </p>
     </div>
   );
@@ -3216,6 +3524,7 @@ function UsageBar({
   className?: string;
   showPercent?: boolean;
 }) {
+  const { t } = useTranslation();
   if (!limit || limit <= 0) return null;
   const pct = Math.min(100, Math.max(0, (used / limit) * 100));
   return (
@@ -3228,7 +3537,7 @@ function UsageBar({
       </div>
       {showPercent ? (
         <div className="flex items-center justify-between text-[10px] font-semibold tabular-nums text-muted-foreground">
-          <span>用量比例</span>
+          <span>{t("apiKeys.quotaUsageRatio")}</span>
           <span className={cn(pct >= 90 ? "text-rose-500 font-bold" : pct >= 70 ? "text-amber-500 font-bold" : "text-emerald-600 dark:text-emerald-400 font-bold")}>
             {pct.toFixed(0)}%
           </span>
@@ -3277,97 +3586,6 @@ function KeyStatusBadge({
   );
 }
 
-// KeyScopeBudgetBadge 在列表里展示该 Key 的分组/账号预算状态：有耗尽的就标红并给数量，
-// 否则显示最紧那条的占比。详情（每个窗口、累计额度、命中次数）留在编辑抽屉里。
-function KeyScopeBudgetBadge({
-  items,
-  t,
-}: {
-  items?: APIKeyScopeSummaryItem[];
-  t: Translator;
-}) {
-  if (!items || items.length === 0) return null;
-  const exhausted = items.filter((item) => item.exhausted);
-  if (exhausted.length > 0) {
-    return (
-      <Badge
-        variant="outline"
-        className="gap-1 border-destructive/40 text-[10px] text-destructive"
-        title={exhausted
-          .map((item) => item.scope_name || `#${item.scope_id}`)
-          .join(", ")}
-      >
-        <ShieldAlert className="size-3" />
-        {t("apiKeys.limits.scopeBadgeExhausted", {
-          count: exhausted.length,
-          total: items.length,
-        })}
-      </Badge>
-    );
-  }
-  const tightest = items.reduce(
-    (best, item) => (item.ratio > best.ratio ? item : best),
-    items[0],
-  );
-  return (
-    <Badge variant="outline" className="gap-1 text-[10px] text-muted-foreground">
-      <ShieldCheck className="size-3" />
-      {t("apiKeys.limits.scopeBadgeActive", {
-        percent: Math.min(100, Math.round(tightest.ratio * 100)),
-        window: tightest.window || "-",
-      })}
-    </Badge>
-  );
-}
-
-// APIKeyPromptPolicyBadge separates the effective Prompt policy from the
-// optional NewAPI identity binding. An unbound key still follows the global
-// Prompt Filter; the badge makes that explicit instead of implying bypass.
-function APIKeyPromptPolicyBadge({
-  binding,
-}: {
-  binding?: PromptFilterNewAPIBinding;
-}) {
-  const { t } = useTranslation();
-  const scope = binding?.prompt_filter_scope ?? "inherit";
-  const scopeLabel =
-    scope === "off"
-      ? t("apiKeys.promptFilterScopeOff")
-      : scope === "local_only"
-        ? t("apiKeys.promptFilterScopeLocal")
-        : t("apiKeys.promptFilterScopeGlobal");
-  const identityLabel = binding
-    ? binding.require_signed_identity
-      ? t("apiKeys.promptFilterIdentityRequired")
-      : t("apiKeys.promptFilterIdentityBound")
-    : t("apiKeys.promptFilterIdentityUnbound");
-  return (
-    <span className="inline-flex max-w-full flex-wrap items-center gap-1">
-      <Badge
-        variant="outline"
-        className={cn(
-          "max-w-full truncate border-transparent bg-sky-500/10 px-1.5 py-0 text-[10px] font-semibold text-sky-700 dark:text-sky-300",
-          scope === "off" && "bg-rose-500/10 text-rose-700 dark:text-rose-300",
-          scope === "local_only" && "bg-amber-500/10 text-amber-700 dark:text-amber-300",
-        )}
-        title={scopeLabel}
-      >
-        {scopeLabel}
-      </Badge>
-      <Badge
-        variant="outline"
-        className={cn(
-          "max-w-full truncate border-transparent bg-muted/70 px-1.5 py-0 text-[10px] font-medium text-muted-foreground",
-          !binding && "bg-amber-500/10 text-amber-700 dark:text-amber-300",
-        )}
-        title={identityLabel}
-      >
-        {identityLabel}
-      </Badge>
-    </span>
-  );
-}
-
 function formatQuotaLimit(keyRow: APIKeyRow, t: Translator) {
   if (!keyRow.quota_limit || keyRow.quota_limit <= 0) {
     return t("apiKeys.unlimited");
@@ -3397,63 +3615,6 @@ function formatUSD(value: number) {
   if (value >= 1) return `$${value.toFixed(2)}`;
   if (value >= 0.01) return `$${value.toFixed(4)}`;
   return `$${value.toFixed(6)}`;
-}
-
-function WindowCostBars({
-  limits,
-  usage,
-}: {
-  limits: APIKeyLimits;
-  usage: APIKeyWindowUsage;
-}) {
-  const bars: { label: string; used: number; limit: number }[] = [];
-  if (limits.cost_limit_daily && limits.cost_limit_daily > 0) {
-    bars.push({
-      label: "1D",
-      used: usage.cost_today ?? 0,
-      limit: limits.cost_limit_daily,
-    });
-  }
-  if (limits.cost_limit_5h && limits.cost_limit_5h > 0) {
-    bars.push({ label: "5h", used: usage.cost_5h, limit: limits.cost_limit_5h });
-  }
-  if (limits.cost_limit_7d && limits.cost_limit_7d > 0) {
-    bars.push({ label: "7d", used: usage.cost_7d, limit: limits.cost_limit_7d });
-  }
-  if (limits.cost_limit_30d && limits.cost_limit_30d > 0) {
-    bars.push({
-      label: "30d",
-      used: usage.cost_30d,
-      limit: limits.cost_limit_30d,
-    });
-  }
-  if (bars.length === 0) return null;
-  return (
-    <div className="mt-2 rounded-lg border border-border/60 bg-muted/20 p-2 space-y-1.5">
-      {bars.map((bar) => {
-        const pct = Math.min(100, Math.max(0, (bar.used / bar.limit) * 100));
-        return (
-          <div key={bar.label} className="flex items-center justify-between gap-2 text-[10px]">
-            <span className="w-6 font-semibold font-mono text-muted-foreground">
-              {bar.label}
-            </span>
-            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted shadow-inner">
-              <div
-                className={cn(
-                  "h-full rounded-full transition-all duration-300",
-                  usageToneClass(pct),
-                )}
-                style={{ width: `${pct}%` }}
-              />
-            </div>
-            <span className="font-mono tabular-nums font-semibold text-muted-foreground shrink-0">
-              {formatUSD(bar.used)}/{formatUSD(bar.limit)}
-            </span>
-          </div>
-        );
-      })}
-    </div>
-  );
 }
 
 function AllowedGroupsDisplay({
@@ -3918,41 +4079,42 @@ function LimitSection({
 
 function APIKeysSkeleton() {
   return (
-    <div className="space-y-4" aria-busy="true" aria-live="polite">
+    <div
+      className="api-keys-page space-y-5"
+      aria-busy="true"
+      aria-live="polite"
+    >
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div className="space-y-2">
           <div className="h-8 w-40 animate-pulse rounded-lg bg-muted" />
           <div className="h-4 w-72 max-w-full animate-pulse rounded-md bg-muted/70" />
         </div>
         <div className="flex gap-2">
-          <div className="h-8 w-20 animate-pulse rounded-lg bg-muted" />
+          <div className="h-8 w-24 animate-pulse rounded-lg bg-muted" />
           <div className="h-8 w-28 animate-pulse rounded-lg bg-muted" />
         </div>
       </div>
-      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+      <div className="ak-metrics">
         {[0, 1, 2, 3].map((i) => (
-          <Card key={i} className="py-0">
-            <CardContent className="space-y-3 p-4">
-              <div className="h-3 w-16 animate-pulse rounded bg-muted" />
-              <div className="h-7 w-12 animate-pulse rounded bg-muted" />
-              <div className="h-3 w-24 animate-pulse rounded bg-muted/70" />
-            </CardContent>
-          </Card>
+          <div
+            key={i}
+            className="h-[118px] animate-pulse rounded-[18px] border border-border bg-muted/40"
+          />
         ))}
       </div>
-      <div className="h-9 w-52 animate-pulse rounded-xl bg-muted/60" />
-      <div className="toolbar-surface space-y-2.5">
+      <div className="h-9 w-56 animate-pulse rounded-xl bg-muted/60" />
+      <div className="ak-toolbar">
+        <div className="h-9 w-full max-w-[300px] animate-pulse rounded-xl bg-muted/70" />
         <div className="flex gap-2">
-          {[0, 1, 2, 3, 4].map((i) => (
+          {[0, 1, 2, 3].map((i) => (
             <div
               key={i}
-              className="h-7 w-16 animate-pulse rounded-lg bg-muted"
+              className="h-8 w-16 animate-pulse rounded-lg bg-muted"
             />
           ))}
         </div>
-        <div className="h-8 w-full max-w-sm animate-pulse rounded-lg bg-muted/70" />
       </div>
-      <div className="data-table-shell hidden overflow-hidden lg:block">
+      <div className="ak-table-card hidden lg:block">
         <div className="space-y-0">
           {[0, 1, 2, 3, 4, 5].map((i) => (
             <div
@@ -3960,20 +4122,17 @@ function APIKeysSkeleton() {
               className="flex items-center gap-4 border-b border-border/70 px-4 py-3.5 last:border-b-0"
             >
               <div className="h-4 w-28 animate-pulse rounded bg-muted" />
-              <div className="h-4 w-40 animate-pulse rounded bg-muted/70" />
+              <div className="h-6 w-44 animate-pulse rounded-lg bg-muted/70" />
               <div className="h-4 w-20 animate-pulse rounded bg-muted/60" />
               <div className="h-4 w-24 animate-pulse rounded bg-muted/50" />
-              <div className="ml-auto h-4 w-16 animate-pulse rounded bg-muted/40" />
+              <div className="ml-auto h-7 w-28 animate-pulse rounded-lg bg-muted/40" />
             </div>
           ))}
         </div>
       </div>
       <div className="grid gap-3 lg:hidden">
         {[0, 1, 2].map((i) => (
-          <div
-            key={i}
-            className="space-y-3 rounded-2xl border border-border/80 bg-card p-3.5"
-          >
+          <div key={i} className="ak-mobile-card space-y-3">
             <div className="h-4 w-32 animate-pulse rounded bg-muted" />
             <div className="h-8 w-full animate-pulse rounded-lg bg-muted/70" />
             <div className="h-12 w-full animate-pulse rounded-xl bg-muted/50" />
@@ -4164,6 +4323,7 @@ function TokenLimitField({
           onValueChange={(next) => onUnitChange(next as TokenLimitUnit)}
           options={unitOptions}
           compact
+          dropdownFitContent
         />
       </div>
     </div>
@@ -4358,6 +4518,7 @@ function ScopeLimitCard({
               })
             }
             className="text-xs"
+            dropdownFitContent
           />
         </div>
         <div className="w-full min-w-0 flex-1 space-y-1">

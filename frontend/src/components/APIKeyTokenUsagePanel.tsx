@@ -13,6 +13,7 @@ import { formatCompactEmail } from "../lib/utils";
 import { formatUsageNumber } from "../lib/usageFormat";
 import { getErrorMessage } from "../utils/error";
 import { Badge } from "@/components/ui/badge";
+import { GlideMenu, ValuePill } from "@/components/ui/beautiful";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -24,15 +25,20 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import {
+  Activity,
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
   ChevronDown,
   ChevronRight,
+  CircleDollarSign,
+  Layers,
   Loader2,
   RefreshCw,
   Search,
   Server,
+  X,
 } from "lucide-react";
 
 // 与 AccountUsageModal 的分布色板保持一致,展开明细用色点区分上游账号。
@@ -377,6 +383,22 @@ export default function APIKeyTokenUsagePanel({
     }
   };
 
+  const summary = useMemo(() => {
+    let requests = 0;
+    let totalTokens = 0;
+    let maxTokens = 0;
+    let errorCount = 0;
+    let userBilled = 0;
+    for (const item of sortedItems) {
+      requests += item.requests;
+      totalTokens += item.total_tokens;
+      if (item.total_tokens > maxTokens) maxTokens = item.total_tokens;
+      errorCount += item.error_count;
+      userBilled += item.user_billed;
+    }
+    return { requests, totalTokens, maxTokens, errorCount, userBilled };
+  }, [sortedItems]);
+
   const rangeChips: { key: RangeKey; label: string }[] = [
     { key: "today", label: t("apiKeys.tokenUsageRangeToday") },
     { key: "week", label: t("apiKeys.tokenUsageRangeWeek") },
@@ -385,7 +407,7 @@ export default function APIKeyTokenUsagePanel({
   ];
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h3 className="text-base font-semibold tracking-tight text-foreground">
@@ -402,28 +424,95 @@ export default function APIKeyTokenUsagePanel({
           onClick={() => void reload()}
           disabled={loading}
           title={t("common.refresh")}
+          aria-label={t("common.refresh")}
         >
           <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} />
         </Button>
       </div>
 
+      <div className="ak-usage-summary">
+        <div className="ak-usage-stat" data-tone="primary">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-medium text-muted-foreground">
+              {t("apiKeys.tokenUsageColRequests")}
+            </span>
+            <span className="ak-usage-stat-icon" aria-hidden="true">
+              <Activity className="size-3.5" />
+            </span>
+          </div>
+          <span className="text-xl font-semibold tabular-nums tracking-tight text-foreground">
+            {formatUsageNumber(summary.requests, showFullUsageNumbers, locale)}
+          </span>
+        </div>
+        <div className="ak-usage-stat" data-tone="info">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-medium text-muted-foreground">
+              {t("apiKeys.tokenUsageColTotal")}
+            </span>
+            <span className="ak-usage-stat-icon" aria-hidden="true">
+              <Layers className="size-3.5" />
+            </span>
+          </div>
+          <span className="text-xl font-semibold tabular-nums tracking-tight text-foreground">
+            {formatUsageNumber(summary.totalTokens, showFullUsageNumbers, locale)}
+          </span>
+        </div>
+        <div
+          className="ak-usage-stat"
+          data-tone={summary.errorCount > 0 ? "danger" : "neutral"}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-medium text-muted-foreground">
+              {t("apiKeys.tokenUsageColErrors")}
+            </span>
+            <span className="ak-usage-stat-icon" aria-hidden="true">
+              <AlertTriangle className="size-3.5" />
+            </span>
+          </div>
+          <span
+            className={`text-xl font-semibold tabular-nums tracking-tight ${
+              summary.errorCount > 0
+                ? "text-rose-600 dark:text-rose-400"
+                : "text-foreground"
+            }`}
+          >
+            {formatUsageNumber(summary.errorCount, showFullUsageNumbers, locale)}
+          </span>
+        </div>
+        <div className="ak-usage-stat" data-tone="success">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-medium text-muted-foreground">
+              {t("apiKeys.tokenUsageColCost")}
+            </span>
+            <span className="ak-usage-stat-icon" aria-hidden="true">
+              <CircleDollarSign className="size-3.5" />
+            </span>
+          </div>
+          <span className="text-xl font-semibold tabular-nums tracking-tight text-emerald-700 dark:text-emerald-400">
+            {formatUSD(summary.userBilled)}
+          </span>
+        </div>
+      </div>
+
       <div className="flex flex-wrap items-center gap-2.5">
-        <div className="inline-flex items-center gap-0.5 rounded-xl border border-border/80 bg-muted/25 p-1 shadow-sm">
+        <GlideMenu
+          className="ak-status-rail"
+          indicatorClassName="rounded-[9px]"
+        >
           {rangeChips.map((chip) => (
             <button
               key={chip.key}
               type="button"
+              role="tab"
+              data-glide-item="true"
+              aria-selected={rangeKey === chip.key}
               onClick={() => setRangeKey(chip.key)}
-              className={`shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all ${
-                rangeKey === chip.key
-                  ? "bg-primary text-primary-foreground shadow-sm"
-                  : "text-muted-foreground hover:bg-background/80 hover:text-foreground"
-              }`}
+              className="ak-status-tab"
             >
               {chip.label}
             </button>
           ))}
-        </div>
+        </GlideMenu>
 
         {rangeKey === "custom" && (
           <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border/80 bg-muted/15 px-2.5 py-1.5">
@@ -455,21 +544,33 @@ export default function APIKeyTokenUsagePanel({
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder={t("apiKeys.tokenUsageSearchPlaceholder")}
-            className="h-9 rounded-xl border-border/80 bg-background pl-9 text-[13px] shadow-sm"
+            className="h-9 rounded-xl border-input/80 bg-background/70 pl-9 pr-8 text-xs shadow-none focus-visible:bg-background"
           />
+          {search ? (
+            <button
+              type="button"
+              onClick={() => setSearch("")}
+              className="absolute right-2 top-1/2 inline-flex size-5 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+              aria-label={t("apiKeys.clearFilters")}
+            >
+              <X className="size-3.5" />
+            </button>
+          ) : null}
         </div>
       </div>
 
       <div className="flex items-center justify-between gap-2">
-        <span className="inline-flex items-center rounded-full bg-muted/60 px-2.5 py-0.5 text-xs font-medium tabular-nums text-muted-foreground">
-          {t("apiKeys.tokenUsageRowCount", { count: sortedItems.length })}
-        </span>
+        <ValuePill tone="neutral">
+          <span className="font-mono tabular-nums">
+            {t("apiKeys.tokenUsageRowCount", { count: sortedItems.length })}
+          </span>
+        </ValuePill>
         <span className="hidden text-[11px] text-muted-foreground sm:inline">
           {t("apiKeys.keyAccountsHint")}
         </span>
       </div>
 
-      <div className="data-table-shell">
+      <div className="ak-table-card">
         <Table>
           <TableHeader>
             <TableRow>
@@ -626,7 +727,27 @@ export default function APIKeyTokenUsagePanel({
                         {formatUsageNumber(item.cached_tokens, showFullUsageNumbers, locale)}
                       </TableCell>
                       <TableCell className="text-right font-semibold tabular-nums">
-                        {formatUsageNumber(item.total_tokens, showFullUsageNumbers, locale)}
+                        <div className="flex flex-col items-end gap-1">
+                          <span>
+                            {formatUsageNumber(
+                              item.total_tokens,
+                              showFullUsageNumbers,
+                              locale,
+                            )}
+                          </span>
+                          {summary.maxTokens > 0 ? (
+                            <span
+                              className="ak-usage-share-bar"
+                              aria-hidden="true"
+                            >
+                              <i
+                                style={{
+                                  width: `${Math.max(4, Math.round((item.total_tokens / summary.maxTokens) * 100))}%`,
+                                }}
+                              />
+                            </span>
+                          ) : null}
+                        </div>
                       </TableCell>
                       <TableCell
                         className={`text-right tabular-nums ${

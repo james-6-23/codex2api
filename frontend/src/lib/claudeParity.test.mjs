@@ -7,6 +7,7 @@ const dashboard = readFileSync(new URL('../pages/Dashboard.tsx', import.meta.url
 const usage = readFileSync(new URL('../pages/Usage.tsx', import.meta.url), 'utf8')
 const usageLogMetrics = readFileSync(new URL('../components/UsageLogMetrics.tsx', import.meta.url), 'utf8')
 const apiKeys = readFileSync(new URL('../pages/APIKeys.tsx', import.meta.url), 'utf8')
+const apiKeyPolicyChips = readFileSync(new URL('../pages/api-keys/APIKeyPolicyChips.tsx', import.meta.url), 'utf8')
 const proxies = readFileSync(new URL('../pages/Proxies.tsx', import.meta.url), 'utf8')
 const accountsPage = readFileSync(new URL('../pages/Accounts.tsx', import.meta.url), 'utf8')
 const scheduler = readFileSync(new URL('../pages/SchedulerBoard.tsx', import.meta.url), 'utf8')
@@ -133,7 +134,8 @@ test('Claude security limits default to upstream-compatible unlimited mode', () 
 test('API key rows expose Prompt scope separately from NewAPI identity binding', () => {
   assert.match(apiKeys, /getPromptFilterNewAPIBindings/)
   assert.match(apiKeys, /promptBindings/)
-  assert.match(apiKeys, /promptFilterScope|newapiPolicyStatus/i)
+  assert.match(apiKeys, /APIKeyPromptPolicyChip/)
+  assert.match(apiKeyPolicyChips, /promptFilterScope|newapiPolicyStatus/i)
 })
 
 test('Claude disabled rows use the shared account-state table treatment', () => {

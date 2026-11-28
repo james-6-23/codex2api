@@ -432,6 +432,16 @@
     "notProbed": "未驗證"
   },
   "apiKeys": {
+    "quotaUsageRatio": "用量比例",
+    "editTabPermissions": "自助權限",
+    "unsavedChanges": "有未儲存修改",
+    "channelFilterAll": "全部渠道",
+    "policyCompactOff": "Prompt 關",
+    "policyCompactLocal": "僅本地",
+    "policyCompactBound": "NewAPI",
+    "policyCompactSigned": "簽名校驗",
+    "portalsActiveLabel": "已開啟入口",
+    "tabPortals": "鑑權與入口",
     "resetWeeklyQuota": "重置7天額度",
     "resetWeeklyQuotaTitle": "重置7天額度並免計對應費用？",
     "resetWeeklyQuotaDesc": "重置目前7天費用及Token用量，並將對應實際費用從30天計費用量中扣除，最多免計 {{amount}}。額度上限、累計額度、5小時及其他限制保持不變，歷史帳單保留。此操作無法復原。",
@@ -460,7 +470,8 @@
         "grok": "此 Key 只調度 Grok 帳號，並使用該渠道的模型目錄。",
         "antigravity": "此 Key 只調度 Google Antigravity 帳號，並使用 Gemini 模型目錄。",
         "claude": "此 Key 只調度 Claude 帳號，並使用 Claude 模型目錄。",
-        "kiro": "此 Key 只調度 Kiro 帳號，並使用 Kiro 模型目錄。"
+        "kiro": "此 Key 只調度 Kiro 帳號，並使用 Kiro 模型目錄。",
+        "opencode": "此 Key 只調度 OpenCode 帳號，並使用 OpenCode 模型目錄。"
       }
     }
   },
