@@ -1,5 +1,13 @@
 # Changelog
 
+## v3.2.4 - 2026-11-29
+
+### Fixes
+
+- **System update modal shows the up-to-date status on Docker deployments instead of a warning badge.** In container environments, the backend attaches an informational Docker upgrade notice to `warning`, which previously took precedence over the up-to-date check and displayed a yellow warning pill even when the running version matched the latest release. The modal now reserves the warning badge for actual update-source failures (when release metadata is unavailable), displays the green up-to-date status when the latest release matches, and keeps the Docker upgrade notice in the left-rail callout.
+
+- **API Keys window cost pills keep standard two-decimal USD formatting and browser regression tests cover the redesigned drawer.** Window cost pills now format amounts of $1 and above with two decimal places (matching the main quota display), and the standalone API Keys browser test harness wraps `APIKeys` with `VisibleChannelsProvider` and verifies in-flight permission saves across the new Portal Access tab.
+
 ## v3.2.3 - 2026-11-29
 
 ### Features
