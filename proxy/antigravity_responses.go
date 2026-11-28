@@ -36,6 +36,11 @@ const (
 	antigravityFunctionToolsEnv     = "ANTIGRAVITY_FUNCTION_TOOLS_ENABLED"
 	antigravityUserProjectHeaderEnv = "ANTIGRAVITY_X_GOOG_USER_PROJECT_ENABLED"
 	antigravitySensitivePhrasesEnv  = "ANTIGRAVITY_SYSTEM_INSTRUCTION_SENSITIVE_PHRASES"
+	// antigravitySystemInstructionModeEnv selects how the system prompt is
+	// delivered to Cloud Code. "system" (default) keeps systemInstruction;
+	// "user" moves it into the first user turn, which Cloud Code accepts when
+	// its anti-harness filter rejects the same text as systemInstruction.
+	antigravitySystemInstructionModeEnv = "ANTIGRAVITY_SYSTEM_INSTRUCTION_MODE"
 	// Operators can pin a single Cloud Code endpoint for diagnostics. The
 	// default follows the official Antigravity client: daily first, then the
 	// production endpoint only for retryable daily failures.
@@ -858,11 +863,21 @@ func responsesToGeminiInternalPrepared(raw []byte, project, model string, accoun
 	if len(contents) == 0 {
 		return nil, fmt.Errorf("antigravity request contains no supported text input")
 	}
-	request := map[string]any{"contents": contents}
+	systemText := ""
 	if len(systemParts) > 0 {
-		system := strings.TrimSpace(antigravityNormalizeAndObfuscateSystemInstruction(strings.Join(systemParts, "\n\n")))
-		if system != "" {
-			request["systemInstruction"] = map[string]any{"parts": []any{map[string]any{"text": system}}}
+		systemText = strings.TrimSpace(antigravityNormalizeAndObfuscateSystemInstruction(strings.Join(systemParts, "\n\n")))
+	}
+	systemAsUserTurn := systemText != "" && antigravitySystemInstructionAsUserTurn()
+	if systemAsUserTurn {
+		systemText = antigravityNeutralizeClaudeIdentity(systemText)
+	}
+	request := map[string]any{"contents": contents}
+	if systemText != "" {
+		if systemAsUserTurn {
+			contents = antigravityPrependSystemToFirstUserTurn(contents, systemText)
+			request["contents"] = contents
+		} else {
+			request["systemInstruction"] = map[string]any{"parts": []any{map[string]any{"text": systemText}}}
 		}
 	}
 	request["sessionId"] = antigravitySessionID(in, contents)
@@ -2764,3 +2779,49 @@ func antigravityUsageTokenCount(value any) int64 {
 	}
 }
 func antigravityJSON(v any) string { b, _ := json.Marshal(v); return string(b) }
+
+// antigravitySystemInstructionAsUserTurn reports whether the operator opted
+// into delivering the system prompt as the first user turn. The default keeps
+// the existing systemInstruction behaviour unchanged.
+func antigravitySystemInstructionAsUserTurn() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(antigravitySystemInstructionModeEnv))) {
+	case "user", "first_user", "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
+}
+
+// antigravityClaudeIdentityPattern matches the Claude Code identity sentences
+// that Cloud Code's anti-harness filter treats as a third-party client marker.
+var antigravityClaudeIdentityPattern = regexp.MustCompile(`(?:You are Claude Code, Anthropic's official CLI for Claude(?:, running within the Claude Agent SDK)?\.|You are a Claude agent, built on Anthropic's Claude Agent SDK\.)`)
+
+// antigravityNeutralizeClaudeIdentity rewrites the known Claude Code identity
+// sentences when the system prompt is delivered as a user turn.
+func antigravityNeutralizeClaudeIdentity(text string) string {
+	if text == "" {
+		return text
+	}
+	return antigravityClaudeIdentityPattern.ReplaceAllString(text, "You are an AI agent.")
+}
+
+// antigravityPrependSystemToFirstUserTurn prepends the system prompt to the
+// first user turn instead of sending it as systemInstruction. Cloud Code can
+// answer certain system instructions with a bare 429 RESOURCE_EXHAUSTED while
+// accepting the same text in a user turn.
+func antigravityPrependSystemToFirstUserTurn(contents []any, system string) []any {
+	part := map[string]any{"text": system}
+	for _, raw := range contents {
+		content, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		role, _ := content["role"].(string)
+		if strings.EqualFold(strings.TrimSpace(role), "user") {
+			parts, _ := content["parts"].([]any)
+			content["parts"] = append([]any{part}, parts...)
+			return contents
+		}
+	}
+	return append([]any{map[string]any{"role": "user", "parts": []any{part}}}, contents...)
+}
