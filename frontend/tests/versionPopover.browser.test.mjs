@@ -46,7 +46,7 @@ before(async () => {
 
 after(async () => { await browser?.close() })
 
-async function fixture(t, version, { mobile = false, cached = false, backend = version, deploymentMode = 'docker' } = {}) {
+async function fixture(t, version, { mobile = false, cached = false, backend = version, deploymentMode = 'docker', updateOverride = null } = {}) {
   const page = await browser.newPage({ viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 1000 } })
   page.setDefaultTimeout(5_000)
   const errors = []
@@ -55,7 +55,7 @@ async function fixture(t, version, { mobile = false, cached = false, backend = v
   t.after(() => page.close())
   await page.route('http://version-popover.test/**', route => route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' }))
   await page.goto('http://version-popover.test/')
-  await page.evaluate(({ version, cached, backend, deploymentMode }) => {
+  await page.evaluate(({ version, cached, backend, deploymentMode, updateOverride }) => {
     window.__buildVersion = version
     window.__updateRequests = []
     localStorage.setItem('lang', 'zh')
@@ -83,11 +83,12 @@ async function fixture(t, version, { mobile = false, cached = false, backend = v
         release_name: 'v3.1.6',
         release_notes: '## 新增功能\n- 支持系统更新弹窗\n- 查看完整发布说明',
         release_url: 'https://example.test/releases/v3.1.6',
+        ...(updateOverride || {}),
       }
       else if (pathname === '/api/admin/keys') body = { keys: [{ id: 1 }] }
       return new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } })
     }
-  }, { version, cached, backend, deploymentMode })
+  }, { version, cached, backend, deploymentMode, updateOverride })
   await page.addStyleTag({ content: css })
   await page.addScriptTag({ content: script })
   return page
@@ -171,4 +172,44 @@ test('dev build stays idle until modal opens, then loads release notes on demand
   await modal.getByText('二进制', { exact: true }).waitFor()
   await modal.getByText('支持系统更新弹窗', { exact: true }).waitFor()
   assert.equal(await modal.getByRole('button', { name: '立即更新', exact: true }).count(), 0)
+})
+
+test('latest official Docker release shows up-to-date status instead of warning despite Docker caveat', async t => {
+  const page = await fixture(t, 'v3.2.3', {
+    deploymentMode: 'docker',
+    updateOverride: {
+      latest_version: '3.2.3',
+      has_update: false,
+      release_name: 'v3.2.3',
+      release_url: 'https://example.test/releases/v3.2.3',
+      warning: '检测到容器环境:在线更新只替换当前容器内的二进制,容器重建后会恢复为镜像自带版本,建议改用拉取新镜像的方式升级',
+    },
+  })
+  const badge = page.getByRole('button', { name: 'v3.2.3', exact: true }).filter({ visible: true })
+  await badge.waitFor()
+  await badge.click()
+  const modal = page.locator('#version-details')
+  await modal.getByText('已是最新版本', { exact: true }).waitFor()
+  assert.equal(await modal.getByText('警告', { exact: true }).count(), 0)
+  await modal.getByText(/检测到容器环境/).waitFor()
+})
+
+test('update source failure without release metadata still shows warning status', async t => {
+  const page = await fixture(t, 'v3.2.3', {
+    deploymentMode: 'binary',
+    updateOverride: {
+      latest_version: '3.2.3',
+      has_update: false,
+      release_name: '',
+      release_notes: '',
+      release_url: '',
+      warning: '更新源暂时不可用，已跳过本次自动检查',
+    },
+  })
+  const badge = page.getByRole('button', { name: 'v3.2.3', exact: true }).filter({ visible: true })
+  await badge.waitFor()
+  await badge.click()
+  const modal = page.locator('#version-details')
+  await modal.getByText('警告', { exact: true }).waitFor()
+  await modal.getByText('更新源暂时不可用，已跳过本次自动检查', { exact: true }).waitFor()
 })

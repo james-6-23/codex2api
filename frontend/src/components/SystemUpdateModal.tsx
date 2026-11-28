@@ -116,6 +116,10 @@ export default function SystemUpdateModal({
 
   const publishedDate = formatReleaseDate(updateInfo?.published_at)
 
+  const isUpdateCheckWarning = Boolean(
+    updateInfo?.warning && !updateInfo.release_url && !updateInfo.release_name,
+  )
+
   const statusBadge = (() => {
     if (restartingAfterUpdate) {
       return {
@@ -171,7 +175,7 @@ export default function SystemUpdateModal({
         className: 'border-emerald-500/25 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300',
       }
     }
-    if (updateInfo?.warning) {
+    if (isUpdateCheckWarning) {
       return {
         label: t('systemUpdate.status.warning'),
         icon: TriangleAlert,
@@ -187,6 +191,15 @@ export default function SystemUpdateModal({
         spin: false,
         dot: 'bg-emerald-500',
         className: 'border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+      }
+    }
+    if (updateInfo?.warning) {
+      return {
+        label: t('systemUpdate.status.warning'),
+        icon: TriangleAlert,
+        spin: false,
+        dot: 'bg-amber-500',
+        className: 'border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300',
       }
     }
     return {

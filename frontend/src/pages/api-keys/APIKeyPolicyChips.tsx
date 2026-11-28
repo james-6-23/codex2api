@@ -12,11 +12,10 @@ type Translator = (key: string, options?: Record<string, unknown>) => string;
 
 function formatCompactUSD(value: number) {
   if (!Number.isFinite(value)) return "$0";
-  if (value >= 10) return `$${value.toFixed(1)}`;
   if (value >= 1) return `$${value.toFixed(2)}`;
-  if (value >= 0.01) return `$${value.toFixed(3)}`;
+  if (value >= 0.01) return `$${value.toFixed(4)}`;
   if (value === 0) return "$0";
-  return `$${value.toFixed(4)}`;
+  return `$${value.toFixed(6)}`;
 }
 
 /**

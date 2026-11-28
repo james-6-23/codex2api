@@ -25,10 +25,11 @@ before(async () => {
         import Permissions from ${JSON.stringify(path.join(root, 'src/components/KeyUsageAccountPermissions.tsx'))};
         import APIKeys from ${JSON.stringify(path.join(root, 'src/pages/APIKeys.tsx'))};
         import {ToastProvider} from ${JSON.stringify(path.join(root, 'src/components/ToastProvider.tsx'))};
+        import {VisibleChannelsProvider} from ${JSON.stringify(path.join(root, 'src/visibleChannels.tsx'))};
         import {MemoryRouter} from 'react-router-dom';
         import ${JSON.stringify(path.join(root, 'src/i18n.ts'))}; import ${JSON.stringify(path.join(root, 'src/index.css'))};
         createRoot(document.getElementById('root')).render(window.__keyEditor
-          ? React.createElement(MemoryRouter,null,React.createElement(ToastProvider,null,React.createElement(APIKeys)))
+          ? React.createElement(MemoryRouter,null,React.createElement(VisibleChannelsProvider,null,React.createElement(ToastProvider,null,React.createElement(APIKeys))))
           : React.createElement(React.Fragment,null,
           React.createElement(Permissions), React.createElement(Accounts,{apiKey:'fixture-key'})));`
     },
@@ -76,6 +77,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
         } else if (path === '/api/admin/account-groups') body = { groups: [] }
         else if (path === '/api/admin/models') body = { models: ['gpt-5.5'] }
         else if (path === '/api/admin/settings') body = { public_key_usage_page_enabled: true }
+        else if (path === '/api/admin/settings/visible-channels') body = { channels: ['codex', 'claude', 'antigravity', 'grok', 'kiro', 'opencode'] }
         else if (path === '/api/admin/prompt-filter/newapi-bindings') body = { bindings: [] }
         else if (path === '/api/admin/keys-concurrency') body = { concurrency: {} }
         else if (path === '/api/admin/keys/10/reset-weekly-quota' && options.method === 'POST') {
@@ -145,6 +147,7 @@ test('key permissions retain an in-flight save across edit tabs', async t => {
       else if (path === '/api/admin/account-groups') body = { groups: [] }
       else if (path === '/api/admin/models') body = { models: ['gpt-5.5'] }
       else if (path === '/api/admin/settings') body = { public_key_usage_page_enabled: true }
+      else if (path === '/api/admin/settings/visible-channels') body = { channels: ['codex', 'claude', 'antigravity', 'grok', 'kiro', 'opencode'] }
       else if (path === '/api/admin/prompt-filter/newapi-bindings') body = { bindings: [] }
       else if (path === '/api/admin/keys-concurrency') body = { concurrency: {} }
       else if (path === '/api/admin/keys/10/model-request-usage') body = { model_request_usage: [] }
@@ -164,13 +167,14 @@ test('key permissions retain an in-flight save across edit tabs', async t => {
   await page.addScriptTag({ content: script })
   await page.getByRole('button', { name: '编辑', exact: true }).click()
   const dialog = page.getByRole('dialog')
+  await dialog.getByRole('tab', { name: '自助权限', exact: true }).click()
   const view = dialog.getByRole('switch', { name: '继承全局账号查看权限', exact: true })
   const reset = dialog.getByRole('switch', { name: '继承全局重置卡权限', exact: true })
   await view.click()
   await page.waitForFunction(() => window.__policyWrites.length === 1)
   await dialog.getByRole('tab', { name: '高级限额', exact: true }).click()
   assert.equal(await view.isVisible(), false)
-  await dialog.getByRole('tab', { name: '基本设置', exact: true }).click()
+  await dialog.getByRole('tab', { name: '自助权限', exact: true }).click()
   await view.waitFor()
   assert.equal(await view.isDisabled(), true, 'tab changes must preserve the pending save')
   assert.equal(await reset.isDisabled(), true)
