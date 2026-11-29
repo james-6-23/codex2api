@@ -868,7 +868,8 @@ func responsesToGeminiInternalPrepared(raw []byte, project, model string, accoun
 	if systemAsUserTurn {
 		// Neutralize before obfuscation: phrase masking inserts a zero-width
 		// space inside "Claude Agent SDK", which would defeat the exact match.
-		systemRaw = antigravityNeutralizeClaudeIdentity(systemRaw)
+		// Fenced code blocks are masked so sample prompts stay untouched.
+		systemRaw = antigravityNeutralizeClaudeIdentityOutsideCode(systemRaw)
 	}
 	systemText := ""
 	if strings.TrimSpace(systemRaw) != "" {
@@ -2810,6 +2811,16 @@ func antigravityNeutralizeClaudeIdentity(text string) string {
 		return text
 	}
 	return antigravityClaudeIdentityPattern.ReplaceAllString(text, "You are an AI agent.")
+}
+
+// antigravityNeutralizeClaudeIdentityOutsideCode applies the identity rewrite
+// outside fenced code blocks, so documentation samples that quote a harness
+// identity sentence are preserved byte for byte.
+func antigravityNeutralizeClaudeIdentityOutsideCode(text string) string {
+	if text == "" {
+		return text
+	}
+	return maskCodeBlocksAndApply(text, antigravityNeutralizeClaudeIdentity)
 }
 
 // antigravityPrependSystemToFirstUserTurn prepends the system prompt to the

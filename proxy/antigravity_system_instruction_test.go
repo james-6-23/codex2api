@@ -83,6 +83,7 @@ func TestAntigravitySystemInstructionUserTurnWithoutSystem(t *testing.T) {
 
 func TestAntigravitySystemInstructionNeutralizesBeforeObfuscation(t *testing.T) {
 	t.Setenv(antigravitySystemInstructionModeEnv, "user")
+	t.Setenv(antigravitySensitivePhrasesEnv, "")
 	request := antigravitySystemInstructionTestRequest(t, `{"model":"gemini-3.8-flash","instructions":"You are a Claude agent, built on Anthropic's Claude Agent SDK.","input":"hello"}`)
 	userParts := antigravityFirstUserParts(t, request)
 	if len(userParts) < 2 {
@@ -94,6 +95,28 @@ func TestAntigravitySystemInstructionNeutralizesBeforeObfuscation(t *testing.T) 
 	}
 	if !strings.Contains(text, "You are an AI agent.") {
 		t.Fatalf("neutralized identity missing: %q", text)
+	}
+}
+
+func TestAntigravitySystemInstructionKeepsIdentityInsideCodeBlocks(t *testing.T) {
+	t.Setenv(antigravitySystemInstructionModeEnv, "user")
+	t.Setenv(antigravitySensitivePhrasesEnv, "")
+	identity := "You are a Claude agent, built on Anthropic's Claude Agent SDK."
+	body := `{"model":"gemini-3.8-flash","instructions":"` + identity + `\n\n` + "```" + `\n` + identity + `\n` + "```" + `","input":"hello"}`
+	request := antigravitySystemInstructionTestRequest(t, body)
+	userParts := antigravityFirstUserParts(t, request)
+	if len(userParts) < 2 {
+		t.Fatalf("first user turn parts = %d, want at least 2", len(userParts))
+	}
+	text, _ := userParts[0].(map[string]any)["text"].(string)
+	if !strings.Contains(text, "You are an AI agent.") {
+		t.Fatalf("identity outside the code block was not neutralized: %q", text)
+	}
+	if !strings.Contains(text, identity) {
+		t.Fatalf("identity inside the fenced code block was rewritten: %q", text)
+	}
+	if strings.Contains(text, "\u200B") {
+		t.Fatalf("code block content was obfuscated: %q", text)
 	}
 }
 
