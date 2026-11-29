@@ -67,12 +67,9 @@ const (
 	claudeOAuthHTTPTimeout = 30 * time.Second
 )
 
-// DefaultClaudeAllowedBetaHeaders 是真实 Claude Code CLI（2.1.259 逆向 chunk 内
-// beta 注册表）在链路上出现过的 beta 值集合，外加已知下游客户端
-// （opencode/ai-sdk anthropic provider）固定携带的 fine-grained-tool-streaming
-// beta。当管理端未显式配置 ClaudeSecurityConfig.AllowedBetaHeaders 时，下游
-// 透传的 anthropic-beta 以该集合为白名单，避免任意第三方 beta 名混入 OAuth
-// 凭据的出站请求。
+// DefaultClaudeAllowedBetaHeaders 以 Claude Code CLI 2.1.259 的 beta 注册表为基础，
+// 包含后续 CLI 功能和已知下游客户端使用的 beta（如 fine-grained-tool-streaming）。
+// OAuth 请求默认透传其中的入站标记，管理员可通过 ClaudeSecurityConfig.AllowedBetaHeaders 追加。
 var DefaultClaudeAllowedBetaHeaders = []string{
 	"claude-code-20250219",
 	"oauth-2025-04-20",
@@ -108,6 +105,7 @@ var DefaultClaudeAllowedBetaHeaders = []string{
 	"server-side-fallback-2026-07-01",
 	"auto-mode-classifier-2026-07-16",
 	"thinking-display-updates-2026-08-18",
+	"dangerous-tool-use-2026-09-03",
 }
 
 // ClaudePKCECodes 保存一对 PKCE 校验码（RFC 7636，S256）。
