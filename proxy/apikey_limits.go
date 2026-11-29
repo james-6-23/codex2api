@@ -7,8 +7,9 @@
 //   - ModelAllow / ModelDeny: O(1) string set,本机内存即可,无副作用。
 //   - RPM:  滑动 60s 内请求数，DB 聚合 + Redis/Memory 60s 缓存。
 //   - RPD:  滑动 24h 内请求数，同上。
-//   - CostLimit5h / CostLimit7d:    滑动 5h / 7d 内 user_billed 累计。Redis 60s 缓存 + DB 聚合兜底。
+//   - CostLimit5h / CostLimit7d:    滑动 5h / 固定 7d 周期内 user_billed 累计。缓存 + DB 聚合兜底。
 //   - TokenLimit5h / TokenLimit7d:  同 cost,聚合 total_tokens。
+//     7d 缓存到周期边界失效,不会把上个周期的用量带入新周期。
 //   - CostLimitDaily / TokenLimitDaily: 自然日(本地时区)累计,零点清零。缓存 key 带日期戳,
 //     午夜自动失效,不会把前一天的用量泄漏进新的一天。
 //
@@ -191,7 +192,7 @@ func (h *Handler) enforceAPIKeyLimitsChecks(c *gin.Context, model string, reserv
 	}
 
 	// 4. 自然日 cost / token (issue #460)。固定窗口:服务器本地时区零点清零,
-	// 与下面的滑动窗口不同,到点全额恢复,报错文案带重置时刻。
+	// 到点全额恢复,报错文案带重置时刻。
 	if limits.CostLimitDaily > 0 || limits.TokenLimitDaily > 0 {
 		usage, err := h.apiKeyDailyUsage(ctx, row.ID, dayStart)
 		if err == nil && usage != nil {
@@ -228,15 +229,19 @@ func (h *Handler) enforceAPIKeyLimitsChecks(c *gin.Context, model string, reserv
 	if limits.CostLimit7d > 0 || limits.TokenLimit7d > 0 {
 		usage, err := h.apiKeyWindowUsage(ctx, row.ID, "7d", apiKey7dWindow)
 		if err == nil && usage != nil {
+			resetHint := ""
+			if usage.WindowEnd != nil {
+				resetHint = " (resets at " + usage.WindowEnd.Format(time.RFC3339) + ")"
+			}
 			if limits.CostLimit7d > 0 && usage.UserBilled >= limits.CostLimit7d {
 				return http.StatusTooManyRequests,
-					fmt.Sprintf("API key cost limit exceeded: $%.2f / $%.2f in last 7d",
-						usage.UserBilled, limits.CostLimit7d)
+					fmt.Sprintf("API key cost limit exceeded: $%.2f / $%.2f in current 7d period%s",
+						usage.UserBilled, limits.CostLimit7d, resetHint)
 			}
 			if limits.TokenLimit7d > 0 && usage.Tokens >= limits.TokenLimit7d {
 				return http.StatusTooManyRequests,
-					fmt.Sprintf("API key token limit exceeded: %d / %d in last 7d",
-						usage.Tokens, limits.TokenLimit7d)
+					fmt.Sprintf("API key token limit exceeded: %d / %d in current 7d period%s",
+						usage.Tokens, limits.TokenLimit7d, resetHint)
 			}
 		}
 	}
@@ -460,7 +465,12 @@ func (h *Handler) apiKeyDailyUsage(ctx context.Context, apiKeyID int64, dayStart
 func (h *Handler) apiKeyWindowUsage(ctx context.Context, apiKeyID int64, label string, window time.Duration) (*database.APIKeyWindowUsage, error) {
 	cacheKey := apiKeyLimitsCacheKey(apiKeyID, "usage", label)
 	if v, ok := h.readAPIKeyLimitCache(ctx, cacheKey); ok {
-		return v, nil
+		// Validate after reading so a request-local batch snapshot cannot retain
+		// an exhausted bucket across its boundary. Pre-upgrade 7d cache entries
+		// have no WindowEnd and must be refreshed using the fixed-cycle query.
+		if window != apiKey7dWindow || (v.WindowEnd != nil && time.Now().Before(*v.WindowEnd)) {
+			return v, nil
+		}
 	}
 	usage, err := h.db.GetAPIKeyWindowUsage(ctx, apiKeyID, window)
 	if err != nil {
@@ -497,5 +507,12 @@ func (h *Handler) writeAPIKeyLimitCache(ctx context.Context, key string, usage *
 	if err != nil {
 		return
 	}
-	_ = h.cache.SetRuntime(ctx, apiKeyLimitsCacheNamespace, key, raw, apiKeyLimitsCacheTTL)
+	ttl := apiKeyLimitsCacheTTL
+	if usage.WindowEnd != nil {
+		ttl = min(ttl, time.Until(*usage.WindowEnd))
+		if ttl <= 0 {
+			return
+		}
+	}
+	_ = h.cache.SetRuntime(ctx, apiKeyLimitsCacheNamespace, key, raw, ttl)
 }

@@ -55,6 +55,11 @@ func runWeeklyResetSuite(t *testing.T, db *DB) {
 		{"concurrent_operations", testWeeklyResetConcurrent},
 		{"validation_and_corrected_bills", testWeeklyResetValidation},
 		{"committed_subsecond_usage", testWeeklyResetSubsecond},
+		{"fixed_official_period", testWeeklyFixedOfficialPeriod},
+		{"gift_preserves_official_boundary", testWeeklyGiftPreservesOfficialBoundary},
+		{"ordinary_reset_reanchors_period", testWeeklyOrdinaryResetReanchorsPeriod},
+		{"batch_period_parity", testWeeklyBatchPeriodParity},
+		{"postgres_timezone_parity", testWeeklyPostgresTimeZoneParity},
 	} {
 		t.Run(test.name, func(t *testing.T) { test.run(t, db) })
 	}
@@ -70,6 +75,9 @@ func newWeeklyResetKey(t *testing.T, db *DB) int64 {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Historical fixtures belong to the current fixed period, so the key
+	// must already exist before the logs inserted by each test.
+	setWeeklyKeyCreatedAt(t, db, id, time.Now().UTC().Truncate(time.Second).Add(-6*24*time.Hour-23*time.Hour))
 	t.Cleanup(func() { _ = db.DeleteAPIKey(context.Background(), id) })
 	return id
 }
@@ -459,6 +467,7 @@ func TestAPIKeyWeeklyResetSchemaUpgradeAndRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	setWeeklyKeyCreatedAt(t, db, id, time.Now().UTC().Truncate(time.Second).Add(-24*time.Hour))
 	insertWeeklyResetLog(t, db, id, time.Now().Add(-time.Hour), 80, 800, 200)
 	// Model an existing database from before the feature was installed.
 	for _, table := range []string{"api_key_weekly_reset_usage", "api_key_weekly_resets"} {

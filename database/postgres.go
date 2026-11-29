@@ -1871,8 +1871,8 @@ type APIKeyRow struct {
 //   - RPM: 每分钟请求数 (滑动 60s 窗口)。
 //   - RPD: 每天请求数 (滑动 24h 窗口)。
 //   - MaxConcurrency: 同一 API Key 在当前实例内允许的最大并发请求数。
-//   - CostLimit5h / CostLimit7d: 美元成本上限,滑动 5h / 7d 窗口,与账号侧窗口语义一致。
-//   - TokenLimit5h / TokenLimit7d: token 上限,滑动 5h / 7d 窗口。
+//   - CostLimit5h / TokenLimit5h: 美元成本/token 上限,滑动 5h 窗口。
+//   - CostLimit7d / TokenLimit7d: 美元成本/token 上限,创建或普通重置时锚定的固定 7d 周期。
 //   - CostLimitDaily / TokenLimitDaily: 自然日(服务器本地时区,零点清零)上限。与滑动窗口
 //     不同,到点全额恢复;与 scope 维度的 1d(滚动 24h)也刻意区分(issue #460)。
 //   - PlanAllow: 账号套餐白名单(plus/pro/team/...)。非空时该 Key 仅调度命中其一的账号,
@@ -2346,8 +2346,8 @@ type APIKeyQuotaResetTarget struct {
 	Key string
 }
 
-// ResetAPIKeyQuota clears cumulative usage and records a cutoff that restarts
-// the API key's 5h/7d windows without deleting historical usage logs.
+// ResetAPIKeyQuota clears cumulative usage, restarts the 5h cutoff and anchors
+// a new fixed 7d period, without deleting historical usage logs.
 func (db *DB) ResetAPIKeyQuota(ctx context.Context, id int64) (*APIKeyQuotaResetTarget, error) {
 	db.FlushUsageLogs()
 	target := &APIKeyQuotaResetTarget{}

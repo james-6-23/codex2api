@@ -83,7 +83,7 @@ type MaskedAPIKeyRow struct {
 	CreatedAt       string                   `json:"created_at"`
 }
 
-// APIKeyWindowUsageDetail 5h/7d/30d 滑动窗口内的累计成本
+// APIKeyWindowUsageDetail 5h/30d 滑动窗口、固定 7d 周期与自然日的累计成本。
 type APIKeyWindowUsageDetail struct {
 	Cost5h    float64 `json:"cost_5h"`
 	Cost7d    float64 `json:"cost_7d"`

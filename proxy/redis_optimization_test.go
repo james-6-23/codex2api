@@ -68,6 +68,10 @@ func TestAPIKeyLimitsBatchPreservesOrderAndReducesReads(t *testing.T) {
 	}
 	for _, label := range []string{"daily:" + database.StartOfDay(time.Now()).Format("2006-01-02"), "5h", "7d", "30d"} {
 		usage := &database.APIKeyWindowUsage{UserBilled: 1}
+		if label == "7d" {
+			windowEnd := time.Now().Add(time.Hour)
+			usage.WindowEnd = &windowEnd
+		}
 		if label == "30d" {
 			usage.UserBilled = 10
 		}
