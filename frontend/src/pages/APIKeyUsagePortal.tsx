@@ -959,7 +959,7 @@ function WindowRow({ label, usage, costLimit, tokenLimit }: { label: string; usa
 }
 
 // WindowResetHint 展示服务端下发的窗口重置/回落时刻(issue #460):
-// fixed(自然日)窗口有确定的清零时刻;sliding 窗口没有单一重置点,
+// fixed(自然日/7天周期)窗口有确定的清零时刻;sliding 窗口没有单一重置点,
 // 只有最早一笔用量滚出窗口、额度开始回落的时间。
 function WindowResetHint({ usage }: { usage: PublicAPIKeyWindowUsage }) {
   const { t } = useTranslation()

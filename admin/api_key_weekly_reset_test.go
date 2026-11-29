@@ -28,11 +28,14 @@ func TestResetAPIKeyWeeklyQuotaHandlerPreservesOtherQuotasAndReplays(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Both requests belong to this key's fixed period. Reuse the pre-reset
+	// timestamp to verify that a late-arriving log still counts after a gift.
+	seedAt := time.Now().UTC()
 	insertUsage := func() {
 		t.Helper()
 		if err := db.InsertUsageLog(ctx, &database.UsageLogInput{
 			APIKeyID: id, Model: "gpt-5.4", StatusCode: 200,
-			InputTokens: 10000, TotalTokens: 10000, CreatedAt: time.Now().Add(-time.Minute),
+			InputTokens: 10000, TotalTokens: 10000, CreatedAt: seedAt,
 		}); err != nil {
 			t.Fatal(err)
 		}

@@ -26,6 +26,9 @@ type APIKeyWindowUsage struct {
 	// OldestAt 是窗口内最早一笔用量的时间,窗口内无用量时为空。滑动窗口下
 	// OldestAt+窗口长度 即额度开始回落的时刻,供自助用量页展示(issue #460)。
 	OldestAt *time.Time `json:"oldest_at,omitempty"`
+	// WindowEnd is the exclusive end of a fixed quota period. Cached 7d usage
+	// must never be reused at or after this boundary, even if its TTL remains.
+	WindowEnd *time.Time `json:"window_end,omitempty"`
 }
 
 // QuotaCost returns the cost counted against a window's monetary limit.
@@ -39,9 +42,9 @@ func StartOfDay(t time.Time) time.Time {
 	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, t.Location())
 }
 
-// GetAPIKeyWindowUsage 聚合指定 API Key 在 [now-window, now] 时间窗口内的使用情况。
-// 用于 API Key 级别的滑动窗口限额校验(rpm/rpd/cost_5h/cost_7d/token_5h/token_7d)。
-// 普通重置只截断 5h/7d；独立周重置排除已标记的 7d 日志并返回 30d 费用免计额。
+// GetAPIKeyWindowUsage 聚合 API Key 的限额用量。主 7d 采用创建/普通重置时间
+// 为锚点的固定周期，到点整体归零；5h/30d 仍采用滑动窗口。
+// 赠送重置仅排除快照中的 7d 日志并返回对应 30d 费用免计额，不移动固定周期。
 // RPM/RPD、自然日以及原始 30d 费用和 token 总量不受影响。
 func (db *DB) GetAPIKeyWindowUsage(ctx context.Context, apiKeyID int64, window time.Duration) (*APIKeyWindowUsage, error) {
 	if window <= 0 {
@@ -66,7 +69,23 @@ func (db *DB) getAPIKeyUsageSince(ctx context.Context, apiKeyID int64, since tim
 		return &APIKeyWindowUsage{}, nil
 	}
 	usage := &APIKeyWindowUsage{}
+	if window == apiKeyWeeklyPeriodLength {
+		start, end, err := db.getAPIKeyWeeklyPeriod(ctx, apiKeyID, since.Add(window))
+		if errors.Is(err, sql.ErrNoRows) {
+			return usage, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		since = start
+		usage.WindowEnd = &end
+	}
 	joins, filters, credit := apiKeyWindowQuotaSQL(window)
+	args := []interface{}{apiKeyID, db.timeArg(since)}
+	if usage.WindowEnd != nil {
+		filters += ` AND u.created_at < $3`
+		args = append(args, db.timeArg(*usage.WindowEnd))
+	}
 	query := `
 		SELECT
 			COUNT(*),
@@ -79,7 +98,7 @@ func (db *DB) getAPIKeyUsageSince(ctx context.Context, apiKeyID int64, since tim
 		  AND u.created_at >= $2
 		  AND u.status_code <> 499 ` + filters
 	var oldestRaw interface{}
-	err := db.conn.QueryRowContext(ctx, query, apiKeyID, db.timeArg(since)).Scan(
+	err := db.conn.QueryRowContext(ctx, query, args...).Scan(
 		&usage.Requests, &usage.Tokens, &usage.UserBilled, &oldestRaw, &usage.CostExempted,
 	)
 	if err != nil {
@@ -703,6 +722,12 @@ func (db *DB) getAllAPIKeysCostSince(ctx context.Context, since time.Time, windo
 		return make(map[int64]float64), nil
 	}
 	joins, filters, credit := apiKeyWindowQuotaSQL(window)
+	args := []interface{}{db.timeArg(since)}
+	if window == apiKeyWeeklyPeriodLength {
+		start, end := db.apiKeyWeeklyPeriodSQL("k", "$2")
+		filters += ` AND u.created_at >= ` + start + ` AND u.created_at < ` + end
+		args = append(args, db.timeArg(since.Add(window)))
+	}
 	query := `
 		SELECT u.api_key_id, COALESCE(SUM(u.user_billed), 0) - COALESCE(SUM(` + credit + `), 0)
 		FROM usage_logs u ` + joins + `
@@ -710,7 +735,7 @@ func (db *DB) getAllAPIKeysCostSince(ctx context.Context, since time.Time, windo
 		  AND u.created_at >= $1
 		  AND u.status_code <> 499 ` + filters + `
 		GROUP BY u.api_key_id`
-	rows, err := db.conn.QueryContext(ctx, query, db.timeArg(since))
+	rows, err := db.conn.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -787,7 +812,7 @@ type APIKeySelfUsageSummary struct {
 // 时刻(issue #460),由服务端计算,前端不做本地推算。
 type APIKeySelfUsageWindow struct {
 	APIKeyWindowUsage
-	// WindowKind: fixed=自然日固定窗口,到 ResetAt 全额清零;
+	// WindowKind: fixed=自然日或固定 7d 周期,到 ResetAt 全额清零;
 	// sliding=滑动窗口,没有单一重置时刻,DecayAt 是最早一笔用量滚出窗口、
 	// 额度开始回落的时间(窗口内无用量时为空)。
 	WindowKind string     `json:"window_kind"`
@@ -1009,38 +1034,44 @@ func (db *DB) apiKeySelfUsageWhere(apiKeyID int64, rangeStart, rangeEnd time.Tim
 // 整点小时读用量小时汇总,只有边界所在的小时回明细扫描,30 天区间的明细读取量从全部行
 // 降到最多几个小时。
 // 窗口口径与限额判定用的 GetAPIKeyWindowUsage/GetAPIKeyUsageSince 一致:排除 499,
-// 5h/7d 从手动重置时刻起算。
+// 5h 从手动重置时刻起算；7d 按创建/普通重置时间锚定的固定周期计量。
 func (db *DB) fillAPIKeySelfAggregates(ctx context.Context, report *APIKeySelfUsageReport, apiKeyID int64, rangeStart, rangeEnd, now time.Time) error {
-	var lastResetRaw interface{}
+	var createdRaw, lastResetRaw interface{}
 	var hasWeeklyReset bool
-	err := db.conn.QueryRowContext(ctx, `SELECT last_reset_at,
+	err := db.conn.QueryRowContext(ctx, `SELECT created_at, last_reset_at,
 		EXISTS (SELECT 1 FROM api_key_weekly_resets r WHERE r.api_key_id = api_keys.id)
-		FROM api_keys WHERE id = $1`, apiKeyID).Scan(&lastResetRaw, &hasWeeklyReset)
+		FROM api_keys WHERE id = $1`, apiKeyID).Scan(&createdRaw, &lastResetRaw, &hasWeeklyReset)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	createdAt, err := parseDBTimeValue(createdRaw)
+	if err != nil {
 		return err
 	}
 	lastReset, err := parseDBTimeValue(lastResetRaw)
 	if err != nil {
 		return err
 	}
+	weeklyStart, weeklyEnd := apiKeyWeeklyPeriodBounds(createdAt, lastReset, now)
 
 	dayStart := StartOfDay(now)
 	resetAt := dayStart.AddDate(0, 0, 1)
 	report.Windows = APIKeySelfUsageWindows{
 		Today:   APIKeySelfUsageWindow{WindowKind: usageWindowKindFixed, ResetAt: &resetAt},
 		Last5h:  APIKeySelfUsageWindow{WindowKind: usageWindowKindSliding},
-		Last7d:  APIKeySelfUsageWindow{WindowKind: usageWindowKindSliding},
+		Last7d:  APIKeySelfUsageWindow{WindowKind: usageWindowKindFixed, ResetAt: &weeklyEnd},
 		Last30d: APIKeySelfUsageWindow{WindowKind: usageWindowKindSliding},
 	}
 	windows := []struct {
 		target *APIKeySelfUsageWindow
 		since  time.Time
-		length time.Duration // 0 = 自然日固定窗口
+		length time.Duration // 0 = 固定窗口
+		until  time.Time     // 固定 7d 周期的排他终点
 	}{
-		{&report.Windows.Today, dayStart, 0},
-		{&report.Windows.Last5h, now.Add(-5 * time.Hour), 5 * time.Hour},
-		{&report.Windows.Last7d, now.Add(-7 * 24 * time.Hour), 7 * 24 * time.Hour},
-		{&report.Windows.Last30d, now.Add(-30 * 24 * time.Hour), 30 * 24 * time.Hour},
+		{&report.Windows.Today, dayStart, 0, time.Time{}},
+		{&report.Windows.Last5h, now.Add(-5 * time.Hour), 5 * time.Hour, time.Time{}},
+		{&report.Windows.Last7d, weeklyStart, 0, weeklyEnd},
+		{&report.Windows.Last30d, now.Add(-30 * 24 * time.Hour), 30 * 24 * time.Hour, time.Time{}},
 	}
 	minuteAgo := now.Add(-1 * time.Minute)
 
@@ -1063,6 +1094,9 @@ func (db *DB) fillAPIKeySelfAggregates(ctx context.Context, report *APIKeySelfUs
 			scanStart = windows[i].since
 		}
 		bounds = append(bounds, windows[i].since)
+		if !windows[i].until.IsZero() {
+			bounds = append(bounds, windows[i].until)
+		}
 	}
 	sort.Slice(bounds, func(i, j int) bool { return bounds[i].After(bounds[j]) })
 	bounds = slices.CompactFunc(bounds, time.Time.Equal)
@@ -1087,8 +1121,12 @@ func (db *DB) fillAPIKeySelfAggregates(ctx context.Context, report *APIKeySelfUs
 	}
 	minuteSegments := segmentsFrom(minuteAgo)
 	windowSegments := make([]int, len(windows))
+	windowFirstSegments := make([]int, len(windows))
 	for i := range windows {
 		windowSegments[i] = segmentsFrom(windows[i].since)
+		if !windows[i].until.IsZero() {
+			windowFirstSegments[i] = segmentsFrom(windows[i].until)
+		}
 	}
 
 	var summary APIKeySelfUsageSummary
@@ -1123,7 +1161,7 @@ func (db *DB) fillAPIKeySelfAggregates(ctx context.Context, report *APIKeySelfUs
 				return err
 			}
 			for i := range windows {
-				if segment >= windowSegments[i] {
+				if segment < windowFirstSegments[i] || segment >= windowSegments[i] {
 					continue
 				}
 				usage := &windows[i].target.APIKeyWindowUsage

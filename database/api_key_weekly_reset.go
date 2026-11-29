@@ -59,9 +59,10 @@ func (db *DB) ensureAPIKeyWeeklyResetSchema(ctx context.Context) error {
 	return nil
 }
 
-// ResetAPIKeyWeeklyQuota restarts only the key-level 7-day cost/token window
-// and exempts the covered cost from the rolling 30-day cost limit. Historical
-// bills, cumulative quotas, other windows and scope limits are unchanged.
+// ResetAPIKeyWeeklyQuota grants a fresh key-level 7-day allowance inside the
+// current fixed period, without moving its next scheduled reset. It exempts
+// the covered cost from the rolling 30-day cost limit. Historical bills,
+// cumulative quotas, other windows and scope limits are unchanged.
 //
 // The snapshot contains only committed logs visible to the INSERT statement.
 // Late-arriving logs, including logs with the same timestamp, count normally.
@@ -85,12 +86,13 @@ func (db *DB) ResetAPIKeyWeeklyQuota(ctx context.Context, id int64, requestID st
 		}
 		// SQLite's immediate write transaction serializes writers. PostgreSQL
 		// additionally locks the key, serializing resets and limit changes.
-		query := `SELECT id, key, COALESCE(limits, '{}') FROM api_keys WHERE id = $1`
+		query := `SELECT id, key, COALESCE(limits, '{}'), created_at, last_reset_at FROM api_keys WHERE id = $1`
 		if !db.isSQLite() {
 			query += ` FOR UPDATE`
 		}
 		var limitsJSON []byte
-		if err := tx.QueryRowContext(ctx, query, id).Scan(&result.ID, &result.Key, &limitsJSON); err != nil {
+		var createdRaw, lastResetRaw interface{}
+		if err := tx.QueryRowContext(ctx, query, id).Scan(&result.ID, &result.Key, &limitsJSON, &createdRaw, &lastResetRaw); err != nil {
 			return err
 		}
 		var resetRaw interface{}
@@ -117,6 +119,15 @@ func (db *DB) ResetAPIKeyWeeklyQuota(ctx context.Context, id int64, requestID st
 		if db.isSQLite() {
 			result.ResetAt = result.ResetAt.Truncate(time.Second)
 		}
+		createdAt, err := parseDBTimeValue(createdRaw)
+		if err != nil {
+			return err
+		}
+		lastResetAt, err := parseDBTimeValue(lastResetRaw)
+		if err != nil {
+			return err
+		}
+		periodStart, _ := apiKeyWeeklyPeriodBounds(createdAt, lastResetAt, result.ResetAt)
 		if _, err := tx.ExecContext(ctx, `INSERT INTO api_key_weekly_resets
 			(api_key_id, request_id, reset_at, cost_limit_7d) VALUES ($1, $2, $3, $4)`,
 			id, requestID, db.timeArg(result.ResetAt), limits.CostLimit7d); err != nil {
@@ -143,7 +154,7 @@ func (db *DB) ResetAPIKeyWeeklyQuota(ctx context.Context, id int64, requestID st
 					AND NOT EXISTS (SELECT 1 FROM api_key_weekly_reset_usage e
 						WHERE e.api_key_id = u.api_key_id AND e.usage_log_id = u.id)
 			) eligible`, id, requestID, limits.CostLimit7d,
-			db.timeArg(result.ResetAt.Add(-7*24*time.Hour)), db.timeArg(result.ResetAt)); err != nil {
+			db.timeArg(periodStart), db.timeArg(result.ResetAt)); err != nil {
 			return err
 		}
 		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(exempted_cost), 0)
@@ -196,11 +207,9 @@ func (db *DB) applyAPIKeyWeeklyResetToReport(ctx context.Context, report *APIKey
 		return err
 	}
 	report.Windows.Last7d.APIKeyWindowUsage = *weekly
+	report.Windows.Last7d.WindowKind = usageWindowKindFixed
+	report.Windows.Last7d.ResetAt = weekly.WindowEnd
 	report.Windows.Last7d.DecayAt = nil
-	if weekly.OldestAt != nil {
-		decay := weekly.OldestAt.Add(7 * 24 * time.Hour)
-		report.Windows.Last7d.DecayAt = &decay
-	}
 	var credit float64
 	err = db.conn.QueryRowContext(ctx, `SELECT COALESCE(SUM(`+apiKeyCostExemptionExpr+`), 0)
 		FROM api_key_weekly_reset_usage e JOIN usage_logs u

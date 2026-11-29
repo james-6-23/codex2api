@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/codex2api/cache"
 	"github.com/codex2api/database"
@@ -39,7 +40,8 @@ func TestAPIKeyThirtyDayLimitsUseExemptedCostAndOriginalTokens(t *testing.T) {
 					}}
 					if batch {
 						row.Limits.CostLimit7d = 120
-						h.writeAPIKeyLimitCache(context.Background(), apiKeyLimitsCacheKey(row.ID, "usage", "7d"), &database.APIKeyWindowUsage{})
+						windowEnd := time.Now().Add(time.Hour)
+						h.writeAPIKeyLimitCache(context.Background(), apiKeyLimitsCacheKey(row.ID, "usage", "7d"), &database.APIKeyWindowUsage{WindowEnd: &windowEnd})
 					}
 					h.writeAPIKeyLimitCache(context.Background(), apiKeyLimitsCacheKey(row.ID, "usage", "30d"), &database.APIKeyWindowUsage{
 						UserBilled: 480, CostExempted: tt.exempted, Tokens: 1000,
