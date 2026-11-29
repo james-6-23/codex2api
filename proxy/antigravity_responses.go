@@ -863,15 +863,22 @@ func responsesToGeminiInternalPrepared(raw []byte, project, model string, accoun
 	if len(contents) == 0 {
 		return nil, fmt.Errorf("antigravity request contains no supported text input")
 	}
-	systemText := ""
-	if len(systemParts) > 0 {
-		systemText = strings.TrimSpace(antigravityNormalizeAndObfuscateSystemInstruction(strings.Join(systemParts, "\n\n")))
-	}
-	systemAsUserTurn := systemText != "" && antigravitySystemInstructionAsUserTurn()
+	systemRaw := strings.Join(systemParts, "\n\n")
+	systemAsUserTurn := strings.TrimSpace(systemRaw) != "" && antigravitySystemInstructionAsUserTurn()
 	if systemAsUserTurn {
-		systemText = antigravityNeutralizeClaudeIdentity(systemText)
+		// Neutralize before obfuscation: phrase masking inserts a zero-width
+		// space inside "Claude Agent SDK", which would defeat the exact match.
+		systemRaw = antigravityNeutralizeClaudeIdentity(systemRaw)
+	}
+	systemText := ""
+	if strings.TrimSpace(systemRaw) != "" {
+		systemText = strings.TrimSpace(antigravityNormalizeAndObfuscateSystemInstruction(systemRaw))
 	}
 	request := map[string]any{"contents": contents}
+	// Derive the session seed from the unmodified conversation: the moved
+	// system prompt is identical across conversations and must not collapse
+	// their session ids into one.
+	sessionID := antigravitySessionID(in, contents)
 	if systemText != "" {
 		if systemAsUserTurn {
 			contents = antigravityPrependSystemToFirstUserTurn(contents, systemText)
@@ -880,7 +887,7 @@ func responsesToGeminiInternalPrepared(raw []byte, project, model string, accoun
 			request["systemInstruction"] = map[string]any{"parts": []any{map[string]any{"text": systemText}}}
 		}
 	}
-	request["sessionId"] = antigravitySessionID(in, contents)
+	request["sessionId"] = sessionID
 	if tools, ok := in["tools"].([]any); ok {
 		if declarations := antigravityGeminiFunctionDeclarations(tools); len(declarations) > 0 && antigravityGeminiFunctionToolsEnabled() && antigravityGeminiSupportsFunctionTools(wireModel) {
 			request["tools"] = antigravityObfuscateDeclarations([]any{map[string]any{"functionDeclarations": declarations}})

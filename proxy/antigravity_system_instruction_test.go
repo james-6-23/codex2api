@@ -81,6 +81,34 @@ func TestAntigravitySystemInstructionUserTurnWithoutSystem(t *testing.T) {
 	}
 }
 
+func TestAntigravitySystemInstructionNeutralizesBeforeObfuscation(t *testing.T) {
+	t.Setenv(antigravitySystemInstructionModeEnv, "user")
+	request := antigravitySystemInstructionTestRequest(t, `{"model":"gemini-3.8-flash","instructions":"You are a Claude agent, built on Anthropic's Claude Agent SDK.","input":"hello"}`)
+	userParts := antigravityFirstUserParts(t, request)
+	if len(userParts) < 2 {
+		t.Fatalf("first user turn parts = %d, want at least 2", len(userParts))
+	}
+	text, _ := userParts[0].(map[string]any)["text"].(string)
+	if strings.Contains(text, "Claude") || strings.Contains(text, "\u200B") {
+		t.Fatalf("identity sentence was not neutralized before obfuscation: %q", text)
+	}
+	if !strings.Contains(text, "You are an AI agent.") {
+		t.Fatalf("neutralized identity missing: %q", text)
+	}
+}
+
+func TestAntigravitySystemInstructionSessionSeedIgnoresMovedSystemPrompt(t *testing.T) {
+	t.Setenv(antigravitySystemInstructionModeEnv, "user")
+	body := func(input string) string {
+		return `{"model":"gemini-3.8-flash","instructions":"You are an AI agent.","input":"` + input + `"}`
+	}
+	alpha := antigravitySystemInstructionTestRequest(t, body("alpha"))
+	beta := antigravitySystemInstructionTestRequest(t, body("beta"))
+	if alpha["sessionId"] == beta["sessionId"] {
+		t.Fatalf("unrelated conversations share session id %v", alpha["sessionId"])
+	}
+}
+
 func TestAntigravityNeutralizeClaudeIdentity(t *testing.T) {
 	cases := []string{
 		"You are Claude Code, Anthropic's official CLI for Claude.",
