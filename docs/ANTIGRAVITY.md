@@ -181,6 +181,31 @@ Responses function tools are bridged into Gemini `functionDeclarations`. Droppin
 ANTIGRAVITY_FUNCTION_TOOLS_ENABLED=false
 ```
 
+## System instruction delivery
+
+By default the adapter sends the client's system prompt as Gemini
+`systemInstruction`. Cloud Code's anti-harness filter can reject a request whose
+system instruction carries a third-party client identity with a bare
+`429 RESOURCE_EXHAUSTED` (no `ErrorInfo` / `RetryInfo`), even when the account
+still has full quota. The same text is accepted when it travels as the first
+user turn instead.
+
+Operators can opt into that placement per process:
+
+```bash
+ANTIGRAVITY_SYSTEM_INSTRUCTION_MODE=user
+```
+
+| value | behaviour |
+|---|---|
+| `system` (default) | keep `systemInstruction`; existing behaviour unchanged |
+| `user` | move the system prompt to the first user turn and rewrite the known Claude Code identity sentences |
+
+Tradeoffs when enabled: the instruction loses system-level priority, the
+upstream prompt-cache prefix changes, and the identity sentences are replaced
+with a neutral one. Leave it at `system` unless the deployment actually hits the
+bare 429 on harness requests.
+
 ## API Key Interactions request assumption
 
 Production dispatch through this executor requires the explicit process environment opt-in:
