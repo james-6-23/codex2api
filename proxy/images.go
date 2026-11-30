@@ -1701,7 +1701,9 @@ func (h *Handler) forwardImagesRequest(c *gin.Context, inboundEndpoint, requestM
 		urlFor = persister.buildURL
 	}
 	upscalePlan := imageUpscalePlanForRequest(requestModel, responsesBody)
-	upscalePlan.Fit = upscaleFit
+	if upscalePlan.RequestedSize != "" {
+		upscalePlan.Fit = imageproc.NormalizeResizeFit(upscaleFit, true)
+	}
 
 	var replay *os.File
 	if pipeline := pipelineFromContext(c.Request.Context()); pipeline != nil {
