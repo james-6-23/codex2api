@@ -13115,6 +13115,15 @@ func migrateURLPort(u *url.URL) string {
 	}
 }
 
+func isPureASCIIHost(host string) bool {
+	for i := 0; i < len(host); i++ {
+		if host[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
+}
+
 func migrateHostASCII(host string) (string, bool) {
 	host = strings.TrimSpace(host)
 	if host == "" {
@@ -13122,6 +13131,9 @@ func migrateHostASCII(host string) (string, bool) {
 	}
 	if ip := net.ParseIP(host); ip != nil {
 		return ip.String(), true
+	}
+	if isPureASCIIHost(host) {
+		return host, true
 	}
 	ascii, err := idna.Lookup.ToASCII(host)
 	if err != nil || ascii == "" {

@@ -128,6 +128,16 @@ func TestValidateMigrateRedirectURL(t *testing.T) {
 			next:     "https://example.com/export",
 		},
 		{
+			name:     "underscore ASCII host same-origin redirect",
+			original: "https://codex_api.example/export",
+			next:     "https://codex_api.example/export/next",
+		},
+		{
+			name:     "underscore ASCII host comparison remains case insensitive",
+			original: "https://Codex_API.example/export",
+			next:     "https://codex_api.example/export/next",
+		},
+		{
 			name:     "loopback http ipv6 same origin",
 			original: "http://[::1]:1455/export",
 			next:     "http://[::1]:1455/export/next",
