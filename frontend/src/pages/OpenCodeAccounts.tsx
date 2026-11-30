@@ -34,6 +34,7 @@ import type {
   AccountRow,
   AccountsPageParams,
   OpenCodeMode,
+  OpenCodeModelPreviewRequest,
   OpenCodeNativeProtocol,
   OpenCodeProtocolRule,
   OpenCodeUsageSnapshot,
@@ -462,6 +463,92 @@ function parseHeadersText(text: string): { headers: Record<string, string>; erro
   }
 }
 
+function OpenCodeModelPicker({
+  account, mode, apiKey, baseURL, proxyURL, headersText, value, onChange, disabled,
+}: {
+  account?: AccountRow | null;
+  mode: OpenCodeMode;
+  apiKey: string;
+  baseURL: string;
+  proxyURL: string;
+  headersText: string;
+  value: string[] | null;
+  onChange: (models: string[] | null) => void;
+  disabled: boolean;
+}) {
+  const { t } = useTranslation();
+  const source = useMemo((): OpenCodeModelPreviewRequest | null => {
+    const { headers, error } = parseHeadersText(headersText);
+    if (error) return null;
+    if (apiKey.trim()) {
+      return { api_key: apiKey.trim(), mode, base_url: baseURL.trim(), proxy_url: proxyURL.trim(), custom_headers: headers };
+    }
+    if (!account) return null;
+    const savedHeaders = account.custom_headers ?? {};
+    const matchesSaved = mode === (account.opencode_mode ?? "go") &&
+      baseURL.trim() === (account.base_url ?? "") && proxyURL.trim() === (account.proxy_url ?? "") &&
+      Object.keys(headers).length === Object.keys(savedHeaders).length &&
+      Object.entries(headers).every(([name, val]) => savedHeaders[name] === val);
+    return matchesSaved ? { account_id: account.id } : null;
+  }, [account, mode, apiKey, baseURL, proxyURL, headersText]);
+  const [models, setModels] = useState<string[] | null>(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const activeRequest = useRef<AbortController | null>(null);
+  useEffect(() => {
+    setModels(null);
+    setError("");
+    setLoading(false);
+    return () => activeRequest.current?.abort();
+  }, [source]);
+
+  const fetchModels = async () => {
+    if (!source) return;
+    activeRequest.current?.abort();
+    const controller = new AbortController();
+    activeRequest.current = controller;
+    setLoading(true);
+    setError("");
+    try {
+      const result = await api.fetchOpenCodeModels(source, controller.signal);
+      if (!controller.signal.aborted) setModels(result.models);
+    } catch (err) {
+      if (!controller.signal.aborted) setError(getErrorMessage(err));
+    } finally {
+      if (!controller.signal.aborted) setLoading(false);
+    }
+  };
+  const catalog = models ?? (source && "account_id" in source ? account?.opencode_catalog_models : undefined);
+
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-medium">{t("accounts.openCodePicker.label")}</span>
+        <Button type="button" variant="outline" size="sm" onClick={() => void fetchModels()} disabled={disabled || loading || !source}>
+          <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
+          {t("accounts.openCodePicker.fetch")}
+        </Button>
+      </div>
+      <ChipInput value={value ?? []} onChange={onChange} options={catalog} emptyMeansAll={false}
+        placeholder={t("accounts.openCodePicker.placeholder")} disabled={disabled} />
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground">
+        <span>{value === null ? t("accounts.openCodePicker.all") : value.length
+          ? t("accounts.openCodePicker.selected", { count: value.length }) : t("accounts.openCodePicker.required")}</span>
+        {value !== null && (
+          <button type="button" disabled={disabled} className="text-primary hover:underline" onClick={() => onChange(null)}>
+            {t("accounts.openCodePicker.useAll")}
+          </button>
+        )}
+      </div>
+      <div aria-live="polite" className="empty:hidden text-xs text-muted-foreground">
+        {error ? <span className="text-destructive">{error}</span> :
+          !source && account && !apiKey.trim() ? t("accounts.openCodePicker.saveConnection") :
+          models !== null ? t("accounts.openCodePicker.fetched", { count: models.length }) : null}
+      </div>
+    </div>
+  );
+}
+
 export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNode }) {
   const { t } = useTranslation();
   const { showToast } = useToast();
@@ -499,7 +586,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
   const [addBaseURL, setAddBaseURL] = useState("");
   const [addAnthropicBaseURL, setAddAnthropicBaseURL] = useState("");
   const [addProxyURL, setAddProxyURL] = useState("");
-  const [addModels, setAddModels] = useState<string[]>([]);
+  const [addModels, setAddModels] = useState<string[] | null>(null);
   const [addModelMapping, setAddModelMapping] = useState("");
   const [addProtocolRules, setAddProtocolRules] = useState<OpenCodeProtocolRule[]>([]);
   const [addCustomHeadersText, setAddCustomHeadersText] = useState("");
@@ -515,6 +602,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
   const importFileRef = useRef<HTMLInputElement | null>(null);
 
   const [editingAccount, setEditingAccount] = useState<AccountRow | null>(null);
+  const editDetailRequest = useRef<AbortController | null>(null);
   const [editLoading, setEditLoading] = useState(false);
   const [editSaving, setEditSaving] = useState(false);
   const [editName, setEditName] = useState("");
@@ -525,7 +613,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
   const [editBaseURL, setEditBaseURL] = useState("");
   const [editAnthropicBaseURL, setEditAnthropicBaseURL] = useState("");
   const [editProxyURL, setEditProxyURL] = useState("");
-  const [editModels, setEditModels] = useState<string[]>([]);
+  const [editModels, setEditModels] = useState<string[] | null>(null);
   const [editModelMapping, setEditModelMapping] = useState("");
   const [editProtocolRules, setEditProtocolRules] = useState<OpenCodeProtocolRule[]>([]);
   const [editCustomHeadersText, setEditCustomHeadersText] = useState("");
@@ -619,7 +707,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
     setAddBaseURL("");
     setAddAnthropicBaseURL("");
     setAddProxyURL("");
-    setAddModels([]);
+    setAddModels(null);
     setAddModelMapping("");
     setAddProtocolRules([]);
     setAddCustomHeadersText("");
@@ -654,7 +742,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
         base_url: addBaseURL.trim() || undefined,
         anthropic_base_url: addAnthropicBaseURL.trim() || undefined,
         proxy_url: addProxyURL.trim() || undefined,
-        models: addModels.length > 0 ? addModels : undefined,
+        models: addModels ?? undefined,
         model_mapping: addModelMapping.trim() || undefined,
         protocol_rules: cleanedRules.length > 0 ? cleanedRules : undefined,
         custom_headers: Object.keys(headers).length > 0 ? headers : undefined,
@@ -715,13 +803,24 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
     }
   };
 
+  const closeEditModal = () => {
+    editDetailRequest.current?.abort();
+    setEditingAccount(null);
+  };
+
+  useEffect(() => () => editDetailRequest.current?.abort(), []);
+
   const openEditModal = async (account: AccountRow) => {
+    editDetailRequest.current?.abort();
+    const controller = new AbortController();
+    editDetailRequest.current = controller;
     setEditingAccount(account);
     setEditLoading(true);
     setEditAPIKey("");
     setShowEditAPIKey(false);
     try {
-      const detail = await api.getAccount(account.id);
+      const detail = await api.getAccount(account.id, controller.signal);
+      if (controller.signal.aborted) return;
       const src = detail || account;
       setEditName(src.name || "");
       setEditEmail(src.email || "");
@@ -729,7 +828,8 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
       setEditBaseURL(src.base_url || "");
       setEditAnthropicBaseURL(src.opencode_anthropic_base_url || "");
       setEditProxyURL(src.proxy_url || "");
-      setEditModels(src.models || []);
+      setEditingAccount(src);
+      setEditModels(src.models?.length ? src.models : null);
       setEditModelMapping(src.model_mapping || "");
       setEditProtocolRules(src.opencode_protocol_rules || []);
       setEditCustomHeadersText(
@@ -740,10 +840,11 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
       setEditGroupIDs(src.group_ids || []);
       setEditAllowedKeyIDs(src.allowed_api_key_ids || []);
     } catch (err) {
+      if (controller.signal.aborted) return;
       showToast(getErrorMessage(err), "error");
       setEditingAccount(null);
     } finally {
-      setEditLoading(false);
+      if (!controller.signal.aborted) setEditLoading(false);
     }
   };
 
@@ -765,7 +866,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
         base_url: editBaseURL.trim(),
         anthropic_base_url: editAnthropicBaseURL.trim(),
         proxy_url: editProxyURL.trim(),
-        models: editModels,
+        models: editModels ?? [],
         model_mapping: editModelMapping.trim(),
         protocol_rules: cleanedRules,
         clear_protocol_rules: cleanedRules.length === 0,
@@ -899,11 +1000,10 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
   const addAdvancedCount = useMemo(() => {
     let count = 0;
     if (addBaseURL.trim() || addAnthropicBaseURL.trim()) count += 1;
-    if (addModels.length > 0) count += 1;
     if (addProtocolRules.some((r) => r.pattern.trim() !== "")) count += 1;
     if (addCustomHeadersText.trim()) count += 1;
     return count;
-  }, [addBaseURL, addAnthropicBaseURL, addModels, addProtocolRules, addCustomHeadersText]);
+  }, [addBaseURL, addAnthropicBaseURL, addProtocolRules, addCustomHeadersText]);
 
   const addHeaderError = useMemo(
     () => (addCustomHeadersText.trim() ? parseHeadersText(addCustomHeadersText).error : null),
@@ -1315,7 +1415,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
                 取消
               </Button>
               {addTab === "single" ? (
-                <Button size="sm" disabled={addSubmitting} onClick={() => void handleAddSingle()}>
+                <Button size="sm" disabled={addSubmitting || addModels?.length === 0} onClick={() => void handleAddSingle()}>
                   {addSubmitting ? <Loader2 className="mr-1.5 size-3.5 animate-spin" /> : null}
                   保存并添加
                 </Button>
@@ -1425,6 +1525,12 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
               <ProxyField value={addProxyURL} onChange={setAddProxyURL} proxies={proxies} label="" />
             </section>
 
+            <section className="rounded-xl border border-border/75 bg-card p-4 shadow-2xs">
+              <OpenCodeModelPicker mode={addMode} apiKey={addAPIKey} baseURL={addBaseURL}
+                proxyURL={addProxyURL} headersText={addCustomHeadersText} disabled={addSubmitting}
+                value={addModels} onChange={setAddModels} />
+            </section>
+
             {/* 高级配置（可折叠） */}
             <section className="overflow-hidden rounded-xl border border-border/75 bg-card shadow-2xs">
               <button
@@ -1444,7 +1550,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
                         </span>
                       ) : (
                         <span className="text-[11px] text-muted-foreground">
-                          Base URL、模型白名单、协议路由、自定义请求头
+                          Base URL、协议路由、自定义请求头
                         </span>
                       )}
                     </div>
@@ -1479,13 +1585,6 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
                         className="h-9 font-mono text-xs"
                       />
                     </div>
-                  </div>
-
-                  <div>
-                    <FieldLabel optional hint="留空则使用同步目录/默认目录">
-                      模型白名单
-                    </FieldLabel>
-                    <ChipInput value={addModels} onChange={setAddModels} placeholder="输入模型名后回车，例如 glm-5.3" />
                   </div>
 
                   <ProtocolRulesEditor mode={addMode} rules={addProtocolRules} onChange={setAddProtocolRules} />
@@ -1605,7 +1704,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
       <Modal
         show={Boolean(editingAccount)}
         onClose={() => {
-          if (!editSaving) setEditingAccount(null);
+          if (!editSaving) closeEditModal();
         }}
         title={
           <span className="inline-flex items-center gap-2.5">
@@ -1622,10 +1721,10 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
         footer={
           !editLoading ? (
             <div className="flex w-full justify-end gap-2">
-              <Button variant="outline" size="sm" disabled={editSaving} onClick={() => setEditingAccount(null)}>
+              <Button variant="outline" size="sm" disabled={editSaving} onClick={closeEditModal}>
                 取消
               </Button>
-              <Button size="sm" disabled={editSaving} onClick={() => void handleSaveEdit()}>
+              <Button size="sm" disabled={editSaving || editModels?.length === 0} onClick={() => void handleSaveEdit()}>
                 {editSaving ? <Loader2 className="mr-1.5 size-3.5 animate-spin" /> : null}
                 保存修改
               </Button>
@@ -1718,12 +1817,9 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
                 <span>模型、路由与请求头</span>
               </div>
 
-              <div>
-                <FieldLabel optional hint="留空则按同步目录放行">
-                  模型白名单
-                </FieldLabel>
-                <ChipInput value={editModels} onChange={setEditModels} placeholder="输入模型名后回车" />
-              </div>
+              <OpenCodeModelPicker account={editingAccount} mode={editMode} apiKey={editAPIKey}
+                baseURL={editBaseURL} proxyURL={editProxyURL} headersText={editCustomHeadersText}
+                disabled={editSaving} value={editModels} onChange={setEditModels} />
 
               <div>
                 <FieldLabel optional hint="JSON 对象">

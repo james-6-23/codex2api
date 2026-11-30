@@ -481,6 +481,17 @@
     }
   },
   "accounts": {
+    "openCodePicker": {
+      "label": "可用模型",
+      "fetch": "擷取模型清單",
+      "placeholder": "搜尋模型，或輸入自訂模型 ID 後按 Enter",
+      "all": "目前使用目錄中的全部模型",
+      "selected": "僅使用選取的 {{count}} 個模型",
+      "required": "請至少選取一個模型，或使用目錄中的全部模型。",
+      "useAll": "使用目錄中的全部模型",
+      "saveConnection": "連線設定已變更。請先儲存變更，或輸入 API Key 再擷取模型。",
+      "fetched": "上游傳回了 {{count}} 個候選模型"
+    },
     "batchModels": {
       "title": "批次設定支援模型",
       "scope": "目標帳號",

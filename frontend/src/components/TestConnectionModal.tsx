@@ -75,6 +75,11 @@ async function copyTextToClipboard(text: string) {
   }
 }
 
+function openCodeConnectionTestModels(account: AccountRow) {
+  const models = account.models?.length ? account.models : account.opencode_catalog_models;
+  return uniqueTestModels(models?.length ? models : ["glm-5.3", "glm-5", "kimi-k2.5", "minimax-m2.7"], undefined, false);
+}
+
 interface TestEvent {
   type: "test_start" | "content" | "diagnostics" | "test_complete" | "error";
   text?: string;
@@ -222,22 +227,14 @@ export default function TestConnectionModal({
             /* 渠道测试设置读不到就按目录自动选 */
           }
           if (!active) return;
-          const rawModels = [
-            ...(account.models ?? []),
-            ...(account.opencode_catalog_models ?? []),
-          ];
-          const ocModels = uniqueTestModels(
-            rawModels.length > 0 ? rawModels : ["glm-5.3", "glm-5", "kimi-k2.5", "minimax-m2.7"],
-            undefined,
-            false,
-          );
+          const ocModels = openCodeConnectionTestModels(account);
           const pick =
             ocModels.find((item) => item.toLowerCase() === preferred.toLowerCase()) ??
             ocModels.find((item) => item.toLowerCase() === "glm-5.3") ??
             ocModels[0];
           const nextModels = uniqueTestModels(ocModels, pick, false);
           setModelOptions(nextModels);
-          setSelectedModel((current) => current || nextModels[0] || "");
+          setSelectedModel((current) => nextModels.includes(current) ? current : nextModels[0] || "");
           return;
         }
 
@@ -337,14 +334,9 @@ export default function TestConnectionModal({
           setModelOptions(fallbackModels);
           setSelectedModel((current) => current || fallbackModels[0] || "");
         } else if (isOpenCodeAccount) {
-          const rawModels = [...(account.models ?? []), ...(account.opencode_catalog_models ?? [])];
-          const fallbackModels = uniqueTestModels(
-            rawModels.length > 0 ? rawModels : ["glm-5.3", "glm-5", "kimi-k2.5", "minimax-m2.7"],
-            undefined,
-            false,
-          );
+          const fallbackModels = openCodeConnectionTestModels(account);
           setModelOptions(fallbackModels);
-          setSelectedModel((current) => current || fallbackModels[0] || "");
+          setSelectedModel((current) => fallbackModels.includes(current) ? current : fallbackModels[0] || "");
         } else if (isOpenAIResponsesAccount) {
           const accountModels = (account.models ?? []).filter(
             isConnectionTestModel,
@@ -377,7 +369,7 @@ export default function TestConnectionModal({
     return () => {
       active = false;
     };
-  }, [account.antigravity_quota, account.claude_api, account.grok_models, account.model_mapping, account.models, isAntigravityAccount, isClaudeAccount, isGrokAccount, isKiroAccount, isOpenAIResponsesAccount]);
+  }, [account.antigravity_quota, account.claude_api, account.grok_models, account.model_mapping, account.models, account.opencode_catalog_models, isAntigravityAccount, isClaudeAccount, isGrokAccount, isKiroAccount, isOpenAIResponsesAccount, isOpenCodeAccount]);
 
   useEffect(() => () => abortRef.current?.abort(), []);
 

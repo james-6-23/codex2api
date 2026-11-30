@@ -102,11 +102,17 @@ func openCodeAccountSupportsModel(account *auth.Account, model string) bool {
 		return false
 	}
 	cfg := account.OpenCodeConfig()
-	if len(cfg.Models) > 0 {
-		return modelIDInList(stripped, cfg.Models) || modelIDInList(strings.TrimSpace(model), cfg.Models)
+	models := cfg.Models
+	if len(models) == 0 {
+		models = cfg.CatalogModels
 	}
-	if len(cfg.CatalogModels) > 0 {
-		return modelIDInList(stripped, cfg.CatalogModels)
+	if len(models) > 0 {
+		for _, candidate := range models {
+			if strings.EqualFold(stripped, auth.StripOpenCodeModelPrefix(candidate)) {
+				return true
+			}
+		}
+		return false
 	}
 	// Zen 模式尚未同步上游目录时，允许常见非受限模型进入探测/调用，避免刚添加账号即被 503 拦死。
 	if cfg.Mode == auth.OpenCodeModeZen {

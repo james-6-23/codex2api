@@ -110,6 +110,9 @@ export interface ChannelTestSettingsResponse {
 }
 
 export type OpenCodeMode = 'go' | 'zen'
+export type OpenCodeModelPreviewRequest =
+  | { account_id: number }
+  | { api_key: string; mode: OpenCodeMode; base_url?: string; proxy_url?: string; custom_headers?: Record<string, string> }
 export type OpenCodeNativeProtocol = 'chat_completions' | 'anthropic' | 'responses'
 
 export interface OpenCodeProtocolRule {

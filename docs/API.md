@@ -1872,6 +1872,14 @@ OpenCode 渠道支持 **OpenCode Go 订阅版**（`mode: "go"`，默认地址 `h
 
 更新指定 OpenCode 账号的名称、邮箱、API Key（留空不修改）、模式（`go`/`zen`）、Base URL、Anthropic Base URL、代理、模型白名单、模型映射、协议路由规则和自定义请求头。
 
+管理后台在新增或编辑 Go / Zen 账号时可以拉取模型列表，搜索并选择该账号要开放的模型。例如，发送 `{"models":["glm-5.3"]}` 后，该账号只为这个模型提供路由。之后上游目录增加模型，已保存的白名单仍然有效。省略 `models` 会保留原配置，传入 `{"models":[]}` 会恢复跟随账号目录。
+
+#### POST /api/admin/accounts/opencode/models
+
+预览上游模型目录，供保存账号前选择模型。已有账号传入 `{"account_id":123}`，服务端使用该账号已保存的连接配置。新账号或使用新 Key 预览时传入 `api_key`，可同时指定 `mode`、`base_url`、`proxy_url` 和 `custom_headers`。
+
+响应示例为 `{"models":["glm-5.3","kimi-k2.5"]}`。预览只读取上游目录。使用新增或更新账号接口提交所选的 `models` 后，白名单生效。
+
 #### POST /api/admin/accounts/opencode/import
 
 批量导入 OpenCode 账号。自动识别以下格式，并在入库前按 API Key 指纹去重：

@@ -152,6 +152,9 @@ type Handler struct {
 	openAIResponsesBalanceMu    sync.RWMutex
 	openAIResponsesBalanceCache map[int64]openAIResponsesBalanceCacheEntry
 
+	// Serialize the DB-to-runtime reload shared by OpenCode edits and catalog syncs.
+	openCodeRuntimeReloadMu sync.Mutex
+
 	// 账号请求统计缓存,按渠道分键(codex/grok 各自刷新互不牵连;旧全量路径
 	// 用 "all" 键)。分页路径 stale-while-revalidate,TTL 见 requestCountCacheTTL。
 	reqCountMu         sync.RWMutex

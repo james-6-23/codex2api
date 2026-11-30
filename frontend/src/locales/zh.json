@@ -1042,6 +1042,17 @@
     "heroChannelTitle": "{{channel}}：可用账号 {{available}}/{{total}} · 今日请求 {{requests}}"
   },
   "accounts": {
+    "openCodePicker": {
+      "label": "可用模型",
+      "fetch": "拉取模型列表",
+      "placeholder": "搜索模型，或输入自定义模型 ID 后回车",
+      "all": "当前使用全部目录模型",
+      "selected": "仅使用已选的 {{count}} 个模型",
+      "required": "请选择至少一个模型，或使用全部目录模型。",
+      "useAll": "使用全部目录模型",
+      "saveConnection": "连接配置已更改。请先保存更改，或输入 API Key 后拉取模型。",
+      "fetched": "上游返回了 {{count}} 个候选模型"
+    },
     "batchModels": {
       "title": "批量设置支持模型",
       "scope": "目标账号",

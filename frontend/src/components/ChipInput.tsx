@@ -19,6 +19,7 @@ export interface ChipInputProps {
   /** Pre-defined options for select-from-list mode */
   options?: string[]
   placeholder?: string
+  emptyMeansAll?: boolean
   disabled?: boolean
   /**
    * Max chips shown in the trigger before "+N".
@@ -85,6 +86,7 @@ export default function ChipInput({
   onChange,
   options,
   placeholder = '',
+  emptyMeansAll = true,
   disabled = false,
   maxVisible,
   className = '',
@@ -379,8 +381,8 @@ export default function ChipInput({
                       ? `已选 ${value.length} · 还可选 ${availableOptions.length}（可多选）`
                       : `${value.length} selected · ${availableOptions.length} left · multi-select`
                     : isZh
-                      ? `可选 ${availableOptions.length} 项 · 可多选 · 留空 = 全部`
-                      : `${availableOptions.length} options · multi-select · empty = all`}
+                      ? `可选 ${availableOptions.length} 项 · 可多选${emptyMeansAll ? ' · 留空 = 全部' : ''}`
+                      : `${availableOptions.length} options · multi-select${emptyMeansAll ? ' · empty = all' : ''}`}
               </span>
             </div>
             <div

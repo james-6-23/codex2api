@@ -73,6 +73,7 @@ import type {
   HealthResponse,
   OpenCodeImportResponse,
   OpenCodeMode,
+  OpenCodeModelPreviewRequest,
   OpenCodeProtocolRule,
   OpenCodeUsageSnapshot,
   ImageAssetsResponse,
@@ -982,6 +983,8 @@ export const api = {
       method: 'POST',
       timeoutMs: 180_000,
     }),
+  fetchOpenCodeModels: (data: OpenCodeModelPreviewRequest, signal?: AbortSignal) =>
+    request<{ models: string[] }>('/accounts/opencode/models', { method: 'POST', body: JSON.stringify(data), signal }),
   addOpenCodeAccount: (data: {
     name?: string
     email?: string

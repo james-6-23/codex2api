@@ -3,8 +3,10 @@ package admin
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -36,8 +38,28 @@ func (h *Handler) invalidateOpenCodeCatalogCaches() {
 	h.accountAnalysisCacheMu.Unlock()
 }
 
+// Read and apply under one lock so a simultaneous catalog sync cannot reinstall
+// a row it read before an administrator saved a new model selection.
+func (h *Handler) reloadOpenCodeAccount(ctx context.Context, id int64) error {
+	defer h.invalidateOpenCodeCatalogCaches()
+	if h.store == nil {
+		return nil
+	}
+	h.openCodeRuntimeReloadMu.Lock()
+	defer h.openCodeRuntimeReloadMu.Unlock()
+	reloadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	row, err := h.db.GetAccountByID(reloadCtx, id)
+	if err != nil {
+		return err
+	}
+	h.store.ApplyOpenCodeAccountRow(row)
+	return nil
+}
+
 func (h *Handler) registerOpenCodeRoutes(api *gin.RouterGroup) {
 	api.POST("/accounts/opencode", h.AddOpenCodeAccount)
+	api.POST("/accounts/opencode/models", h.FetchOpenCodeAccountModels)
 	api.PUT("/accounts/:id/opencode", h.UpdateOpenCodeAccount)
 	api.POST("/accounts/opencode/import", h.ImportOpenCodeAccounts)
 	api.GET("/accounts/opencode/export", h.ExportOpenCodeAccounts)
@@ -168,7 +190,7 @@ func (h *Handler) findDuplicateOpenCodeAccount(ctx context.Context, apiKey strin
 	return 0, nil
 }
 
-func normalizeOpenCodeAccountModels(models []string) []string {
+func normalizeOpenCodeAccountModels(models []string) ([]string, error) {
 	out := make([]string, 0, len(models))
 	seen := make(map[string]struct{}, len(models))
 	for _, raw := range models {
@@ -183,7 +205,10 @@ func normalizeOpenCodeAccountModels(models []string) []string {
 		seen[key] = struct{}{}
 		out = append(out, id)
 	}
-	return out
+	if len(models) > 0 && len(out) == 0 {
+		return nil, fmt.Errorf("模型白名单中没有 OpenCode 标准网关支持的模型")
+	}
+	return out, nil
 }
 
 type openCodeCreateResult struct {
@@ -276,7 +301,11 @@ func (h *Handler) createOpenCodeAccount(ctx context.Context, payload openCodeAcc
 	if hasCustomRules {
 		creds[auth.OpenCodeProtocolRulesCredentialKey] = auth.EncodeOpenCodeProtocolRules(parsedRules)
 	}
-	if models := normalizeOpenCodeAccountModels(payload.Models); len(models) > 0 {
+	models, err := normalizeOpenCodeAccountModels(payload.Models)
+	if err != nil {
+		return nil, http.StatusBadRequest, err
+	}
+	if len(models) > 0 {
 		creds["models"] = models
 	}
 	if mapping := strings.TrimSpace(payload.ModelMapping); mapping != "" {
@@ -348,6 +377,92 @@ func (h *Handler) AddOpenCodeAccount(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, res)
+}
+
+// FetchOpenCodeAccountModels previews the upstream catalog without changing the account.
+func (h *Handler) FetchOpenCodeAccountModels(c *gin.Context) {
+	var req struct {
+		AccountID     int64             `json:"account_id" binding:"gte=0"`
+		APIKey        string            `json:"api_key"`
+		Mode          string            `json:"mode"`
+		BaseURL       string            `json:"base_url"`
+		ProxyURL      string            `json:"proxy_url"`
+		CustomHeaders map[string]string `json:"custom_headers"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		writeError(c, http.StatusBadRequest, "请求格式错误")
+		return
+	}
+	ctx := c.Request.Context()
+	var groupIDs []int64
+	if req.AccountID > 0 {
+		// Stored secrets may only be sent through the account's saved connection.
+		if req.APIKey != "" || req.Mode != "" || req.BaseURL != "" || req.ProxyURL != "" || req.CustomHeaders != nil {
+			writeError(c, http.StatusBadRequest, "使用已保存的账号时仅需提供 account_id")
+			return
+		}
+		row, err := h.db.GetAccountByID(ctx, req.AccountID)
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(c, http.StatusNotFound, "账号不存在")
+			return
+		}
+		if err != nil {
+			writeInternalError(c, err)
+			return
+		}
+		if !strings.EqualFold(strings.TrimSpace(row.GetCredential("upstream_type")), auth.UpstreamOpenCode) {
+			writeError(c, http.StatusBadRequest, "该账号不是 OpenCode 渠道账号")
+			return
+		}
+		req.APIKey = row.GetCredential("api_key")
+		req.Mode = openCodeModeForRow(row, true)
+		req.BaseURL = row.GetCredential("base_url")
+		req.ProxyURL = row.ProxyURL
+		req.CustomHeaders = row.GetCredentialStringMap("custom_headers")
+		groupIDs, err = h.db.GetAccountGroupIDs(ctx, req.AccountID)
+		if err != nil {
+			writeInternalError(c, err)
+			return
+		}
+	}
+	if strings.TrimSpace(req.APIKey) == "" || !auth.IsValidOpenCodeMode(req.Mode) {
+		writeError(c, http.StatusBadRequest, "请提供 OpenCode API Key 和有效模式（go 或 zen）")
+		return
+	}
+	baseURL, err := auth.NormalizeOpenCodeBaseURL(req.BaseURL)
+	if err != nil {
+		writeError(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	if baseURL == "" {
+		baseURL = auth.DefaultOpenCodeBaseURL(req.Mode)
+	}
+	headers, err := sanitizeOpenCodeCustomHeaders(req.CustomHeaders)
+	if err != nil {
+		writeError(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	proxyURL := strings.TrimSpace(req.ProxyURL)
+	if err := security.ValidateProxyURL(proxyURL); err != nil {
+		writeError(c, http.StatusBadRequest, "代理 URL 无效")
+		return
+	}
+	if h.store != nil {
+		account := &auth.Account{DBID: req.AccountID, UpstreamType: auth.UpstreamOpenCode, ProxyURL: proxyURL, GroupIDs: groupIDs}
+		var usable bool
+		proxyURL, usable = h.store.ResolveUsableProxyForAccount(account)
+		if !usable {
+			writeError(c, http.StatusServiceUnavailable, "没有可用的出站代理")
+			return
+		}
+	}
+	models, err := auth.FetchOpenCodeModels(ctx, baseURL, req.APIKey, proxyURL, headers)
+	if err != nil {
+		// Upstream error bodies can echo the API key or custom headers.
+		writeError(c, http.StatusBadGateway, "拉取 OpenCode 模型列表失败，请检查 API Key、端点和代理")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"models": models})
 }
 
 // UpdateOpenCodeAccount PUT /api/accounts/:id/opencode
@@ -442,7 +557,12 @@ func (h *Handler) UpdateOpenCodeAccount(c *gin.Context) {
 		creds[auth.OpenCodeProtocolRulesCredentialKey] = auth.EncodeOpenCodeProtocolRules(parsed)
 	}
 	if req.Models != nil {
-		creds["models"] = normalizeOpenCodeAccountModels(*req.Models)
+		models, err := normalizeOpenCodeAccountModels(*req.Models)
+		if err != nil {
+			writeError(c, http.StatusBadRequest, err.Error())
+			return
+		}
+		creds["models"] = models
 	}
 	if req.ModelMapping != nil {
 		creds["model_mapping"] = strings.TrimSpace(*req.ModelMapping)
@@ -483,11 +603,10 @@ func (h *Handler) UpdateOpenCodeAccount(c *gin.Context) {
 			return
 		}
 	}
-	updated, err := h.db.GetAccountByID(c.Request.Context(), id)
-	if err == nil && updated != nil && h.store != nil {
-		h.store.ApplyOpenCodeAccountRow(updated)
+	if err := h.reloadOpenCodeAccount(c.Request.Context(), id); err != nil {
+		writeError(c, http.StatusInternalServerError, "配置已保存，但刷新运行时账号失败")
+		return
 	}
-	h.invalidateOpenCodeCatalogCaches()
 	c.JSON(http.StatusOK, gin.H{"id": id, "updated": true})
 }
 
@@ -865,27 +984,18 @@ func (h *Handler) syncOpenCodeAccountByID(ctx context.Context, id int64) (*openC
 		}
 	}
 
-	if modelsErr != nil && (mode != auth.OpenCodeModeGo || usageErr != nil) {
-		// 即使两者都失败，如果拿到了失败快照（如 401）也落库便于前端展示诊断。
-		if len(creds) > 0 {
-			_ = h.db.UpdateCredentials(ctx, id, creds)
-			if updated, getErr := h.db.GetAccountByID(ctx, id); getErr == nil && updated != nil && h.store != nil {
-				h.store.ApplyOpenCodeAccountRow(updated)
-			}
-			h.invalidateOpenCodeCatalogCaches()
-		}
-		return nil, fmt.Errorf("%s", strings.Join(warnings, "; "))
-	}
-
+	// 即使两者都失败，如果拿到了失败快照（如 401）也落库便于前端展示诊断。
 	if len(creds) > 0 {
 		if err := h.db.UpdateCredentials(ctx, id, creds); err != nil {
 			return nil, fmt.Errorf("保存同步结果失败: %w", err)
 		}
+		if err := h.reloadOpenCodeAccount(ctx, id); err != nil {
+			return nil, fmt.Errorf("刷新运行时账号失败: %w", err)
+		}
 	}
-	if updated, getErr := h.db.GetAccountByID(ctx, id); getErr == nil && updated != nil && h.store != nil {
-		h.store.ApplyOpenCodeAccountRow(updated)
+	if modelsErr != nil && (mode != auth.OpenCodeModeGo || usageErr != nil) {
+		return nil, fmt.Errorf("%s", strings.Join(warnings, "; "))
 	}
-	h.invalidateOpenCodeCatalogCaches()
 	return &openCodeSyncResult{
 		ID:       id,
 		Mode:     mode,
@@ -972,17 +1082,32 @@ func (h *Handler) SyncAllOpenCodeAccounts(c *gin.Context) {
 }
 
 func openCodeConnectionTestModel(account *auth.Account, requested, channelDefault string) (string, error) {
-	models := proxy.OpenCodeAccountModelIDs(account)
-	requested = auth.StripOpenCodeModelPrefix(requested)
-	if requested != "" {
-		if auth.IsOpenCodeUnsupportedModel(requested) {
-			return "", fmt.Errorf("OpenCode 标准网关不支持模型: %s", requested)
+	allowlist := account.OpenCodeConfig().Models
+	resolve := func(raw string) string {
+		model := auth.StripOpenCodeModelPrefix(raw)
+		if model == "" || auth.IsOpenCodeUnsupportedModel(model) {
+			return ""
 		}
-		return requested, nil
+		if len(allowlist) == 0 {
+			return model
+		}
+		for _, entry := range allowlist {
+			if allowed := auth.StripOpenCodeModelPrefix(entry); strings.EqualFold(allowed, model) {
+				return allowed
+			}
+		}
+		return ""
 	}
-	if def := auth.StripOpenCodeModelPrefix(channelDefault); def != "" && !auth.IsOpenCodeUnsupportedModel(def) {
-		return def, nil
+	if strings.TrimSpace(requested) != "" {
+		if model := resolve(requested); model != "" {
+			return model, nil
+		}
+		return "", fmt.Errorf("该 OpenCode 账号不支持测试模型: %s", requested)
 	}
+	if model := resolve(channelDefault); model != "" {
+		return model, nil
+	}
+	models := proxy.OpenCodeAccountModelIDs(account)
 	for _, m := range models {
 		if strings.EqualFold(m, auth.DefaultOpenCodeTestModel) {
 			return m, nil
@@ -991,7 +1116,7 @@ func openCodeConnectionTestModel(account *auth.Account, requested, channelDefaul
 	if len(models) > 0 {
 		return models[0], nil
 	}
-	return auth.DefaultOpenCodeTestModel, nil
+	return "", fmt.Errorf("该 OpenCode 账号没有可用于测试的模型")
 }
 
 func (h *Handler) openCodeChannelModels() []string {

@@ -1042,6 +1042,19 @@
     "heroChannelTitle": "{{channel}}: {{available}}/{{total}} accounts available · {{requests}} requests today"
   },
   "accounts": {
+    "openCodePicker": {
+      "label": "Available models",
+      "fetch": "Fetch model list",
+      "placeholder": "Search models or enter a custom model ID",
+      "all": "Using all models in the catalog",
+      "selected_one": "Only {{count}} selected model is enabled",
+      "selected_other": "Only the {{count}} selected models are enabled",
+      "required": "Select at least one model or use the full catalog.",
+      "useAll": "Use full catalog",
+      "saveConnection": "Connection settings have changed. Save the changes or enter the API key to fetch models.",
+      "fetched_one": "The upstream returned {{count}} model",
+      "fetched_other": "The upstream returned {{count}} models"
+    },
     "batchModels": {
       "title": "Batch supported models",
       "scope": "Target accounts",
