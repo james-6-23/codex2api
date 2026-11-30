@@ -891,3 +891,119 @@ func TestObfuscateSystemInstructionCoversOpenCode(t *testing.T) {
 		t.Fatalf("expected zero-width obfuscation: %q", got)
 	}
 }
+
+func TestNormalizeAntigravitySystemInstructionCoversCodexAndClaudeOpeners(t *testing.T) {
+	t.Setenv(antigravitySensitivePhrasesEnv, "")
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			name: "codex gpt-5",
+			in:   "You are Codex, a coding agent based on GPT-5. You and the user share one workspace.",
+			want: officialAntigravityIdentity + " You and the user share one workspace.",
+		},
+		{
+			name: "codex gpt-5.6 preserves decimal version boundary and indentation",
+			in:   "You are Codex, a coding agent based on GPT-5.6.\n  Keep indentation and GPT-5.6 references.",
+			want: officialAntigravityIdentity + "\n  Keep indentation and GPT-5.6 references.",
+		},
+		{
+			name: "codex gpt-5.6-codex suffix",
+			in:   "You are Codex, based on GPT-5.6-Codex. Rest.",
+			want: officialAntigravityIdentity + " Rest.",
+		},
+		{
+			name: "codex gpt-6 agent",
+			in:   "You are Codex, an agent based on GPT-6. Rest.",
+			want: officialAntigravityIdentity + " Rest.",
+		},
+		{
+			name: "codex versionless exact",
+			in:   "You are Codex, a coding agent.",
+			want: officialAntigravityIdentity,
+		},
+		{
+			name: "codex versionless with instructions and indentation",
+			in:   "You are Codex, a coding agent. Keep all instructions.\n  Preserve indentation.",
+			want: officialAntigravityIdentity + " Keep all instructions.\n  Preserve indentation.",
+		},
+		{
+			name: "codex versionless leading whitespace",
+			in:   " \t\r\nYou are Codex, a coding agent.\r\n\tKeep indentation.",
+			want: officialAntigravityIdentity + "\r\n\tKeep indentation.",
+		},
+		{
+			name: "codex versionless lowercase",
+			in:   "you are codex, a coding agent. Rest.",
+			want: officialAntigravityIdentity + " Rest.",
+		},
+		{
+			name: "codex cli running in codex cli",
+			in:   "You are GPT-5.6 running in the Codex CLI. Rest.",
+			want: officialAntigravityIdentity + " Rest.",
+		},
+		{
+			name: "codex cli with comma descriptor",
+			in:   "You are GPT-5.6 running in the Codex CLI, a terminal-based coding assistant. Rest.",
+			want: officialAntigravityIdentity + " Rest.",
+		},
+		{
+			name: "claude agent sdk in default system mode",
+			in:   "You are a Claude agent, built on Anthropic's Claude Agent SDK. Keep rules.",
+			want: officialAntigravityIdentity + " Keep rules.",
+		},
+		{
+			name: "reminder stripped before codex opener",
+			in:   "<system-reminder>\n# Environment\nWorking directory: /tmp\n</system-reminder>\n\nYou are Codex, a coding agent based on GPT-5.6. Keep safety rules.",
+			want: officialAntigravityIdentity + " Keep safety rules.",
+		},
+		// Negative cases: ordinary prose, quoted samples, and non-boundary periods must stay intact.
+		{
+			name: "quoted versionless untouched",
+			in:   `"You are Codex, a coding agent."`,
+			want: `"You are Codex, a coding agent."`,
+		},
+		{
+			name: "later line untouched",
+			in:   "Example:\nYou are Codex, a coding agent.",
+			want: "Example:\nYou are Codex, a coding agent.",
+		},
+		{
+			name: "mid sentence mention untouched",
+			in:   "Explain You are Codex, a coding agent.",
+			want: "Explain You are Codex, a coding agent.",
+		},
+		{
+			name: "missing period untouched",
+			in:   "You are Codex, a coding agent",
+			want: "You are Codex, a coding agent",
+		},
+		{
+			name: "longer sentence untouched",
+			in:   "You are Codex, a coding agent helping with tests.",
+			want: "You are Codex, a coding agent helping with tests.",
+		},
+		{
+			name: "period without whitespace boundary untouched",
+			in:   "You are Codex, a coding agent.example",
+			want: "You are Codex, a coding agent.example",
+		},
+		{
+			name: "fenced code block sample preserved",
+			in:   "You are Codex, a coding agent based on GPT-5.6.\n\n```\nYou are Codex, a coding agent based on GPT-5.6.\n```",
+			want: officialAntigravityIdentity + "\n\n```\nYou are Codex, a coding agent based on GPT-5.6.\n```",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := normalizeAntigravitySystemInstruction(tc.in); got != tc.want {
+				t.Fatalf("normalizeAntigravitySystemInstruction() = %q, want %q", got, tc.want)
+			}
+			if got := strings.TrimSpace(antigravityNormalizeAndObfuscateSystemInstruction(tc.in)); got != strings.TrimSpace(tc.want) {
+				t.Fatalf("antigravityNormalizeAndObfuscateSystemInstruction() = %q, want %q", got, strings.TrimSpace(tc.want))
+			}
+		})
+	}
+}

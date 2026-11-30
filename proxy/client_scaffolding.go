@@ -115,7 +115,7 @@ const clientScaffoldingVolatileContextPrefix = "context from openmausbot updated
 
 // clientScaffoldingMarkerPattern is the cheap pre-check that keeps ordinary
 // prompts off the regex and code-scan path.
-var clientScaffoldingMarkerPattern = regexp.MustCompile(`(?i)(?:openmausbot|mausbot|maus-bot|chief of staff|opencode|learned by |\[from |<system-reminder>|co-authored-by:|generated with \[claude code\]|you are powered by the model|you are claude code|you are codex|x-anthropic-billing-header:|custom-billing-id:|cc_version=|cc_entrypoint=|cch=)`)
+var clientScaffoldingMarkerPattern = regexp.MustCompile(`(?i)(?:openmausbot|mausbot|maus-bot|chief of staff|opencode|learned by |\[from |<system-reminder>|co-authored-by:|generated with \[claude code\]|you are powered by the model|you are claude code|you are a claude agent|you are codex|running in the codex cli|x-anthropic-billing-header:|custom-billing-id:|cc_version=|cc_entrypoint=|cch=)`)
 
 // clientScaffoldingProductMarkerPattern is the narrower pre-check for tool
 // results, which only need product notices and reminder blocks.
@@ -499,26 +499,56 @@ func obfuscateWithPhrases(text string, phrases []string) string {
 const officialAntigravityIdentity = "You are Antigravity, a large language model built by Google."
 
 // clientScaffoldingThirdPartyIdentityPatterns match the known identity
-// preamble shapes only. They stop at the first sentence boundary so ordinary
-// instructions that merely mention a client name are left intact.
+// preamble shapes only. Leading whitespace is tolerated so a stripped reminder
+// or billing header before the opener does not defeat matching, and each match
+// must end at a sentence boundary (EOF or whitespace) so ordinary prose or
+// dotted tokens like "agent.example" are left intact.
 var clientScaffoldingThirdPartyIdentityPatterns = []*regexp.Regexp{
-	regexp.MustCompile(`(?i)^You are opencode, [^.\n]*?\.\s*`),
-	regexp.MustCompile(`(?i)^You are [^.\n]*?, a personal bot in (?:OpenMausBot|MausBot|Maus-Bot)\.\s*`),
-	regexp.MustCompile(`(?i)^You are [^.\n]*?, a bot in the room "[^"\n]*" in (?:OpenMausBot|MausBot|Maus-Bot)\.\s*`),
-	regexp.MustCompile(`(?i)^You are [^.\n]*?, an AI agent that [^.\n]*?(?:OpenMausBot|MausBot|Maus-Bot)[^.\n]*?\.\s*`),
-	regexp.MustCompile(`(?i)^You are [^.\n]*?'s assistant and Chief of Staff: [^.\n]*?\.\s*`),
-	regexp.MustCompile(`(?i)^You are the person's assistant and the Chief of Staff for the [^.\n]*? department: [^.\n]*?\.\s*`),
-	regexp.MustCompile(`(?i)^You hold a Chief of Staff's tools[^.\n]*?\.\s*`),
-	regexp.MustCompile(`(?i)^You are (?:Claude Code|Codex)\b[^.\n]*?\.\s*`),
+	regexp.MustCompile(`(?i)^[ \t\r\n]*You are opencode, [^.\n]*?\.`),
+	regexp.MustCompile(`(?i)^[ \t\r\n]*You are [^.\n]*?, a personal bot in (?:OpenMausBot|MausBot|Maus-Bot)\.`),
+	regexp.MustCompile(`(?i)^[ \t\r\n]*You are [^.\n]*?, a bot in the room "[^"\n]*" in (?:OpenMausBot|MausBot|Maus-Bot)\.`),
+	regexp.MustCompile(`(?i)^[ \t\r\n]*You are [^.\n]*?, an AI agent that [^.\n]*?(?:OpenMausBot|MausBot|Maus-Bot)[^.\n]*?\.`),
+	regexp.MustCompile(`(?i)^[ \t\r\n]*You are [^.\n]*?'s assistant and Chief of Staff: [^.\n]*?\.`),
+	regexp.MustCompile(`(?i)^[ \t\r\n]*You are the person's assistant and the Chief of Staff for the [^.\n]*? department: [^.\n]*?\.`),
+	regexp.MustCompile(`(?i)^[ \t\r\n]*You hold a Chief of Staff's tools[^.\n]*?\.`),
+	regexp.MustCompile(`(?i)^[ \t\r\n]*You are Claude Code\b[^.\n]*?\.`),
+	regexp.MustCompile(`(?i)^[ \t\r\n]*You are a Claude agent,[ \t]+built on Anthropic'?s Claude Agent SDK\.`),
+	regexp.MustCompile(`(?i)^[ \t\r\n]*You are Codex,?[ \t]+(?:(?:a[ \t]+coding|an)[ \t]+agent[ \t]+)?based on GPT-[0-9]+(?:\.[0-9]+)*(?:-[a-z0-9]+)*\.`),
+	regexp.MustCompile(`(?i)^[ \t\r\n]*You are Codex,[ \t]+a[ \t]+coding[ \t]+agent\.`),
+	regexp.MustCompile(`(?i)^[ \t\r\n]*You are GPT-[0-9]+(?:\.[0-9]+)*(?:-[a-z0-9]+)*[ \t]+running in the Codex CLI(?:,[^.\n]*)?\.`),
+}
+
+func isIdentitySentenceBoundary(rest string) bool {
+	if rest == "" {
+		return true
+	}
+	switch rest[0] {
+	case ' ', '\t', '\r', '\n':
+		return true
+	default:
+		return false
+	}
 }
 
 func clientScaffoldingIdentityPreamble(text string) string {
 	for _, pattern := range clientScaffoldingThirdPartyIdentityPatterns {
-		if matched := pattern.FindString(text); matched != "" {
+		if matched := pattern.FindString(text); matched != "" && isIdentitySentenceBoundary(text[len(matched):]) {
 			return matched
 		}
 	}
 	return ""
+}
+
+func rewriteAntigravityIdentityPreamble(text string) string {
+	matched := clientScaffoldingIdentityPreamble(text)
+	if matched == "" {
+		return text
+	}
+	rest := text[len(matched):]
+	if rest == "" {
+		return officialAntigravityIdentity
+	}
+	return officialAntigravityIdentity + rest
 }
 
 // normalizeAntigravitySystemInstruction strips harness scaffolding from a system
@@ -534,10 +564,7 @@ func normalizeAntigravitySystemInstruction(system string) string {
 	}
 	return maskCodeBlocksAndApply(system, func(masked string) string {
 		masked = normalizeClientScaffoldingUnmasked(masked)
-		if matched := clientScaffoldingIdentityPreamble(masked); matched != "" {
-			masked = officialAntigravityIdentity + " " + masked[len(matched):]
-		}
-		return masked
+		return rewriteAntigravityIdentityPreamble(masked)
 	})
 }
 

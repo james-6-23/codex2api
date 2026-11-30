@@ -671,6 +671,7 @@ func (h *Handler) handleGeminiGenerateContent(c *gin.Context, model string, rawB
 			log.Printf("Gemini native upstream error (attempt %d, status %d, %s): %s", attempt+1, resp.StatusCode, inboundEndpoint, upstreamErrorConsoleBody(errBody))
 			logUpstreamError(inboundEndpoint, resp.StatusCode, model, account.ID(), errBody)
 			decision := h.applyCooldownForModel(account, resp.StatusCode, errBody, resp, model)
+			logAntigravityRateLimitDiagnostics(inboundEndpoint, attempt+1, account, model, model, resp.StatusCode, errBody, resp, decision)
 			shouldRetry := shouldRetryHTTPStatus(resp.StatusCode, errBody, &generalRetries, &rateLimitRetries, maxRetries, attemptMaxRateLimitRetries, continuousRetryPolicy)
 			h.logUsageForRequest(c, &database.UsageLogInput{
 				AccountID:         account.ID(),

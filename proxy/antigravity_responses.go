@@ -870,18 +870,26 @@ func responsesToGeminiInternalPrepared(raw []byte, project, model string, accoun
 	if len(contents) == 0 {
 		return nil, fmt.Errorf("antigravity request contains no supported text input")
 	}
-	systemRaw := strings.Join(systemParts, "\n\n")
-	systemAsUserTurn := strings.TrimSpace(systemRaw) != "" && antigravitySystemInstructionAsUserTurn()
-	if systemAsUserTurn {
-		// Neutralize before obfuscation: phrase masking inserts a zero-width
-		// space inside "Claude Agent SDK", which would defeat the exact match.
-		// Fenced code blocks are masked so sample prompts stay untouched.
-		systemRaw = antigravityNeutralizeClaudeIdentityOutsideCode(systemRaw)
+	// Normalize each system/developer block independently before joining so a
+	// leading instructions block (or a stripped reminder) cannot hide an
+	// identity opener at the start of a subsequent developer/system block.
+	systemAsUserTurn := len(systemParts) > 0 && antigravitySystemInstructionAsUserTurn()
+	normalizedSystemParts := make([]string, 0, len(systemParts))
+	for _, part := range systemParts {
+		if strings.TrimSpace(part) == "" {
+			continue
+		}
+		if systemAsUserTurn {
+			// Neutralize before obfuscation: phrase masking inserts a zero-width
+			// space inside "Claude Agent SDK", which would defeat the exact match.
+			// Fenced code blocks are masked so sample prompts stay untouched.
+			part = antigravityNeutralizeClaudeIdentityOutsideCode(part)
+		}
+		if normalized := strings.TrimSpace(antigravityNormalizeAndObfuscateSystemInstruction(part)); normalized != "" {
+			normalizedSystemParts = append(normalizedSystemParts, normalized)
+		}
 	}
-	systemText := ""
-	if strings.TrimSpace(systemRaw) != "" {
-		systemText = strings.TrimSpace(antigravityNormalizeAndObfuscateSystemInstruction(systemRaw))
-	}
+	systemText := strings.Join(normalizedSystemParts, "\n\n")
 	request := map[string]any{"contents": contents}
 	// Derive the session seed from the unmodified conversation: the moved
 	// system prompt is identical across conversations and must not collapse
@@ -999,9 +1007,7 @@ func antigravityNormalizeAndObfuscateSystemInstruction(system string) string {
 	}
 	return maskCodeBlocksAndApply(system, func(masked string) string {
 		masked = normalizeClientScaffoldingUnmasked(masked)
-		if matched := clientScaffoldingIdentityPreamble(masked); matched != "" {
-			masked = officialAntigravityIdentity + " " + masked[len(matched):]
-		}
+		masked = rewriteAntigravityIdentityPreamble(masked)
 		return obfuscateWithPhrases(masked, antigravitySensitivePhrases())
 	})
 }

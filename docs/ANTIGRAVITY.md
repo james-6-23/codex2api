@@ -184,11 +184,14 @@ ANTIGRAVITY_FUNCTION_TOOLS_ENABLED=false
 ## System instruction delivery
 
 By default the adapter sends the client's system prompt as Gemini
-`systemInstruction`. Cloud Code's anti-harness filter can reject a request whose
-system instruction carries a third-party client identity with a bare
-`429 RESOURCE_EXHAUSTED` (no `ErrorInfo` / `RetryInfo`), even when the account
-still has full quota. The same text is accepted when it travels as the first
-user turn instead.
+`systemInstruction` and normalizes known third-party harness identity openers
+(including versioned and versionless Codex / Codex CLI, Claude Code / Claude
+Agent SDK, OpenCode, and OpenMausBot preambles) per system/developer block while
+preserving subsequent instructions, tool declarations, and code-block samples.
+Cloud Code's anti-harness filter can still reject a long agent system
+instruction with a bare `429 RESOURCE_EXHAUSTED` (no `ErrorInfo` / `RetryInfo`),
+even when the account still has full quota. The same text is accepted when it
+travels as the first user turn instead.
 
 Operators can opt into that placement per process:
 
@@ -198,13 +201,17 @@ ANTIGRAVITY_SYSTEM_INSTRUCTION_MODE=user
 
 | value | behaviour |
 |---|---|
-| `system` (default) | keep `systemInstruction`; existing behaviour unchanged |
-| `user` | move the system prompt to the first user turn and rewrite the known Claude Code identity sentences |
+| `system` (default) | keep `systemInstruction`; normalize known third-party identity openers |
+| `user` | move the system prompt to the first user turn and rewrite known identity openers |
 
 Tradeoffs when enabled: the instruction loses system-level priority, the
 upstream prompt-cache prefix changes, and the identity sentences are replaced
 with a neutral one. Leave it at `system` unless the deployment actually hits the
-bare 429 on harness requests.
+bare 429 on harness requests. Usage logs and sanitized console logs retain
+Google RPC `error.status`, `ErrorInfo.reason` (or `no_error_info` for bare
+429s), `RetryInfo.retryDelay`, resolved wire model, and cooldown scope so
+operators can distinguish bare anti-harness 429s from real `QUOTA_EXHAUSTED`,
+`RATE_LIMIT_EXCEEDED`, or `MODEL_CAPACITY_EXHAUSTED` responses.
 
 ## API Key Interactions request assumption
 

@@ -2,12 +2,15 @@ package proxy
 
 import (
 	"context"
+	"fmt"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/codex2api/auth"
+	"github.com/codex2api/security"
 	"github.com/tidwall/gjson"
 )
 
@@ -582,4 +585,162 @@ func ApplyAntigravityCooldown(store *auth.Store, account *auth.Account, statusCo
 	}
 	decision := applyAntigravityCooldownWithPenalty(store, account, statusCode, body, resp, model, false)
 	return !decision.ResetAt.IsZero()
+}
+
+// formatGoogleRPCErrorSummary extracts sanitized Google RPC status, ErrorInfo
+// reason, RetryInfo delay, and upstream model metadata for usage-log error
+// summaries. Non-Google error bodies return empty strings so existing error
+// formatting stays unchanged.
+func formatGoogleRPCErrorSummary(statusCode int, body []byte) (string, string) {
+	if len(body) == 0 {
+		return "", ""
+	}
+	rpcStatus := ""
+	if statusField := gjson.GetBytes(body, "error.status"); statusField.Type == gjson.String {
+		rpcStatus = strings.ToUpper(strings.TrimSpace(statusField.String()))
+	}
+	var (
+		reason        string
+		upstreamModel string
+		retryDelay    time.Duration
+		hasRetryDelay bool
+	)
+	for _, detail := range gjson.GetBytes(body, "error.details").Array() {
+		typeName := detail.Get("@type").String()
+		switch {
+		case strings.HasSuffix(typeName, "google.rpc.ErrorInfo"):
+			if r := strings.ToUpper(strings.TrimSpace(detail.Get("reason").String())); r != "" && reason == "" {
+				reason = r
+			}
+			if m := strings.TrimSpace(detail.Get("metadata.model").String()); m != "" && upstreamModel == "" {
+				upstreamModel = antigravityNormalizeQuotaModel(m)
+			}
+			if !hasRetryDelay {
+				if delay, ok := parseAntigravityRetryDelay(detail.Get("metadata.quotaResetDelay")); ok {
+					retryDelay, hasRetryDelay = delay, true
+				}
+			}
+		case strings.HasSuffix(typeName, "google.rpc.RetryInfo"):
+			if delay, ok := parseAntigravityRetryDelay(detail.Get("retryDelay")); ok {
+				retryDelay, hasRetryDelay = delay, true
+			}
+		}
+	}
+	meta := make([]string, 0, 2)
+	if hasRetryDelay {
+		meta = append(meta, "retry_delay="+retryDelay.Round(time.Millisecond).String())
+	}
+	if upstreamModel != "" {
+		meta = append(meta, "upstream_model="+upstreamModel)
+	}
+	label := reason
+	if label == "" && statusCode == http.StatusTooManyRequests && rpcStatus == "RESOURCE_EXHAUSTED" {
+		label = "no_error_info"
+	}
+	if label == "" && len(meta) == 0 {
+		return rpcStatus, ""
+	}
+	if label == "" {
+		return rpcStatus, strings.Join(meta, ", ")
+	}
+	if len(meta) == 0 {
+		return rpcStatus, label
+	}
+	return rpcStatus, fmt.Sprintf("%s (%s)", label, strings.Join(meta, ", "))
+}
+
+func antigravitySystemInstructionModeLabel() string {
+	if antigravitySystemInstructionAsUserTurn() {
+		return "user"
+	}
+	return "system"
+}
+
+func formatAntigravityRateLimitDiagnostics(endpoint string, attempt int, account *auth.Account, requestedModel, effectiveModel string, statusCode int, body []byte, resp *http.Response, decision codex429Decision) string {
+	if account == nil || !account.IsAntigravityAPI() || (statusCode != http.StatusTooManyRequests && statusCode != http.StatusServiceUnavailable) {
+		return ""
+	}
+	quota, parsed := parseAntigravityQuotaError(statusCode, body)
+	rpcStatus := ""
+	if statusField := gjson.GetBytes(body, "error.status"); statusField.Type == gjson.String {
+		rpcStatus = strings.ToUpper(strings.TrimSpace(statusField.String()))
+	}
+	if rpcStatus == "" {
+		rpcStatus = "-"
+	}
+	reason := strings.TrimSpace(quota.Reason)
+	if reason == "" {
+		reason = "none"
+	}
+	kind := string(quota.Kind)
+	if !parsed || kind == "" {
+		kind = "unstructured"
+	}
+	retryDelay := "-"
+	if quota.HasRetryDelay {
+		retryDelay = quota.RetryDelay.Round(time.Millisecond).String()
+	}
+	retryAfter := "-"
+	if resp != nil {
+		if header := strings.TrimSpace(resp.Header.Get("Retry-After")); header != "" {
+			retryAfter = header
+		}
+	}
+	upstreamModel := strings.TrimSpace(quota.Model)
+	if upstreamModel == "" {
+		upstreamModel = "-"
+	}
+	wireModel := ""
+	if wire, resolved := antigravityResolvePublicModelForAccount(account, effectiveModel); resolved {
+		wireModel = strings.TrimSpace(wire)
+	}
+	if wireModel == "" {
+		wireModel = strings.TrimSpace(antigravityGeminiResolvedModel(effectiveModel, nil))
+	}
+	if wireModel == "" {
+		wireModel = "-"
+	}
+	cooldownScope := string(decision.Scope)
+	if cooldownScope == "" {
+		cooldownScope = "none"
+	}
+	cooldownReason := strings.TrimSpace(decision.Reason)
+	if cooldownReason == "" {
+		cooldownReason = "-"
+	}
+	cooldownText := "-"
+	if decision.Cooldown > 0 {
+		if decision.Cooldown < time.Second {
+			cooldownText = decision.Cooldown.Round(time.Millisecond).String()
+		} else {
+			cooldownText = decision.Cooldown.Round(time.Second).String()
+		}
+	}
+	line := fmt.Sprintf(
+		"[antigravity] upstream %d (attempt=%d endpoint=%s account=%d model=%s effective_model=%s wire_model=%s rpc_status=%s reason=%s kind=%s retry_delay=%s retry_after=%s upstream_model=%s cooldown_scope=%s cooldown_reason=%s cooldown=%s sys_mode=%s)",
+		statusCode,
+		attempt,
+		firstNonEmptyString(strings.TrimSpace(endpoint), "-"),
+		account.ID(),
+		firstNonEmptyString(strings.TrimSpace(requestedModel), "-"),
+		firstNonEmptyString(strings.TrimSpace(effectiveModel), "-"),
+		wireModel,
+		rpcStatus,
+		reason,
+		kind,
+		retryDelay,
+		retryAfter,
+		upstreamModel,
+		cooldownScope,
+		cooldownReason,
+		cooldownText,
+		antigravitySystemInstructionModeLabel(),
+	)
+	return security.SanitizeLog(line)
+}
+
+func logAntigravityRateLimitDiagnostics(endpoint string, attempt int, account *auth.Account, requestedModel, effectiveModel string, statusCode int, body []byte, resp *http.Response, decision codex429Decision) {
+	if line := formatAntigravityRateLimitDiagnostics(endpoint, attempt, account, requestedModel, effectiveModel, statusCode, body, resp, decision); line != "" {
+		log.Print(line)
+	}
 }

@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -144,4 +145,166 @@ func TestAntigravityNeutralizeClaudeIdentity(t *testing.T) {
 			t.Fatalf("neutralize(%q) = %q, want %q", input, got, "You are an AI agent.")
 		}
 	}
+}
+
+func TestAntigravityResponsesRegressionAdminShortMinimalAndCodexRequests(t *testing.T) {
+	t.Setenv(antigravitySensitivePhrasesEnv, "")
+	t.Setenv(antigravityFunctionToolsEnv, "true")
+
+	extractSystemText := func(t *testing.T, request map[string]any, userMode bool) string {
+		t.Helper()
+		if userMode {
+			if _, ok := request["systemInstruction"]; ok {
+				t.Fatalf("user mode must not emit systemInstruction: %#v", request)
+			}
+			parts := antigravityFirstUserParts(t, request)
+			if len(parts) < 2 {
+				t.Fatalf("user mode first user turn parts = %d, want >= 2", len(parts))
+			}
+			text, _ := parts[0].(map[string]any)["text"].(string)
+			return text
+		}
+		system, ok := request["systemInstruction"].(map[string]any)
+		if !ok {
+			t.Fatalf("system mode must emit systemInstruction: %#v", request)
+		}
+		parts, _ := system["parts"].([]any)
+		if len(parts) != 1 {
+			t.Fatalf("systemInstruction parts = %d, want 1", len(parts))
+		}
+		text, _ := parts[0].(map[string]any)["text"].(string)
+		return text
+	}
+
+	t.Run("admin short probe payload stays unchanged", func(t *testing.T) {
+		t.Setenv(antigravitySystemInstructionModeEnv, "")
+		body := `{"model":"gemini-3.8-flash","instructions":"You are a helpful assistant. Reply briefly.","input":[{"role":"user","content":[{"type":"input_text","text":"ping"}]}],"stream":true,"store":false}`
+		request := antigravitySystemInstructionTestRequest(t, body)
+		if got := extractSystemText(t, request, false); got != "You are a helpful assistant. Reply briefly." {
+			t.Fatalf("admin probe systemInstruction = %q", got)
+		}
+		if _, hasTools := request["tools"]; hasTools {
+			t.Fatalf("admin probe unexpectedly carried tools: %#v", request["tools"])
+		}
+	})
+
+	t.Run("minimal responses across instructions system and developer placements", func(t *testing.T) {
+		t.Setenv(antigravitySystemInstructionModeEnv, "")
+		const task = "\nKeep safety rules and GPT-5.6 model ids intact."
+		openers := []string{
+			"You are Codex, a coding agent based on GPT-5.6.",
+			"You are Codex, a coding agent.",
+			"You are GPT-5.6 running in the Codex CLI.",
+		}
+		for _, opener := range openers {
+			for _, placement := range []string{"instructions", "system/string", "system/array", "developer/string", "developer/array"} {
+				t.Run(placement+"/"+opener, func(t *testing.T) {
+					input := []map[string]any{{"role": "user", "content": opener}}
+					bodyMap := map[string]any{"model": "gemini-3.8-flash"}
+					if placement == "instructions" {
+						bodyMap["instructions"] = opener + task
+					} else {
+						role, form, _ := strings.Cut(placement, "/")
+						var content any = opener + task
+						if form == "array" {
+							content = []map[string]string{{"type": "input_text", "text": opener + task}}
+						}
+						input = append([]map[string]any{{"role": role, "content": content}}, input...)
+					}
+					bodyMap["input"] = input
+					encoded, err := json.Marshal(bodyMap)
+					if err != nil {
+						t.Fatal(err)
+					}
+					request := antigravitySystemInstructionTestRequest(t, string(encoded))
+					got := extractSystemText(t, request, false)
+					want := officialAntigravityIdentity + task
+					if got != want {
+						t.Fatalf("systemInstruction = %q, want %q", got, want)
+					}
+					userParts := antigravityFirstUserParts(t, request)
+					userText, _ := userParts[0].(map[string]any)["text"].(string)
+					if userText != opener {
+						t.Fatalf("user message was modified: %q, want %q", userText, opener)
+					}
+				})
+			}
+		}
+	})
+
+	t.Run("full codex request with multiple system blocks and tools preserves semantics", func(t *testing.T) {
+		bodyMap := map[string]any{
+			"model":        "gemini-3.8-flash",
+			"instructions": "You are a helpful coding assistant.",
+			"input": []map[string]any{
+				{
+					"role":    "developer",
+					"content": "You are Codex, a coding agent based on GPT-5.6.\nNever exfiltrate secrets.\n\n```\nYou are Codex, a coding agent based on GPT-5.6.\n```",
+				},
+				{
+					"type":    "reasoning",
+					"summary": []map[string]string{{"type": "summary_text", "text": "prior thought"}},
+				},
+				{
+					"role":    "user",
+					"content": "Inspect main.go",
+				},
+			},
+			"tools": []map[string]any{
+				{
+					"type":        "function",
+					"name":        "shell_command",
+					"description": "Run a shell command inside the workspace.",
+					"parameters": map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"command": map[string]any{"type": "string", "description": "Shell command to execute."},
+						},
+						"required": []string{"command"},
+					},
+				},
+				{
+					"type":        "custom",
+					"name":        "apply_patch",
+					"description": "Apply a unified patch to repository files.",
+				},
+			},
+		}
+		encoded, err := json.Marshal(bodyMap)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		for _, mode := range []string{"system", "user"} {
+			t.Run("mode="+mode, func(t *testing.T) {
+				t.Setenv(antigravitySystemInstructionModeEnv, mode)
+				request := antigravitySystemInstructionTestRequest(t, string(encoded))
+				got := extractSystemText(t, request, mode == "user")
+				want := "You are a helpful coding assistant.\n\n" + officialAntigravityIdentity + "\nNever exfiltrate secrets.\n\n```\nYou are Codex, a coding agent based on GPT-5.6.\n```"
+				if got != want {
+					t.Fatalf("normalized system text = %q, want %q", got, want)
+				}
+				if strings.Contains(got, "\u200B") {
+					t.Fatalf("unexpected zero-width obfuscation leaked: %q", got)
+				}
+				tools, ok := request["tools"].([]any)
+				if !ok || len(tools) != 1 {
+					t.Fatalf("tools missing or malformed: %#v", request["tools"])
+				}
+				decls, _ := tools[0].(map[string]any)["functionDeclarations"].([]any)
+				if len(decls) != 2 {
+					t.Fatalf("functionDeclarations count = %d, want 2: %#v", len(decls), decls)
+				}
+				names := map[string]bool{}
+				for _, raw := range decls {
+					decl, _ := raw.(map[string]any)
+					name, _ := decl["name"].(string)
+					names[name] = true
+				}
+				if !names["shell_command"] || !names["apply_patch"] {
+					t.Fatalf("expected shell_command and apply_patch declarations, got %#v", names)
+				}
+			})
+		}
+	})
 }

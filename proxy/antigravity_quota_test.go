@@ -821,3 +821,101 @@ func TestApplyAntigravityCooldownUnsharedPublicModelKeepsOverwriteSemantics(t *t
 		t.Fatalf("wire cooldown = %s, want the longer deadline kept on the shared key", remaining)
 	}
 }
+
+func TestFormatGoogleRPCErrorSummary(t *testing.T) {
+	cases := []struct {
+		name       string
+		statusCode int
+		body       string
+		wantStatus string
+		wantDetail string
+	}{
+		{
+			name:       "bare 429 resource exhausted marks no_error_info",
+			statusCode: http.StatusTooManyRequests,
+			body:       antigravityUnclassifiedRateLimitBody,
+			wantStatus: "RESOURCE_EXHAUSTED",
+			wantDetail: "no_error_info",
+		},
+		{
+			name:       "quota exhausted with retry delay and upstream model",
+			statusCode: http.StatusTooManyRequests,
+			body:       `{"error":{"code":429,"message":"You have exhausted your capacity on this model.","status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"QUOTA_EXHAUSTED","metadata":{"model":"models/gemini-3.8-flash-tiered"}},{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"290s"}]}}`,
+			wantStatus: "RESOURCE_EXHAUSTED",
+			wantDetail: "QUOTA_EXHAUSTED (retry_delay=4m50s, upstream_model=gemini-3.8-flash-tiered)",
+		},
+		{
+			name:       "rate limit exceeded with fractional retry delay",
+			statusCode: http.StatusTooManyRequests,
+			body:       antigravityShortRateLimitBody,
+			wantStatus: "RESOURCE_EXHAUSTED",
+			wantDetail: "RATE_LIMIT_EXCEEDED (retry_delay=500ms, upstream_model=gemini-3.7-flash-tiered)",
+		},
+		{
+			name:       "model capacity exhausted without retry delay",
+			statusCode: http.StatusServiceUnavailable,
+			body:       `{"error":{"code":503,"message":"No capacity available.","status":"UNAVAILABLE","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"MODEL_CAPACITY_EXHAUSTED","metadata":{"model":"gemini-3.8-flash-tiered"}}]}}`,
+			wantStatus: "UNAVAILABLE",
+			wantDetail: "MODEL_CAPACITY_EXHAUSTED (upstream_model=gemini-3.8-flash-tiered)",
+		},
+		{
+			name:       "non-google openai error stays empty",
+			statusCode: http.StatusTooManyRequests,
+			body:       `{"error":{"code":"rate_limit_exceeded","type":"server_error","message":"Too many requests"}}`,
+			wantStatus: "",
+			wantDetail: "",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gotStatus, gotDetail := formatGoogleRPCErrorSummary(tc.statusCode, []byte(tc.body))
+			if gotStatus != tc.wantStatus || gotDetail != tc.wantDetail {
+				t.Fatalf("formatGoogleRPCErrorSummary() = (%q, %q), want (%q, %q)", gotStatus, gotDetail, tc.wantStatus, tc.wantDetail)
+			}
+		})
+	}
+}
+
+func TestFormatAntigravityRateLimitDiagnostics(t *testing.T) {
+	t.Setenv(antigravitySystemInstructionModeEnv, "user")
+	account := newAntigravityCooldownTestAccount(7480)
+	resp := &http.Response{Header: http.Header{"Retry-After": []string{"15"}}}
+	decision := codex429Decision{
+		Scope:    rateLimitScopeModel,
+		Model:    "gemini-3.8-flash-high",
+		Reason:   "rate_limited_model",
+		Cooldown: 5 * time.Second,
+	}
+
+	line := formatAntigravityRateLimitDiagnostics("/v1/responses", 2, account, "gemini-3.8-flash", "gemini-3.8-flash-high", http.StatusTooManyRequests, []byte(antigravityUnclassifiedRateLimitBody), resp, decision)
+	for _, want := range []string{
+		"[antigravity] upstream 429",
+		"attempt=2",
+		"endpoint=/v1/responses",
+		"account=7480",
+		"model=gemini-3.8-flash",
+		"effective_model=gemini-3.8-flash-high",
+		"wire_model=gemini-3.8-flash-tiered",
+		"rpc_status=RESOURCE_EXHAUSTED",
+		"reason=none",
+		"kind=rate_limit",
+		"retry_delay=-",
+		"retry_after=15",
+		"cooldown_scope=model",
+		"cooldown_reason=rate_limited_model",
+		"cooldown=5s",
+		"sys_mode=user",
+	} {
+		if !strings.Contains(line, want) {
+			t.Fatalf("diagnostics line missing %q: %s", want, line)
+		}
+	}
+	if strings.Contains(line, account.AccessToken) {
+		t.Fatalf("diagnostics line leaked access token: %s", line)
+	}
+
+	nonAntigravity := &auth.Account{DBID: 1}
+	if got := formatAntigravityRateLimitDiagnostics("/v1/responses", 1, nonAntigravity, "gpt-5.5", "gpt-5.5", http.StatusTooManyRequests, []byte(antigravityUnclassifiedRateLimitBody), nil, decision); got != "" {
+		t.Fatalf("non-Antigravity account should not emit Antigravity diagnostics: %q", got)
+	}
+}

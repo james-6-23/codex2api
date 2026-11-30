@@ -2334,6 +2334,41 @@ func TestUsageLogErrorMessageExtractsStructuredError(t *testing.T) {
 	}
 }
 
+func TestUsageLogErrorMessageExtractsGoogleRPCDetails(t *testing.T) {
+	cases := []struct {
+		name       string
+		statusCode int
+		body       string
+		want       string
+	}{
+		{
+			name:       "bare 429",
+			statusCode: http.StatusTooManyRequests,
+			body:       `{"error":{"code":429,"message":"Resource has been exhausted (e.g. check quota).","status":"RESOURCE_EXHAUSTED"}}`,
+			want:       "429 · RESOURCE_EXHAUSTED · no_error_info · Resource has been exhausted (e.g. check quota).",
+		},
+		{
+			name:       "quota exhausted with retry info and model",
+			statusCode: http.StatusTooManyRequests,
+			body:       `{"error":{"code":429,"message":"You have exhausted your capacity on this model.","status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"QUOTA_EXHAUSTED","metadata":{"model":"gemini-3.8-flash-tiered"}},{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"290s"}]}}`,
+			want:       "429 · RESOURCE_EXHAUSTED · QUOTA_EXHAUSTED (retry_delay=4m50s, upstream_model=gemini-3.8-flash-tiered) · You have exhausted your capacity on this model.",
+		},
+		{
+			name:       "model capacity exhausted",
+			statusCode: http.StatusTooManyRequests,
+			body:       `{"error":{"code":429,"message":"No capacity available.","status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"MODEL_CAPACITY_EXHAUSTED","metadata":{"model":"gemini-3.8-flash-tiered"}}]}}`,
+			want:       "429 · RESOURCE_EXHAUSTED · MODEL_CAPACITY_EXHAUSTED (upstream_model=gemini-3.8-flash-tiered) · No capacity available.",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := usageLogErrorMessage(tc.statusCode, []byte(tc.body)); got != tc.want {
+				t.Fatalf("usageLogErrorMessage() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestUsageLogAndClientErrorsOmitUnstructuredUpstreamBodies(t *testing.T) {
 	body := []byte(`<html><body>secret request-id and internal route</body></html>`)
 	if got := usageLogErrorMessage(http.StatusBadGateway, body); got != "HTTP 502" {
