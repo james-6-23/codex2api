@@ -24,16 +24,28 @@ test('image orientation uses actual output dimensions instead of requested dimen
   assert.equal(imageAssetOrientation({ width: 0, height: 0, requested_size: '1536x864', actual_size: 'auto' }), 'unknown')
 })
 
-test('gallery filtering intersects orientation with prompt search and retains unknown sizes under All', () => {
-  const assets = [{ id: 1, width: 1536, height: 864, filename: 'one.png' }, { id: 2, width: 1024, height: 1024, filename: 'two.png' }, { id: 3, filename: 'three.png' }]
+test('gallery filtering intersects orientation, model, and prompt search and retains unknown sizes under All', () => {
+  const assets = [
+    { id: 1, width: 1536, height: 864, filename: 'one.png', model: 'gpt-image-2.6' },
+    { id: 2, width: 1024, height: 1024, filename: 'two.png', model: 'gpt-image-2' },
+    { id: 3, filename: 'three.png', model: 'gpt-image-2.6' },
+  ]
   assert.deepEqual(selectImageAssets(assets, { query: '山野', orientation: 'landscape' }, () => '山野来信').map(row => row.id), [1])
+  assert.deepEqual(selectImageAssets(assets, { query: '', orientation: 'all', model: 'gpt-image-2.6' }, () => '').map(row => row.id), [1, 3])
   assert.equal(selectImageAssets(assets, { query: '', orientation: 'all' }, () => '').length, 3)
 })
 
 test('history search handles ids, model names, errors, and malformed historical parameters', () => {
-  const jobs = [{ id: 21, status: 'failed', params_json: '{broken', error_message: 'Server overloaded' }, { id: 22, status: 'succeeded', params_json: '{"model":"gpt-image-2-4k"}' }]
+  const jobs = [
+    { id: 21, status: 'failed', params_json: '{broken', error_message: 'Server overloaded' },
+    { id: 22, status: 'succeeded', params_json: '{"model":"gpt-image-2-4k"}' },
+    { id: 23, status: 'succeeded', params_json: '{}', assets: [{ id: 1, model: 'gpt-image-2.5-flare' }] },
+  ]
   assert.deepEqual(selectImageJobs(jobs, { query: '#21', status: 'all' }).map(row => row.id), [21])
   assert.equal(selectImageJobs(jobs, { query: ' OVERLOADED ', status: 'failed' }).length, 1)
   assert.equal(selectImageJobs(jobs, { query: '4K', status: 'succeeded' }).length, 1)
   assert.equal(selectImageJobs(jobs, { query: '4k', status: 'failed' }).length, 0)
+  assert.deepEqual(selectImageJobs(jobs, { query: '', status: 'all', model: 'gpt-image-2-4k' }).map(row => row.id), [22])
+  assert.deepEqual(selectImageJobs(jobs, { query: '', status: 'succeeded', model: 'GPT-IMAGE-2.5-FLARE' }).map(row => row.id), [23])
+  assert.equal(selectImageJobs(jobs, { query: '', status: 'failed', model: 'gpt-image-2-4k' }).length, 0)
 })

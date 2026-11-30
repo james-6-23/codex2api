@@ -6773,6 +6773,22 @@
       "templateResults": "{{count}} templates",
       "resetFilters": "Reset filters",
       "addTemplate": "Add a new idea",
+      "addTemplateHint": "Save prompt and default model settings",
+      "copySuffix": "Copy",
+      "createBlankTemplate": "Blank template",
+      "duplicateTemplate": "Duplicate template",
+      "editorPromptHint": "Describe subject, scene, framing, lighting, and texture",
+      "importStarters": "Import starter templates",
+      "listView": "List view",
+      "noTagsYet": "Add tags to templates to filter by project or theme here.",
+      "saveToLibrary": "Save",
+      "starterBannerHint": "No custom templates yet — launch any curated starter straight into Studio or save it to your library.",
+      "curatedShelfTitle": "Curated starter templates ({{count}})",
+      "starterKicker": "Curated starters",
+      "starterTag": "Starter",
+      "startersImported": "Imported {{count}} starter templates",
+      "tagCountLabel": "Tags",
+      "viewMode": "View mode",
       "noMatches": "No matches found",
       "noTemplateMatches": "Try a different keyword, or clear the favorite and tag filters.",
       "emptyTemplatesTitle": "A place for your best ideas",
@@ -6782,6 +6798,10 @@
       "historyTitle": "Your creative journey",
       "historyDescription": "Revisit every attempt, build on a result you love, and see what happened when things went wrong.",
       "refreshHistory": "Refresh jobs",
+      "historyGridView": "Card grid view",
+      "historyTimelineView": "Timeline view",
+      "detailsShort": "Details",
+      "generatedOutputs": "Generated outputs",
       "totalJobs": "Total jobs",
       "savedHistory": "Every attempt, remembered",
       "pageOverview": "CURRENT PAGE OVERVIEW",
@@ -6816,6 +6836,13 @@
       "galleryLayout": "Gallery layout",
       "gridView": "Grid view",
       "masonryView": "Masonry view",
+      "cardDisplayMode": "Card display mode",
+      "captionedMode": "Captioned cards",
+      "pureWallMode": "Pure artwork wall",
+      "modelFilter": "Filter by model",
+      "allModels": "All models",
+      "quickPreview": "View",
+      "filterByModel": "Filter images by {{model}}",
       "emptyGalleryTitle": "Your images deserve a gallery",
       "emptyGalleryDescription": "Generated images are saved here, ready to preview, download, and create with again.",
       "customTemplate": "Custom template",
@@ -6849,6 +6876,37 @@
       "refreshJobs": "Refresh recent jobs",
       "noRecentJobs": "Your creations will appear here. Come back and pick up where you left off.",
       "loadingImage": "Loading your creation…",
+      "resolutionTier": "Resolution tier",
+      "tierHint": {
+        "1k": "Standard 1K resolution",
+        "2k": "High-definition 2K resolution",
+        "4k": "Ultra-HD 4K resolution"
+      },
+      "canvasBackdrop": "Canvas backdrop",
+      "backdrop": {
+        "checker": "Transparency grid",
+        "dark": "Darkroom studio",
+        "light": "Light paper"
+      },
+      "zoomActual": "Actual size (100%)",
+      "zoomFit": "Fit to canvas",
+      "zoomIn": "Zoom in",
+      "zoomOut": "Zoom out",
+      "zoomReset": "Reset zoom",
+      "continueEdit": "Continue editing",
+      "copyImage": "Copy image",
+      "imageCopied": "Image copied to clipboard",
+      "copyImageFailed": "Failed to copy image; clipboard image write may be unsupported",
+      "fillToForm": "Fill into composer",
+      "filledFromJob": "Job parameters filled into composer",
+      "loadedAsReference": "Loaded as reference image in Image-to-Image mode",
+      "pasteHintShort": "Paste or drop image",
+      "pasteImageHint": "Drop files, browse, or press ⌘/Ctrl+V to paste a screenshot",
+      "pastedReference": "Switched to Image-to-Image with {{count}} reference image(s)",
+      "clearReferences": "Clear references",
+      "referenceExpired": "Temporary reference files were cleaned up. Please re-select reference images.",
+      "resultVariants": "Switch result variants",
+      "saveTemplateDialogDesc": "Save the current prompt and model settings as a reusable template.",
       "quality": {
         "xhigh": "Extra high",
         "max": "Maximum",
@@ -6872,6 +6930,31 @@
           "title": "Shapes of light",
           "subtitle": "Architecture · Minimal",
           "prompt": "A minimal Mediterranean building with cream limewashed walls and a sequence of archways. Warm sunlight through the arcade casts geometric shadows on the ground. Sandstone texture, terracotta tones, architectural editorial photography, clean composition, no people."
+        },
+        "sticker": {
+          "title": "Happy Shiba",
+          "subtitle": "Sticker · Playful",
+          "prompt": "A cute die-cut sticker illustration of a smiling Shiba Inu wearing a cozy scarf, bold clean dark outlines, crisp white sticker border, warm cheerful palette, isolated centered subject, clean neutral backdrop, transparent-background friendly."
+        },
+        "toy": {
+          "title": "Astro Figure",
+          "subtitle": "3D · Collectible",
+          "prompt": "A premium 3D designer vinyl blind-box toy figure of a chunky mini astronaut, smooth matte and glossy PVC finish, soft studio three-point lighting on a pastel lavender plinth, subtle depth of field, collectible showcase render."
+        },
+        "icon": {
+          "title": "Nebula Emblem",
+          "subtitle": "Icon · Geometric",
+          "prompt": "A modern flat vector app icon design: rounded squircle tile with a crisp geometric diamond and orbital ring emblem, refined cobalt-to-teal gradient, balanced negative space, razor-sharp edges, no text, production app-icon ready."
+        },
+        "poster": {
+          "title": "Jazz Horizon",
+          "subtitle": "Poster · Retro",
+          "prompt": "A mid-century editorial risograph poster composition: warm textured cream paper, burnt terracotta sun over deep navy geometric hills, subtle screen-print grain, clean top margin reserved for typography, bold visual hierarchy, no garbled text."
+        },
+        "anime": {
+          "title": "Summer Seawall",
+          "subtitle": "Anime · Atmosphere",
+          "prompt": "A luminous Japanese anime scenery illustration: towering sunlit cumulus clouds across a crystal blue summer sky, shimmering ocean horizon beside a quiet white seawall, soft cel shading, airy atmospheric perspective, wide cinematic framing."
         }
       }
     },

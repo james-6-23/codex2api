@@ -1,9 +1,13 @@
 .image-studio-portal {
+  container: image-studio / inline-size;
   --portal-surface: color-mix(in oklab, var(--color-card) 82%, var(--color-background));
   --portal-surface-raised: color-mix(in oklab, var(--color-card) 94%, var(--color-background));
   --portal-accent: color-mix(in oklab, var(--color-primary) 9%, var(--color-card));
   --portal-accent-strong: color-mix(in oklab, var(--color-primary) 16%, transparent);
   --portal-ring: color-mix(in oklab, var(--color-border) 86%, transparent);
+  --studio-surface: var(--portal-surface);
+  --studio-accent-soft: var(--portal-accent);
+  --studio-ring: var(--portal-ring);
   min-height: 100dvh;
   color: var(--color-foreground);
   background:
@@ -203,13 +207,40 @@
 /* ===== Studio Workspace Grid ===== */
 .portal-workspace {
   display: grid;
-  grid-template-columns: minmax(332px, 386px) minmax(0, 1fr);
+  grid-template-columns: minmax(348px, 392px) minmax(0, 1fr);
   align-items: stretch;
-  gap: 20px;
-  height: clamp(650px, calc(100dvh - 184px), 840px);
+  gap: 18px;
+  height: clamp(660px, calc(100dvh - 112px), 940px);
   scroll-margin-top: 86px;
 }
 .portal-mobile-switch { display: none; }
+
+.portal-preview-column .studio-canvas {
+  min-height: 0;
+}
+.portal-preview-column .studio-result {
+  align-self: stretch;
+  height: 100%;
+}
+.portal-preview-column .studio-result-image {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
+}
+.portal-preview-column .studio-result-image img {
+  width: 100%;
+  height: 100%;
+  max-height: 100%;
+  border-radius: 12px;
+  object-fit: contain;
+  filter: drop-shadow(0 12px 28px oklch(0 0 0 / 0.16));
+}
 
 .portal-composer,
 .portal-canvas {
@@ -1021,7 +1052,7 @@
   .portal-workspace[data-mobile-panel='compose'] .portal-preview-column { display: none; }
   .portal-workspace[data-mobile-panel='canvas'] .portal-composer { display: none; }
   .portal-form-scroll { overflow: visible; }
-  .portal-model-settings { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .portal-model-settings { grid-template-columns: minmax(0, 1fr); }
   .portal-canvas-body { min-height: 430px; overflow: visible; }
   .portal-inspiration { max-width: 700px; }
   .portal-canvas { flex: auto; }

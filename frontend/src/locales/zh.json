@@ -6768,6 +6768,22 @@
       "templateResults": "{{count}} 个模板",
       "resetFilters": "重置筛选",
       "addTemplate": "添加新的灵感",
+      "addTemplateHint": "保存提示词与默认模型参数",
+      "copySuffix": "副本",
+      "createBlankTemplate": "新建空白模板",
+      "duplicateTemplate": "复制为新模板",
+      "editorPromptHint": "支持详细描述主体、场景、构图与光影",
+      "importStarters": "一键导入精选模板",
+      "listView": "列表视图",
+      "noTagsYet": "为模板添加标签后，可在此一键按主题筛选。",
+      "saveToLibrary": "存入库",
+      "starterBannerHint": "暂未创建自定义模板，可直接点卡片去创作、一键存入资料库或全部导入。",
+      "curatedShelfTitle": "精选灵感模板（{{count}} 套）",
+      "starterKicker": "精选起步模板",
+      "starterTag": "精选示例",
+      "startersImported": "已导入 {{count}} 套精选示例模板",
+      "tagCountLabel": "标签",
+      "viewMode": "显示模式",
       "noMatches": "没有找到匹配内容",
       "noTemplateMatches": "试试其他关键词，或清除收藏和标签筛选。",
       "emptyTemplatesTitle": "给好灵感留一个位置",
@@ -6777,6 +6793,10 @@
       "historyTitle": "创作足迹",
       "historyDescription": "回看每一次尝试，从满意的结果继续创作，也让失败的原因清晰可见。",
       "refreshHistory": "刷新任务",
+      "historyGridView": "卡片网格视图",
+      "historyTimelineView": "时间轴视图",
+      "detailsShort": "详情",
+      "generatedOutputs": "生成结果",
       "totalJobs": "累计任务",
       "savedHistory": "每一次尝试都有记录",
       "pageOverview": "当前页概览",
@@ -6811,6 +6831,13 @@
       "galleryLayout": "图库布局",
       "gridView": "网格视图",
       "masonryView": "瀑布流视图",
+      "cardDisplayMode": "卡片展示方式",
+      "captionedMode": "信息卡片模式",
+      "pureWallMode": "纯净画墙模式",
+      "modelFilter": "按模型筛选",
+      "allModels": "全部模型",
+      "quickPreview": "预览",
+      "filterByModel": "仅看 {{model}} 生成的作品",
       "emptyGalleryTitle": "你的作品，值得一个画廊",
       "emptyGalleryDescription": "生成的图片会自动保存在这里，随时预览、下载和再次创作。",
       "customTemplate": "自定义模板",
@@ -6844,6 +6871,37 @@
       "refreshJobs": "刷新最近任务",
       "noRecentJobs": "你的创作记录会保存在这里，随时回来接着创作。",
       "loadingImage": "正在载入作品…",
+      "resolutionTier": "清晰度档位",
+      "tierHint": {
+        "1k": "标准 1K 分辨率",
+        "2k": "高清 2K 分辨率",
+        "4k": "超清 4K 分辨率"
+      },
+      "canvasBackdrop": "画布底纹",
+      "backdrop": {
+        "checker": "透明棋盘格",
+        "dark": "暗房摄影棚",
+        "light": "亮色画纸"
+      },
+      "zoomActual": "100% 原图比例",
+      "zoomFit": "适应画布",
+      "zoomIn": "放大",
+      "zoomOut": "缩小",
+      "zoomReset": "重置缩放",
+      "continueEdit": "继续编辑",
+      "copyImage": "复制图片",
+      "imageCopied": "图片已复制到剪贴板",
+      "copyImageFailed": "复制图片失败，当前浏览器可能不支持",
+      "fillToForm": "填入编辑",
+      "filledFromJob": "已将参数填入创作栏，可修改后重新生成",
+      "loadedAsReference": "已载入为参考图，并切换至图生图模式",
+      "pasteHintShort": "支持粘贴或拖入图片",
+      "pasteImageHint": "支持拖拽、点击上传或 ⌘/Ctrl+V 直接粘贴截图",
+      "pastedReference": "已自动切换至图生图并添加 {{count}} 张参考图",
+      "clearReferences": "清空参考图",
+      "referenceExpired": "参考图临时文件已清理，请重新选择参考图后生成",
+      "resultVariants": "切换本次结果",
+      "saveTemplateDialogDesc": "将当前提示词和模型尺寸参数保存为可复用的提示词模板。",
       "quality": {
         "xhigh": "极高",
         "max": "最高",
@@ -6867,6 +6925,31 @@
           "title": "光的形状",
           "subtitle": "建筑 · 极简",
           "prompt": "一座极简的地中海建筑，奶油色石灰墙面与连续的拱门，温暖的阳光穿过门廊，在地面形成几何阴影。砂岩质感，陶土色调，建筑杂志摄影，干净构图，无人物。"
+        },
+        "sticker": {
+          "title": "元气柴犬",
+          "subtitle": "贴纸 · 萌趣",
+          "prompt": "一只戴着小围巾微笑的元气柴犬手绘贴纸插画，粗细利落的深色描边，外圈保留干净的白色模切贴纸边框，明快温暖的色彩，独立主体，纯色极简背景，适合做表情包或透明背景贴纸。"
+        },
+        "toy": {
+          "title": "星际盲盒",
+          "subtitle": "3D · 潮玩",
+          "prompt": "一款精致的 3D 设计师潮玩盲盒手办：圆润可爱的迷你宇航员角色，哑光磨砂与高亮搪胶拼接材质，柔和的棚拍三点布光，置于浅紫奶油色极简展台上，微距景深，细腻材质高光，收藏级展示效果。"
+        },
+        "icon": {
+          "title": "星云徽标",
+          "subtitle": "图标 · 几何",
+          "prompt": "现代扁平矢量 App 图标设计：圆角方形底座内嵌简洁的几何菱形与星云光环符号，蓝青渐变配色，严格对称与克制留白，边缘锐利干净，无多余文字，适合科技与效率类产品图标。"
+        },
+        "poster": {
+          "title": "爵士之夜",
+          "subtitle": "海报 · 复古",
+          "prompt": "复古中世纪现代主义印刷海报构图：温暖米黄纸张纹理，焦橙色大圆太阳与深蓝几何山峦叠印，细腻的丝网印刷噪点与版画颗粒感，上方预留干净的标题排版留白，强视觉层级，无乱码文字。"
+        },
+        "anime": {
+          "title": "晴空海堤",
+          "subtitle": "二次元 · 氛围",
+          "prompt": "日系清透二次元风景插画：盛夏午后高耸发光的积雨云与澄澈蓝天，远处波光粼粼的蔚蓝海面与白色海堤，微风吹动光斑，赛璐璐柔光上色，细腻清新的空气感与广角电影构图。"
         }
       }
     },
