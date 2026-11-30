@@ -1,5 +1,29 @@
 # Changelog
 
+## v3.2.5 - 2026-11-30
+
+### Features
+
+- **Select the models each OpenCode Go or Zen account can serve (#921, requested by @Todd-Liang).** The account editor can fetch the upstream catalog before saving, search it and select individual models. Existing accounts can use their stored connection without re-entering the key. The selection controls model discovery, routing and connection tests and survives catalog refreshes. Choosing the full catalog restores automatic discovery.
+
+- **Set Codex model defaults by plan and sync account-specific lists (#940, requested by @zjm54321).** Accounts without their own list inherit their plan's text models. Optional automatic sync can target Free accounts or all eligible accounts and preserves manual lists. Administrators can also set or sync lists for selected accounts or all accounts matching a filter. Failed or empty upstream responses preserve the previous selection.
+
+- **Image Studio adds a result filmstrip, reference-image controls and searchable collections.** The admin workspace and user portal share a generation canvas, drag-and-drop or pasted references, gallery and history filters, reusable history parameters and prompt template controls.
+
+- **Public Images API supports edge-to-edge 2K and 4K output (#942, #947, @ShaoWenbinSaleh).** Set `upscale_fit` to `cover` for a centered crop to a specified canvas in generation and edit requests. The default `pad` keeps the full composition.
+
+- **Antigravity OAuth supports an optional first-user-turn system prompt (#880, reported by @ExoticSkywing, #937 by @Blueman3112).** The default placement remains the system instruction. The optional mode preserves fenced examples and derives session identity before moving the prompt.
+
+### Fixes
+
+- **Remote account migration confines the admin key to the configured origin (#943, reported by @ShaoWenbinSaleh, #944 and #945 by @koeria).** Non-loopback migrations require HTTPS. Redirect checks compare the scheme, hostname and effective port, including internationalized hostnames, and reject redirects that would send the key to another origin.
+
+- **API keys use fixed weekly periods for cost and token quotas (#938, @ghchdll).** Each 168-hour period starts from key creation or the last ordinary reset. A gifted reset clears eligible usage without postponing the next full reset. The usage portal shows that reset time, and cached totals expire at the same boundary.
+
+- **Claude OAuth forwards the Claude Code auto-mode classifier beta (#811, reported by @ilovebamboo).** The Messages path accepts the client-supplied `dangerous-tool-use-2026-09-03` beta and preserves `safeguards` and `safeguard_results` in JSON and streaming exchanges.
+
+- **Antigravity handles Codex identity openers and reports structured 429 reasons (#939, reported by @AceCandy).** The OAuth request converter recognizes Codex identity lines while preserving instructions and fenced examples. Sanitized diagnostics distinguish upstream quota signals and retry delays from a 429 without structured details.
+
 ## v3.2.4 - 2026-11-29
 
 ### Fixes
