@@ -150,6 +150,122 @@ func TestIntelligenceCheckAdaptiveCredentialFence(t *testing.T) {
 	}
 }
 
+func TestUpdateOAuthAccountCredentialsUnblocksCredentialFence(t *testing.T) {
+	db := intelligenceDB(t)
+	ctx := context.Background()
+	id, err := db.InsertAccountWithCredentials(ctx, "at-only", map[string]any{
+		"access_token": "at-expired",
+		"email":        "at-only@example.com",
+		"workspace_id": "ws-at-only",
+	}, "")
+	if err != nil {
+		t.Fatalf("InsertAccountWithCredentials: %v", err)
+	}
+	if err := db.SetIntelligenceCheckEnabled(ctx, []int64{id}, true); err != nil {
+		t.Fatalf("SetIntelligenceCheckEnabled: %v", err)
+	}
+	cfg, err := db.GetIntelligenceCheckSettings(ctx)
+	if err != nil {
+		t.Fatalf("GetIntelligenceCheckSettings: %v", err)
+	}
+	cfg.Enabled, cfg.AdaptiveEnabled = true, true
+	if _, err := db.SaveIntelligenceCheckSettings(ctx, cfg); err != nil {
+		t.Fatalf("SaveIntelligenceCheckSettings: %v", err)
+	}
+
+	now := time.Now().UTC()
+	if _, err := db.EnqueueIntelligenceChecks(ctx, []int64{id}, now); err != nil {
+		t.Fatalf("EnqueueIntelligenceChecks: %v", err)
+	}
+	r, err := db.ClaimIntelligenceCheck(ctx, "worker", now, time.Minute)
+	if err != nil || r == nil {
+		t.Fatalf("ClaimIntelligenceCheck: %v %v", r, err)
+	}
+	if ok, err := db.FinishIntelligenceCheck(ctx, r.ID, "worker", ic.Observation{Error: "token revoked", CredentialRejected: true}, now.Add(time.Second)); err != nil || !ok {
+		t.Fatalf("FinishIntelligenceCheck: %v %v", ok, err)
+	}
+	bars, err := db.IntelligenceCheckBars(ctx, []int64{id})
+	if err != nil {
+		t.Fatalf("IntelligenceCheckBars: %v", err)
+	}
+	if bars[id].ProbePhase != "credential_blocked" || bars[id].NextDueAt != nil {
+		t.Fatalf("expected credential_blocked before repair, got %+v", bars[id])
+	}
+
+	// Metadata-only update must not bump credential_generation or clear the fence.
+	if err := db.UpdateOAuthAccountCredentials(ctx, id, map[string]any{"plan_type": "plus"}, ""); err != nil {
+		t.Fatalf("metadata-only UpdateOAuthAccountCredentials: %v", err)
+	}
+	row, err := db.GetAccountByID(ctx, id)
+	if err != nil {
+		t.Fatalf("GetAccountByID: %v", err)
+	}
+	if row.CredentialGeneration != 1 {
+		t.Fatalf("metadata-only update bumped credential_generation to %d", row.CredentialGeneration)
+	}
+
+	// Upgrading the AT-only account with a fresh RT + AT via UpdateOAuthAccountCredentials
+	// must advance credential_generation and lift credential_blocked immediately.
+	if err := db.UpdateOAuthAccountCredentials(ctx, id, map[string]any{
+		"refresh_token": "rt-fresh",
+		"access_token":  "at-fresh",
+		"email":         "at-only@example.com",
+		"workspace_id":  "ws-at-only",
+	}, ""); err != nil {
+		t.Fatalf("UpdateOAuthAccountCredentials: %v", err)
+	}
+	row, err = db.GetAccountByID(ctx, id)
+	if err != nil {
+		t.Fatalf("GetAccountByID after upgrade: %v", err)
+	}
+	if row.CredentialGeneration != 2 {
+		t.Fatalf("credential_generation = %d, want 2", row.CredentialGeneration)
+	}
+	bars, err = db.IntelligenceCheckBars(ctx, []int64{id})
+	if err != nil {
+		t.Fatalf("IntelligenceCheckBars after upgrade: %v", err)
+	}
+	if bars[id].ProbePhase == "credential_blocked" || bars[id].NextDueAt == nil {
+		t.Fatalf("expected credential_blocked cleared after upgrade, got %+v", bars[id])
+	}
+	if n, err := db.EnqueueDueIntelligenceChecks(ctx, now.Add(72*time.Hour), 100); err != nil || n != 1 {
+		t.Fatalf("EnqueueDueIntelligenceChecks = %d, %v; want 1", n, err)
+	}
+}
+
+func TestUpdateOAuthAccountCredentialsATOnlyReplacementAdvancesGeneration(t *testing.T) {
+	db := intelligenceDB(t)
+	ctx := context.Background()
+	id, err := db.InsertAccountWithCredentials(ctx, "at-only-replace", map[string]any{
+		"access_token": "at-v1",
+		"email":        "at-replace@example.com",
+		"workspace_id": "ws-at-replace",
+	}, "")
+	if err != nil {
+		t.Fatalf("InsertAccountWithCredentials: %v", err)
+	}
+	if err := db.UpdateOAuthAccountCredentials(ctx, id, map[string]any{"plan_type": "plus"}, ""); err != nil {
+		t.Fatalf("metadata UpdateOAuthAccountCredentials: %v", err)
+	}
+	row, err := db.GetAccountByID(ctx, id)
+	if err != nil {
+		t.Fatalf("GetAccountByID: %v", err)
+	}
+	if row.CredentialGeneration != 1 {
+		t.Fatalf("metadata update bumped generation to %d", row.CredentialGeneration)
+	}
+	if err := db.UpdateOAuthAccountCredentials(ctx, id, map[string]any{"access_token": "at-v2"}, ""); err != nil {
+		t.Fatalf("token UpdateOAuthAccountCredentials: %v", err)
+	}
+	row, err = db.GetAccountByID(ctx, id)
+	if err != nil {
+		t.Fatalf("GetAccountByID after AT update: %v", err)
+	}
+	if row.CredentialGeneration != 2 {
+		t.Fatalf("AT-only replacement credential_generation = %d, want 2", row.CredentialGeneration)
+	}
+}
+
 func TestIntelligenceCheckAdaptiveLegacySettings(t *testing.T) {
 	db := intelligenceDB(t)
 	ctx := context.Background()

@@ -13,6 +13,7 @@ import (
 	"github.com/codex2api/auth"
 	"github.com/codex2api/cache"
 	"github.com/codex2api/database"
+	ic "github.com/codex2api/internal/intelligencecheck"
 	"github.com/gin-gonic/gin"
 )
 
@@ -105,6 +106,105 @@ func TestMergeRefreshedDuplicateClearsStaleUnauthorizedState(t *testing.T) {
 	}
 	if store.FindByID(newID) != nil {
 		t.Fatal("merged duplicate should have left the runtime store")
+	}
+}
+
+// issue #881：AT 导入的账号授权失效后，降智检测会落 blocked_credential_generation
+// 进入「等待凭证修复」并暂停自动检测；随后再导入该账号的新 RT 合并凭证时，
+// UpdateOAuthAccountCredentials 必须递增 credential_generation，避免账号恢复
+// 承接流量但降智检测仍卡在「等待凭证修复」。
+func TestMergeRefreshedDuplicateUnblocksIntelligenceCredentialFence(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	db := newTestAdminDB(t)
+	tokenCache := cache.NewMemory(4)
+	defer tokenCache.Close()
+	store := auth.NewStore(db, tokenCache, &database.SystemSettings{MaxConcurrency: 2, TestConcurrency: 1, TestModel: "gpt-5.4"})
+	handler := &Handler{
+		db:         db,
+		store:      store,
+		probeUsage: func(context.Context, *auth.Account) error { return nil },
+	}
+	ctx := context.Background()
+
+	oldID, err := db.InsertAccountWithCredentials(ctx, "at-first", map[string]interface{}{
+		"access_token": "at-expired",
+		"email":        "upgrade@example.com",
+		"workspace_id": "ws-upgrade",
+	}, "")
+	if err != nil {
+		t.Fatalf("Insert old AT account: %v", err)
+	}
+	if err := store.LoadAccountByID(ctx, oldID); err != nil {
+		t.Fatalf("LoadAccountByID: %v", err)
+	}
+	store.MarkCooldownWithError(store.FindByID(oldID), time.Hour, "unauthorized", "401 unauthorized")
+
+	cfg, err := db.GetIntelligenceCheckSettings(ctx)
+	if err != nil {
+		t.Fatalf("GetIntelligenceCheckSettings: %v", err)
+	}
+	cfg.Enabled, cfg.AdaptiveEnabled = true, true
+	if _, err := db.SaveIntelligenceCheckSettings(ctx, cfg); err != nil {
+		t.Fatalf("SaveIntelligenceCheckSettings: %v", err)
+	}
+	if err := db.SetIntelligenceCheckEnabled(ctx, []int64{oldID}, true); err != nil {
+		t.Fatalf("SetIntelligenceCheckEnabled: %v", err)
+	}
+	now := time.Now().UTC()
+	if _, err := db.EnqueueIntelligenceChecks(ctx, []int64{oldID}, now); err != nil {
+		t.Fatalf("EnqueueIntelligenceChecks: %v", err)
+	}
+	run, err := db.ClaimIntelligenceCheck(ctx, "worker", now, time.Minute)
+	if err != nil || run == nil {
+		t.Fatalf("ClaimIntelligenceCheck: %v %v", run, err)
+	}
+	if ok, err := db.FinishIntelligenceCheck(ctx, run.ID, "worker", ic.Observation{Error: "token_revoked", CredentialRejected: true}, now.Add(time.Second)); err != nil || !ok {
+		t.Fatalf("FinishIntelligenceCheck: %v %v", ok, err)
+	}
+	bars, err := db.IntelligenceCheckBars(ctx, []int64{oldID})
+	if err != nil {
+		t.Fatalf("IntelligenceCheckBars pre: %v", err)
+	}
+	if bars[oldID].ProbePhase != "credential_blocked" {
+		t.Fatalf("precondition: probe_phase = %q, want credential_blocked", bars[oldID].ProbePhase)
+	}
+
+	newID, err := db.InsertAccountWithCredentials(ctx, "rt-reimport", map[string]interface{}{
+		"refresh_token": "rt-fresh",
+		"access_token":  "at-fresh",
+		"email":         "upgrade@example.com",
+		"workspace_id":  "ws-upgrade",
+	}, "")
+	if err != nil {
+		t.Fatalf("Insert new RT account: %v", err)
+	}
+	store.AddAccount(&auth.Account{DBID: newID, RefreshToken: "rt-fresh"})
+
+	if merged := handler.mergeRefreshedDuplicateIntoExisting(newID, "test"); !merged {
+		t.Fatal("expected refreshed RT account to merge into existing AT account")
+	}
+
+	row, err := db.GetAccountByID(ctx, oldID)
+	if err != nil {
+		t.Fatalf("GetAccountByID: %v", err)
+	}
+	if row.CredentialGeneration != 2 {
+		t.Fatalf("credential_generation = %d, want 2", row.CredentialGeneration)
+	}
+	survivor := store.FindByID(oldID)
+	if survivor == nil || survivor.GetCredentialGeneration() != 2 {
+		t.Fatalf("runtime survivor generation = %v, want 2", survivor)
+	}
+	bars, err = db.IntelligenceCheckBars(ctx, []int64{oldID})
+	if err != nil {
+		t.Fatalf("IntelligenceCheckBars post: %v", err)
+	}
+	if bars[oldID].ProbePhase == "credential_blocked" || bars[oldID].NextDueAt == nil {
+		t.Fatalf("post-merge bar still blocked: %+v", bars[oldID])
+	}
+	if n, err := db.EnqueueDueIntelligenceChecks(ctx, now.Add(72*time.Hour), 100); err != nil || n != 1 {
+		t.Fatalf("EnqueueDueIntelligenceChecks = %d, %v; want 1", n, err)
 	}
 }
 
