@@ -325,14 +325,10 @@ func (s *Store) applySchedulerOutboxEvent(ctx context.Context, event database.Sc
 	case database.SchedulerEntityProxy:
 		return s.ReloadProxyPool()
 	case database.SchedulerEntitySettings:
-		// Settings are already applied synchronously by the instance handling the
-		// admin request. Cross-instance engine/settings pickup is handled by the
-		// persisted scheduler-engine setting when that field is present; unknown
-		// settings events are safe no-ops for older schemas.
-		engineErr := s.reloadSchedulerEngineSetting(ctx)
+		settingsErr := s.reloadSchedulerSettings(ctx)
 		// 同一张 system_settings 行上的 antigravity_config 只能经这条路径跨实例生效
 		// （Spec §8.2）。两者互不依赖，任一失败都必须上报但不得吞掉另一个。
-		return errors.Join(engineErr, s.reloadAntigravityConfig(ctx))
+		return errors.Join(settingsErr, s.reloadAntigravityConfig(ctx))
 	default:
 		return nil
 	}
@@ -778,17 +774,14 @@ func (s *Store) writeBackAntigravityConfig(ctx context.Context, raw string, merg
 	return nil
 }
 
-// reloadSchedulerEngineSetting is completed by the persisted setting layer.
-// Keeping it as a method now makes settings events forward-compatible with a
-// rolling deployment where older replicas do not know the new column yet.
-func (s *Store) reloadSchedulerEngineSetting(ctx context.Context) error {
-	if strings.TrimSpace(os.Getenv("CODEX_SCHEDULER_ENGINE")) != "" {
-		return nil
-	}
-	settings, err := s.db.GetSystemSettings(ctx)
-	if err != nil || settings == nil {
+func (s *Store) reloadSchedulerSettings(ctx context.Context) error {
+	engine, rules, err := s.db.GetSchedulerRoutingSettings(ctx)
+	if err != nil || rules == nil {
 		return err
 	}
-	s.SetSchedulerEngine(settings.SchedulerEngine)
+	s.SetCodexPlanModelAllowlists(rules)
+	if strings.TrimSpace(os.Getenv("CODEX_SCHEDULER_ENGINE")) == "" {
+		s.SetSchedulerEngine(engine)
+	}
 	return nil
 }

@@ -2337,6 +2337,7 @@ curl -X DELETE "http://localhost:8080/api/admin/account-groups/1?force=true" \
   "continuous_retry_error_codes": [],
   "continuous_retry_max_duration_seconds": 600,
   "codex_fingerprint_default_mode": "off",
+  "codex_plan_model_allowlists": {},
   "scheduler_mode": "round_robin",
   "allow_remote_migration": false,
   "database_driver": "postgres",
@@ -2381,6 +2382,8 @@ curl -X DELETE "http://localhost:8080/api/admin/account-groups/1?force=true" \
 ```
 
 **响应:** 更新后的完整设置对象
+
+`codex_plan_model_allowlists` 是可选的完整套餐规则表。例如发送 `{"codex_plan_model_allowlists":{"free":["gpt-5.4"]}}` 后，支持模型留空的 Free 账号仅承接名单内的文本模型。提交时以整张表替换，移除某个套餐或将它的列表清空即可撤销该套餐规则。`{}` 作为字段值会清空所有套餐规则，省略字段会保留现有设置。详见 [Codex 套餐默认模型白名单](CONFIGURATION.md#codex-套餐默认模型白名单)。
 
 `codex_fingerprint_default_mode`（`off`/`device`/`session`/`full`，默认 `off`）是新导入或新建 Codex 账号默认盖上的设备指纹收敛档位，只影响之后新加入的账号；已有账号档位不变，入库后仍可在账号级单独调整。非法取值返回 HTTP 400。
 

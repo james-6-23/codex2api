@@ -159,6 +159,7 @@ func NormalizeTestContent(content string) string {
 // Account 运行时账号状态
 type Account struct {
 	daybreak                  database.DaybreakSnapshot
+	codexPlanModels           *codexPlanModelPolicy
 	codexLiteSupport          map[string]bool
 	codexCapabilityGeneration int64
 	codexCapabilityObservedAt int64
@@ -675,8 +676,7 @@ func (a *Account) SupportsOpenAIResponsesModel(model string) bool {
 	return false
 }
 
-// SupportsCodexModel 判断 Codex OAuth 账号能否服务指定模型。
-// Models 为空表示未配置白名单，放行全部模型；非空时按大小写不敏感精确匹配。
+// SupportsCodexModel matches the effective text-model allowlist for a Codex account.
 func (a *Account) SupportsCodexModel(model string) bool {
 	if a == nil {
 		return false
@@ -687,10 +687,11 @@ func (a *Account) SupportsCodexModel(model string) bool {
 	}
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	if len(a.Models) == 0 {
+	models := a.effectiveCodexModelsLocked()
+	if len(models) == 0 {
 		return true
 	}
-	for _, candidate := range a.Models {
+	for _, candidate := range models {
 		if strings.EqualFold(strings.TrimSpace(candidate), model) {
 			return true
 		}
@@ -698,7 +699,7 @@ func (a *Account) SupportsCodexModel(model string) bool {
 	return false
 }
 
-// CodexModels 返回 Codex OAuth 账号配置的支持模型白名单（空表示放行全部）。
+// CodexModels returns only the account override so editing it preserves inheritance.
 func (a *Account) CodexModels() []string {
 	if a == nil {
 		return []string{}
@@ -4170,6 +4171,7 @@ type Store struct {
 	allowRemoteMigration          atomic.Bool  // 是否允许远程迁移拉取账号
 	modelMapping                  atomic.Value // 模型映射 JSON 字符串
 	codexModelMapping             atomic.Value // Codex 模型映射 JSON 字符串
+	codexPlanModels               codexPlanModelPolicy
 	payloadRules                  atomic.Value // Payload 请求体重写规则 JSON 字符串
 	reasoningEffortModels         atomic.Value // 带思考强度的模型别名 JSON 数组
 	schedulerMode                 atomic.Value // string: "round_robin" / "remaining_quota" / "fill_first" / "reset_5h_first"
@@ -4929,6 +4931,7 @@ func NewStore(db *database.DB, tc cache.TokenCache, settings *database.SystemSet
 	if settings.CodexModelMapping != "" {
 		s.codexModelMapping.Store(settings.CodexModelMapping)
 	}
+	s.SetCodexPlanModelAllowlists(settings.CodexPlanModelAllowlists)
 	if settings.PayloadRules != "" {
 		s.payloadRules.Store(settings.PayloadRules)
 	}
@@ -6077,6 +6080,15 @@ func (s *Store) Init(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("读取调度 outbox 水位失败: %w", err)
 		}
+		// Other replicas may have changed the rules after NewStore received
+		// its settings and before this watermark. Later updates arrive via outbox.
+		_, rules, err := s.db.GetSchedulerRoutingSettings(ctx)
+		if err != nil {
+			return fmt.Errorf("读取 Codex 套餐模型设置失败: %w", err)
+		}
+		if rules != nil {
+			s.SetCodexPlanModelAllowlists(rules)
+		}
 	}
 	// 1. 从数据库加载账号到内存
 	if err := s.loadFromDB(ctx); err != nil {
@@ -6276,6 +6288,7 @@ func (s *Store) buildAccountFromRow(ctx context.Context, row *database.AccountRo
 
 	account := &Account{
 		DBID:                         row.ID,
+		codexPlanModels:              &s.codexPlanModels,
 		CredentialGeneration:         row.CredentialGeneration,
 		CredentialFamilyID:           row.CredentialFamilyID,
 		RefreshToken:                 rt,
@@ -9904,6 +9917,7 @@ func (s *Store) AddAccounts(accounts []*Account) {
 		}
 		acc.mu.Lock()
 		acc.grokRuntimeSink = s
+		acc.codexPlanModels = &s.codexPlanModels
 		acc.recomputeEffectiveIgnoreUsageLimitStatus(ignoreUsageLimit)
 		acc.recomputeEffectiveGroupBaseConcurrency(s)
 		acc.recomputeSchedulerLocked(maxConcurrency)
@@ -10665,7 +10679,7 @@ func NormalizeAccountModels(values []string) []string {
 	return normalizeModelList(values)
 }
 
-// ApplyAccountModels 更新运行时账号的支持模型白名单（空列表 = 清空白名单，放行全部模型）。
+// ApplyAccountModels updates the account override. An empty list restores the Codex plan default.
 func (s *Store) ApplyAccountModels(dbID int64, models []string) bool {
 	acc := s.FindByID(dbID)
 	if acc == nil {
@@ -10674,6 +10688,7 @@ func (s *Store) ApplyAccountModels(dbID int64, models []string) bool {
 	acc.mu.Lock()
 	acc.Models = normalizeModelList(models)
 	acc.mu.Unlock()
+	s.notifySchedulerAvailability()
 	return true
 }
 

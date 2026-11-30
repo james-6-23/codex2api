@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -22,6 +23,25 @@ type SchedulerOutboxEvent struct {
 	EntityID   int64
 	EventType  string
 	CreatedAt  time.Time
+}
+
+// GetSchedulerRoutingSettings reads only the settings projected by the scheduler.
+// A nil rules map means the initial system_settings row has not been created yet.
+func (db *DB) GetSchedulerRoutingSettings(ctx context.Context) (string, map[string][]string, error) {
+	var engine, raw string
+	err := db.conn.QueryRowContext(ctx, `SELECT COALESCE(scheduler_engine, ''), codex_plan_model_allowlists
+		FROM system_settings WHERE id = 1`).Scan(&engine, &raw)
+	if err == sql.ErrNoRows {
+		return "", nil, nil
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	var rules map[string][]string
+	if err := json.Unmarshal([]byte(raw), &rules); err != nil {
+		return "", nil, fmt.Errorf("read Codex plan model allowlists: %w", err)
+	}
+	return engine, rules, nil
 }
 
 func normalizeSchedulerOutboxValue(value string) string {

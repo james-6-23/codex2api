@@ -29,22 +29,33 @@ import (
 // 目录改写成 Codex 期望的 {"models":[{"slug":...}]}，避免客户端 503 后静默
 // 冻结在本地缓存（选单不全、模型信息联不通）。
 func (h *Handler) CodexModelsManifestHandler(c *gin.Context) {
-	row := apiKeyRowFromContext(c)
+	row := h.modelDiscoveryKey(c)
 	if h.preferScopedCodexManifest(c) {
 		if !h.serveScopedCodexManifest(c, row) {
 			api.SendError(c, api.ErrServiceUnavailable)
 		}
 		return
 	}
-	account := h.scopedCodexManifestAccount(row)
-	if account == nil {
+	planRules := h.store.HasCodexPlanModelRules()
+	accounts := h.scopedCodexManifestAccounts(row, planRules)
+	if len(accounts) == 0 {
 		if !h.serveScopedCodexManifest(c, row) {
 			api.SendError(c, api.ErrServiceUnavailable)
 		}
 		return
 	}
-	restrictManifest := codexManifestNeedsFiltering(row, account)
-	extraModels := h.extraRelayManifestModels(c.Request.Context(), row)
+	account := accounts[0]
+	var policy *codexManifestPolicy
+	if planRules {
+		policy = &codexManifestPolicy{
+			sourceRestricted: account.HasCodexModelAllowlist(),
+			registered:       make(map[string]bool),
+			additions:        make(map[string]bool),
+		}
+	}
+	restrictManifest := policy != nil || codexManifestNeedsFiltering(row, account)
+	records := h.scopedModelRecords(c.Request.Context(), row, policy)
+	extraModels := extraManifestModels(records, policy)
 	// Capability intersections can change when account scope or credentials
 	// change, even if the source descriptor is unchanged. Always fetch a body
 	// and compare the client's validator against the final gateway descriptor.
@@ -75,7 +86,23 @@ func (h *Handler) CodexModelsManifestHandler(c *gin.Context) {
 			return
 		}
 		body, _, filterErr := filterCodexManifest(manifest.Body, manifest.ETag, func(slug string) bool {
-			return codexManifestModelAllowed(row, account, slug)
+			if policy == nil {
+				return codexManifestModelAllowed(row, account, slug)
+			}
+			id := strings.ToLower(strings.TrimSpace(slug))
+			_, program := auth.ParseDaybreakAlias(id)
+			if policy.registered[id] || program != "" {
+				record := records[id]
+				return record != nil && record.backing&modelBackingCodex != 0
+			}
+			// A new upstream slug can precede the local registry. Only admit it
+			// when a visible Codex account's current policy allows it.
+			for _, candidate := range accounts {
+				if candidate.ModelCatalogEligible() && codexManifestModelAllowed(row, candidate, slug) {
+					return true
+				}
+			}
+			return false
 		})
 		if filterErr != nil {
 			api.SendErrorWithStatus(c,
@@ -132,7 +159,7 @@ func (h *Handler) writeMergedCodexManifest(c *gin.Context, body []byte, upstream
 			merged = next
 		}
 	}
-	merged = h.applyUpstreamModelCapabilities(c.Request.Context(), apiKeyRowFromContext(c), merged)
+	merged = h.applyUpstreamModelCapabilities(c.Request.Context(), h.modelDiscoveryKey(c), merged)
 	etag := upstreamETag
 	if etag == "" || string(merged) != string(body) {
 		etag = ""
@@ -140,18 +167,26 @@ func (h *Handler) writeMergedCodexManifest(c *gin.Context, body []byte, upstream
 	h.writeCodexManifest(c, merged, etag)
 }
 
-func (h *Handler) extraRelayManifestModels(ctx context.Context, row *database.APIKeyRow) []api.Model {
-	if h == nil || row == nil {
-		return nil
-	}
-	records := h.scopedModelRecords(ctx, row)
+// While collecting the key's scoped catalog, retain the known slugs (including
+// disabled entries) and text models to add to the source account's descriptor.
+type codexManifestPolicy struct {
+	sourceRestricted bool
+	registered       map[string]bool
+	additions        map[string]bool
+}
+
+func extraManifestModels(records map[string]*scopedModelRecord, policy *codexManifestPolicy) []api.Model {
 	extras := make([]api.Model, 0, len(records))
-	for _, record := range records {
+	for key, record := range records {
 		if record == nil {
 			continue
 		}
 		_, daybreak := auth.ParseDaybreakAlias(record.id)
-		if record.backing&(modelBackingRelay|modelBackingGrok|modelBackingAntigravity|modelBackingKiro) == 0 && daybreak == "" {
+		include := record.backing&(modelBackingRelay|modelBackingGrok|modelBackingAntigravity|modelBackingKiro) != 0 || daybreak != ""
+		if policy != nil && !include {
+			include = policy.additions[key] || (record.alias && record.backing == 0)
+		}
+		if !include {
 			continue
 		}
 		extras = append(extras, api.Model{ID: record.id, Object: "model", OwnedBy: scopedModelOwner(record), ImageInput: record.imageInput})

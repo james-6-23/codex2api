@@ -26,7 +26,7 @@ func TestKiroImageManifestSupportsAllAvailableModels(t *testing.T) {
 			key := &database.APIKeyRow{ID: 1}
 			check := func(want string) {
 				t.Helper()
-				for _, models := range [][]api.Model{handler.scopedModels(context.Background(), key), handler.extraRelayManifestModels(context.Background(), key)} {
+				for _, models := range [][]api.Model{handler.scopedModels(context.Background(), key), extraManifestModels(handler.scopedModelRecords(context.Background(), key, nil), nil)} {
 					body, err := buildScopedCodexManifest(models)
 					if err != nil {
 						t.Fatal(err)
@@ -57,7 +57,7 @@ func TestKiroMappedImageManifestWithReadableCapabilityStore(t *testing.T) {
 	if target, ok := resolveAccountModelMapping(account, "gpt-5.6-luna"); !ok || target != "gpt-5.6-sol" {
 		t.Fatal("fixture must map luna to sol")
 	}
-	for _, models := range [][]api.Model{handler.scopedModels(context.Background(), key), handler.extraRelayManifestModels(context.Background(), key)} {
+	for _, models := range [][]api.Model{handler.scopedModels(context.Background(), key), extraManifestModels(handler.scopedModelRecords(context.Background(), key, nil), nil)} {
 		body, err := buildScopedCodexManifest(models)
 		if err != nil {
 			t.Fatal(err)

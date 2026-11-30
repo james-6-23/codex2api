@@ -192,8 +192,8 @@ func TestScopedCodexManifestAccountHonorsGrokOnlyChannel(t *testing.T) {
 	store.AddAccount(&auth.Account{DBID: 2, UpstreamType: auth.UpstreamGrok, APIKey: "xai"})
 	handler := NewHandler(store, nil, nil, nil)
 	row := &database.APIKeyRow{ID: 11, Limits: database.APIKeyLimits{UpstreamChannel: database.UpstreamChannelGrok}}
-	if account := handler.scopedCodexManifestAccount(row); account != nil {
-		t.Fatalf("grok-only key selected codex manifest account %d", account.DBID)
+	if accounts := handler.scopedCodexManifestAccounts(row, false); len(accounts) != 0 {
+		t.Fatalf("grok-only key selected %d codex manifest accounts", len(accounts))
 	}
 }
 
@@ -211,7 +211,7 @@ func TestScopedModelRecordsDoesNotNeedDatabase(t *testing.T) {
 	store := auth.NewStore(nil, nil, &database.SystemSettings{MaxConcurrency: 1})
 	store.AddAccount(&auth.Account{DBID: 1, UpstreamType: auth.UpstreamGrok, APIKey: "xai"})
 	handler := NewHandler(store, nil, nil, nil)
-	if got := handler.scopedModelRecords(context.Background(), &database.APIKeyRow{ID: 1}); len(got) == 0 {
+	if got := handler.scopedModelRecords(context.Background(), &database.APIKeyRow{ID: 1}, nil); len(got) == 0 {
 		t.Fatal("conservative Grok defaults missing")
 	}
 }

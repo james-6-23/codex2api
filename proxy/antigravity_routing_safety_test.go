@@ -296,7 +296,7 @@ func TestMixedCodexManifestIncludesAntigravityModels(t *testing.T) {
 		ModelMapping:         `{"flash-alias":"gemini-3.6-flash-low"}`,
 	})
 	handler := &Handler{store: store}
-	extras := handler.extraRelayManifestModels(context.Background(), &database.APIKeyRow{ID: 1})
+	extras := extraManifestModels(handler.scopedModelRecords(context.Background(), &database.APIKeyRow{ID: 1}, nil), nil)
 	gotModels := map[string]bool{}
 	for _, model := range extras {
 		if model.OwnedBy == "google" {

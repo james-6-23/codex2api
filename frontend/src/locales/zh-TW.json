@@ -481,6 +481,10 @@
     }
   },
   "accounts": {
+    "supportedModelsDesc": "在此設定帳號專用的文字模型允許清單。留空時繼承方案預設清單，未設定方案規則時沿用既有調度。",
+    "supportedModelsEmpty": "尚未設定帳號專用模型。",
+    "supportedModelsHintAll": "使用方案預設設定。",
+    "supportedModelsClearSave": "使用方案預設設定",
     "activationTitle": "定時啟用",
     "activationEnabled": "啟用定時測試",
     "activationTimezone": "時區：Asia/Shanghai（北京時間）",
@@ -685,6 +689,20 @@
     "hrefClickHint": "點擊開啟跳轉位址（未設定時開啟 api-base）；Alt/Option+點擊 設定自訂連結"
   },
   "settings": {
+    "planModelRules": {
+      "title": "方案預設模型允許清單",
+      "description": "Codex 帳號未設定「支援的模型」時，會使用所屬方案的允許清單。請填寫完整的模型 ID。沒有規則的方案沿用既有的調度方式。",
+      "empty": "尚未設定方案規則。",
+      "plan": "方案識別碼（plan_type）",
+      "models": "允許的模型 ID",
+      "modelsHint": "每行一個，亦可用逗號分隔",
+      "add": "新增方案",
+      "invalidPlan": "請輸入有效的方案識別碼，例如 free 或 plus。",
+      "duplicate": "方案 {{plan}} 重複，請將其模型合併至同一條規則。",
+      "missingModels": "請為 {{plan}} 填寫至少一個模型，或刪除此規則以移除限制。",
+      "invalidModel": "{{plan}} 的模型 ID「{{model}}」無效。請填寫完整模型 ID。",
+      "tooMany": "{{plan}} 最多可設定 200 個模型。"
+    },
     "quietHours": "巡檢暫停時段（北京時間 UTC+8）",
     "quietHoursDesc": "在每天指定時段暫停自動 Token 更新、用量探針、封禁恢復探測、定時連線測試及官方用量同步。支援多時段、跨午夜及重疊；包含開始，不包含結束。手動操作、請求觸發的驗證修復及正常呼叫不受影響；已開始的任務允許完成。結束可填 24:00。",
     "quietHoursEmpty": "未設定暫停時段，全天按巡檢間隔執行。",

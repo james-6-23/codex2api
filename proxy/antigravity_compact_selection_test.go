@@ -36,7 +36,7 @@ func TestCompactSelectionOptionsSkipAntigravityWeighting(t *testing.T) {
 		t.Fatalf("ordinary Responses options = %+v, want the model and policy preserved", ordinary)
 	}
 
-	// compact 执行器与 native remote compaction：只保留 Policy，不启用加权。
+	// compact 执行器与 native remote compaction：保留模型和 Policy，不启用加权。
 	cases := []struct {
 		name   string
 		policy auth.DispatchPolicy
@@ -49,7 +49,7 @@ func TestCompactSelectionOptionsSkipAntigravityWeighting(t *testing.T) {
 		if opts.Provider != "" {
 			t.Fatalf("%s: Provider = %q, want empty so the Antigravity weighting stays off", tc.name, opts.Provider)
 		}
-		if opts.Policy != tc.policy {
+		if opts.Model != "gpt-5.6-sol" || opts.Policy != tc.policy {
 			t.Fatalf("%s: Policy = %v, want it preserved", tc.name, opts.Policy)
 		}
 	}
