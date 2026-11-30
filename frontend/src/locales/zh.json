@@ -1042,6 +1042,33 @@
     "heroChannelTitle": "{{channel}}：可用账号 {{available}}/{{total}} · 今日请求 {{requests}}"
   },
   "accounts": {
+    "batchModels": {
+      "title": "批量设置支持模型",
+      "scope": "目标账号",
+      "selected": "已勾选的 {{count}} 个账号",
+      "filtered": "当前筛选的全部 {{count}} 个账号（跨页）",
+      "action": "操作",
+      "set": "写入固定白名单",
+      "sync": "逐号从上游同步并保存",
+      "clear": "清除账号白名单",
+      "setHint": "以同一份名单替换目标 Codex 账号的现有名单，并标记为手工维护。",
+      "syncHint": "每个账号使用自己的上游清单。同步成功会替换现有名单，包括手工白名单；失败保留原名单。",
+      "clearHint": "清除已有手工或上游名单，恢复套餐默认规则。开启自动同步时，下次成功同步可重新写入名单。",
+      "apply": "应用到 {{count}} 个账号",
+      "invalid": "请输入 1 至 200 个完整模型 ID，每行一个或用逗号分隔。",
+      "results": "批量支持模型操作结果",
+      "done": "模型操作完成，成功 {{success}} 个，失败 {{failed}} 个。",
+      "interrupted": "连接已中断，未收到完整结果。请核对已处理账号。",
+      "saveManual": "保存为手工白名单",
+      "syncSaved": "已从上游同步并保存 {{count}} 个模型",
+      "syncPreview": "已载入 {{count}} 个上游模型。保存后将作为手工白名单生效。",
+      "previewHint": "预览会把上游模型加入草稿。自动同步生效时直接保存最新上游清单，尚未保存的手工增删会保留在草稿中。",
+      "source": {
+        "manual": "当前来源：手工白名单",
+        "upstream": "当前来源：上游同步",
+        "inherit": "当前来源：套餐默认设置"
+      }
+    },
     "activationTitle": "定时激活",
     "activationEnabled": "启用定时激活",
     "activationTimezone": "时区：Asia/Shanghai（北京时间）",
@@ -4928,6 +4955,14 @@
     }
   },
   "settings": {
+    "codexModelSync": {
+      "title": "自动同步账号模型",
+      "description": "导入或刷新时，将账号自身的上游模型清单保存为白名单。手工白名单优先，获取失败或清单为空时保留原名单。",
+      "scope": "自动同步范围",
+      "off": "关闭",
+      "free": "仅 Free 套餐",
+      "all": "全部 Codex 账号"
+    },
     "planModelRules": {
       "title": "套餐默认模型白名单",
       "description": "Codex 账号未设置「支持模型」时，使用其套餐的白名单。按完整模型 ID 匹配。没有规则的套餐沿用现有调度。",

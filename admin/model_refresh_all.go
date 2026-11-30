@@ -417,6 +417,7 @@ func (h *Handler) refreshCodexChannelModels(ctx context.Context, emit modelRefre
 	now := time.Now().UTC()
 	h.probePlanGroups(ctx, database.UpstreamChannelCodex, h.planGroupsFor(isCodexOAuthAccount), &result, emit,
 		func(ctx context.Context, group modelRefreshPlanGroup) (int, []string, error) {
+			observed := group.Sample.CodexModelObservation()
 			manifest, err := proxy.FetchCodexModelsManifest(ctx, group.Sample, h.store.ResolveProxyForAccount(group.Sample), "", "", nil)
 			if err != nil {
 				return 0, nil, err
@@ -428,6 +429,15 @@ func (h *Handler) refreshCodexChannelModels(ctx context.Context, emit modelRefre
 			added, err := proxy.LearnModelsFromManifest(ctx, h.db, manifest.Body, now)
 			if err != nil {
 				return 0, nil, err
+			}
+			if h.store.ShouldAutoSyncCodexModels(group.Sample.GetPlanType()) {
+				models, err := codexManifestAllowlist(manifest.Body)
+				if err != nil {
+					return 0, added, err
+				}
+				if _, err := h.saveObservedCodexModels(ctx, group.Sample, observed, models, false); err != nil {
+					return 0, added, err
+				}
 			}
 			return len(proxy.ExtractManifestModelSlugs(manifest.Body)), added, nil
 		})

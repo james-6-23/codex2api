@@ -439,7 +439,9 @@ func (h *Handler) PostBootstrap(c *gin.Context) {
 		settings = defaultBootstrapSettings()
 	}
 	settings.AdminSecret = secret
-	settings.CodexPlanModelAllowlists = nil // Preserve concurrent plan-rule changes from other instances.
+	// This update does not own the Codex model settings.
+	settings.CodexPlanModelAllowlists = nil
+	settings.CodexModelAutoSyncMode = ""
 
 	if err := h.db.UpdateSystemSettings(ctx, settings); err != nil {
 		security.SecurityAuditLog("BOOTSTRAP_DB_WRITE_ERROR", auditIP+" err="+err.Error())

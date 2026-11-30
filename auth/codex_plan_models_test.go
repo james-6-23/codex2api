@@ -70,7 +70,7 @@ func TestCodexPlanModelsReloadOnSettingsEvent(t *testing.T) {
 	}
 	store := NewStore(db, nil, nil)
 	t.Cleanup(store.Stop)
-	settings := &database.SystemSettings{CodexPlanModelAllowlists: map[string][]string{"free": {"model-a"}}}
+	settings := &database.SystemSettings{CodexPlanModelAllowlists: map[string][]string{"free": {"model-a"}}, CodexModelAutoSyncMode: CodexModelAutoSyncFree}
 	if err := db.UpdateSystemSettings(ctx, settings); err != nil {
 		t.Fatal(err)
 	}
@@ -81,11 +81,15 @@ func TestCodexPlanModelsReloadOnSettingsEvent(t *testing.T) {
 	if account == nil || !account.SupportsCodexModel("model-a") || account.SupportsCodexModel("model-b") {
 		t.Fatal("startup should load the latest rules even when its initial settings were stale")
 	}
+	if !store.ShouldAutoSyncCodexModels(" Free ") || store.ShouldAutoSyncCodexModels("plus") || store.ShouldAutoSyncCodexModels("") {
+		t.Fatal("free-only synchronization should require a known free plan")
+	}
 	settings.CodexPlanModelAllowlists = map[string][]string{"free": {"model-b"}}
+	settings.CodexModelAutoSyncMode = CodexModelAutoSyncAll
 	if err := db.UpdateSystemSettings(ctx, settings); err != nil {
 		t.Fatal(err)
 	}
 	waitForSchedulerProjection(t, func() bool {
-		return account.SupportsCodexModel("model-b") && !account.SupportsCodexModel("model-a")
+		return account.SupportsCodexModel("model-b") && !account.SupportsCodexModel("model-a") && store.ShouldAutoSyncCodexModels("plus")
 	})
 }

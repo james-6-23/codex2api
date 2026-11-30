@@ -133,12 +133,12 @@ export default function OperationResultsModal({
     summaryItems.find((item) => item.filter === resolvedFilter)?.label ??
     t("accounts.operationResultsTotal");
 
-  const title =
-    state?.action === "batch_usage_refresh"
-      ? t("accounts.operationUsageRefreshResultsTitle")
-      : state?.action === "batch_refresh"
-        ? t("accounts.operationRefreshResultsTitle")
-        : t("accounts.operationTestResultsTitle");
+  const title = t({
+    batch_codex_models: "accounts.batchModels.results",
+    batch_usage_refresh: "accounts.operationUsageRefreshResultsTitle",
+    batch_refresh: "accounts.operationRefreshResultsTitle",
+    batch_test: "accounts.operationTestResultsTitle",
+  }[state?.action ?? "batch_test"]);
 
   const statusLabel = (status: string) => {
     switch (status) {

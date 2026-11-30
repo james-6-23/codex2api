@@ -540,6 +540,7 @@ export interface AccountRow {
   base_url?: string
   balance_query_url?: string
   models?: string[]
+  models_source?: 'manual' | 'upstream'
   model_mapping?: string
   codex_client_metadata_mode?: CodexClientMetadataMode
   codex_passthrough_mode?: CodexPassthroughMode
@@ -2383,6 +2384,7 @@ export interface SystemSettings {
   scheduler_engine: 'legacy' | 'shadow' | 'indexed'
   codex_force_websocket: boolean
   codex_plan_model_allowlists: Record<string, string[]>
+  codex_model_auto_sync_mode: 'off' | 'free' | 'all'
   codex_telemetry_enabled: boolean
   codex_telemetry_timing_debug: boolean
   codex_request_compression: boolean

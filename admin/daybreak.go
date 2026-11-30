@@ -3,9 +3,9 @@ package admin
 import (
 	"context"
 	"log"
-	"time"
 
 	"github.com/codex2api/proxy"
+	"github.com/codex2api/security"
 )
 
 func (h *Handler) refreshImportedDaybreak(ctx context.Context, id int64) {
@@ -13,21 +13,8 @@ func (h *Handler) refreshImportedDaybreak(ctx context.Context, id int64) {
 	if account == nil || !isCodexOAuthAccount(account) || account.IsCodexAgentIdentity() {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	snapshot := account.BeginDaybreakObservation()
-	manifest, err := proxy.FetchCodexModelsManifest(ctx, account, h.store.ResolveProxyForAccount(account), "", "", nil)
-	if err == nil {
-		if capabilityErr := manifest.SaveCapabilities(ctx, h.db); capabilityErr != nil {
-			log.Printf("[账号 %d] Codex 能力快照保存失败，保留已有结果: %v", id, capabilityErr)
-		}
-		err = (proxy.DaybreakObservation{Account: account, Snapshot: snapshot, Body: manifest.Body}).Save(ctx, h.db)
-		if err == nil {
-			_, _ = proxy.LearnModelsFromManifest(ctx, h.db, manifest.Body, time.Now())
-		}
-	}
-	if err != nil {
-		log.Printf("[账号 %d] Daybreak 能力检查失败，保留已有结果: %v", id, err)
+	if _, _, err := h.syncCodexModels(ctx, account, false); err != nil {
+		log.Printf("[账号 %d] Codex 模型和能力预热失败，保留已有结果: %s", id, security.SanitizeLog(err.Error()))
 	}
 }
 

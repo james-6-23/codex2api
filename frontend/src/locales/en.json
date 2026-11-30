@@ -1042,6 +1042,33 @@
     "heroChannelTitle": "{{channel}}: {{available}}/{{total}} accounts available · {{requests}} requests today"
   },
   "accounts": {
+    "batchModels": {
+      "title": "Batch supported models",
+      "scope": "Target accounts",
+      "selected": "Selected accounts ({{count}})",
+      "filtered": "All accounts matching the current filters ({{count}}, across pages)",
+      "action": "Action",
+      "set": "Set a fixed allowlist",
+      "sync": "Fetch and save each account’s upstream list",
+      "clear": "Clear account allowlists",
+      "setHint": "Replace each target Codex account’s current list with the same manually managed allowlist.",
+      "syncHint": "Fetch a separate list for each account. A successful sync replaces its current list, including manual overrides. A failed sync keeps the previous list.",
+      "clearHint": "Remove manual and synced lists to restore plan defaults. A later automatic sync can populate them again.",
+      "apply": "Apply to {{count}} accounts",
+      "invalid": "Enter 1–200 exact model IDs, separated by commas or newlines.",
+      "results": "Batch supported-model results",
+      "done": "Model update complete. {{success}} succeeded, {{failed}} failed.",
+      "interrupted": "The connection closed before all results arrived. Check the accounts already processed.",
+      "saveManual": "Save as manual allowlist",
+      "syncSaved": "Synced and saved {{count}} upstream models.",
+      "syncPreview": "Loaded {{count}} upstream models. Save to apply them as a manual allowlist.",
+      "previewHint": "A preview adds upstream models to this draft. Automatic sync saves the latest upstream list and keeps your unsaved additions and removals in the draft.",
+      "source": {
+        "manual": "Current source: manual allowlist",
+        "upstream": "Current source: upstream sync",
+        "inherit": "Current source: plan default"
+      }
+    },
     "activationTitle": "Scheduled activation",
     "activationEnabled": "Enable scheduled activation",
     "activationTimezone": "Timezone: Asia/Shanghai (UTC+8)",
@@ -4933,6 +4960,14 @@
     }
   },
   "settings": {
+    "codexModelSync": {
+      "title": "Automatic account model sync",
+      "description": "On import or refresh, save the account’s own upstream model list as its allowlist. Manual lists take priority. Failed or empty responses preserve the previous list.",
+      "scope": "Sync scope",
+      "off": "Off",
+      "free": "Free plans only",
+      "all": "All Codex accounts"
+    },
     "planModelRules": {
       "title": "Default models by plan",
       "description": "Codex accounts with an empty supported-model list inherit their plan’s allowlist. Enter exact model IDs. Plans without a rule use the existing routing behavior.",

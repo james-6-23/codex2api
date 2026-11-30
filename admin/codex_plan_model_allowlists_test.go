@@ -70,3 +70,31 @@ func TestCodexPlanModelAllowlistsRejectedUpdatePreservesRules(t *testing.T) {
 		t.Fatal("rejected update changed model rules")
 	}
 }
+
+func TestCodexModelAutoSyncSettings(t *testing.T) {
+	h, db, _ := newImagesSettingsHandler(t)
+	get := invokeResponseCacheSettingsAdmin(t, h, http.MethodGet, nil)
+	if got := decodeResponseCacheSettingsResponse(t, get).CodexModelAutoSyncMode; got != "off" {
+		t.Fatalf("default mode = %q", got)
+	}
+	for _, tc := range []struct {
+		patch map[string]any
+		code  int
+		want  string
+	}{
+		{map[string]any{"codex_model_auto_sync_mode": "free"}, 200, "free"},
+		{map[string]any{"site_name": "test"}, 200, "free"},
+		{map[string]any{"codex_model_auto_sync_mode": "something-else"}, 400, "free"},
+		{map[string]any{"codex_model_auto_sync_mode": "all"}, 200, "all"},
+		{map[string]any{"codex_model_auto_sync_mode": "off"}, 200, "off"},
+	} {
+		put := invokeResponseCacheSettingsAdmin(t, h, http.MethodPut, tc.patch)
+		if put.Code != tc.code {
+			t.Fatalf("PUT %v = %d", tc.patch, put.Code)
+		}
+		stored, err := db.GetSystemSettings(context.Background())
+		if err != nil || stored == nil || stored.CodexModelAutoSyncMode != tc.want || h.store.GetCodexModelAutoSyncMode() != tc.want {
+			t.Fatalf("after PUT %v, expected persisted and applied mode %q (err=%v)", tc.patch, tc.want, err)
+		}
+	}
+}

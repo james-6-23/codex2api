@@ -987,6 +987,26 @@ Codex 的流式 remote compact v2（`POST /v1/responses`，`stream:true`，`inpu
 }
 ```
 
+#### POST /api/admin/accounts/codex/batch-models
+
+批量设置 Codex 账号的文本模型白名单。`ids` 和 `selector` 任选其一。用 `ids` 操作指定账号，用 `selector` 操作服务端按当前条件筛出的全部账号，可跨页。
+
+下面的请求给两个账号设置同一份手工名单。
+
+```json
+{ "action": "set", "ids": [12, 34], "models": ["gpt-5.4"] }
+```
+
+下面的请求逐个拉取所有 Free 账号的上游清单并保存。
+
+```json
+{ "action": "sync", "selector": { "channel": "codex", "plan": "free" } }
+```
+
+`set` 需要提供 `models`，空数组表示清空账号名单并恢复套餐继承。`sync` 可替换目标账号已有的手工名单，上游失败或返回空清单时保留原名单。添加 `?stream=true` 可通过 SSE 获取进度、逐号结果与成功/失败计数。
+
+单账号可通过 `POST /api/admin/accounts/:id/models/sync-upstream` 拉取清单。Codex 账号返回 `models` 和 `saved`。`saved: true` 表示已按自动同步设置保存。使用 `PATCH /api/admin/accounts/:id/models` 显式保存非空名单后，来源为 `manual`，后续自动同步将保留它。账号详情中的 `models_source` 区分 `manual` 和 `upstream`，清空账号名单后恢复套餐继承。
+
 #### POST /api/admin/accounts/grok/batch-models
 
 批量替换 Grok 账号的模型列表。`ids` 会自动去重；非 Grok 或不存在的账号计入 `failed`，不中断整批。空数组表示清空模型列表，之后按账号可见目录或首次同步前的默认模型列表准入。
@@ -2338,6 +2358,7 @@ curl -X DELETE "http://localhost:8080/api/admin/account-groups/1?force=true" \
   "continuous_retry_max_duration_seconds": 600,
   "codex_fingerprint_default_mode": "off",
   "codex_plan_model_allowlists": {},
+  "codex_model_auto_sync_mode": "off",
   "scheduler_mode": "round_robin",
   "allow_remote_migration": false,
   "database_driver": "postgres",
@@ -2384,6 +2405,8 @@ curl -X DELETE "http://localhost:8080/api/admin/account-groups/1?force=true" \
 **响应:** 更新后的完整设置对象
 
 `codex_plan_model_allowlists` 是可选的完整套餐规则表。例如发送 `{"codex_plan_model_allowlists":{"free":["gpt-5.4"]}}` 后，支持模型留空的 Free 账号仅承接名单内的文本模型。提交时以整张表替换，移除某个套餐或将它的列表清空即可撤销该套餐规则。`{}` 作为字段值会清空所有套餐规则，省略字段会保留现有设置。详见 [Codex 套餐默认模型白名单](CONFIGURATION.md#codex-套餐默认模型白名单)。
+
+`codex_model_auto_sync_mode` 控制导入或刷新时自动保存上游模型清单的范围。支持 `off`（默认关闭）、`free`（仅已识别的 Free 账号）和 `all`（全部适用的 Codex 账号）。只更新其他设置时可省略此字段。自动同步保留手工名单，显式批量同步则会以各账号本次获取的清单替换原名单。
 
 `codex_fingerprint_default_mode`（`off`/`device`/`session`/`full`，默认 `off`）是新导入或新建 Codex 账号默认盖上的设备指纹收敛档位，只影响之后新加入的账号；已有账号档位不变，入库后仍可在账号级单独调整。非法取值返回 HTTP 400。
 

@@ -41,6 +41,8 @@ import ChannelLogo from "../components/ChannelLogo";
 import { useVisibleChannels } from "../visibleChannels";
 import ModelLogo from "../components/ModelLogo";
 import OperationResultsModal from "../components/OperationResultsModal";
+import { mergeModelLists, syncedModelDraft } from "../lib/codexModelAllowlists";
+import CodexBatchModelsModal, { type CodexBatchScope, type CodexBatchModelChange } from "../components/CodexBatchModelsModal";
 import { cn } from "@/lib/utils";
 import TestConnectionModal from "../components/TestConnectionModal";
 import {
@@ -886,20 +888,6 @@ function resolveModelMappingValue(
     : serializeModelMappingEntries(entries);
 }
 
-function mergeModelLists(current: string[], incoming: string[]): string[] {
-  const seen = new Set<string>();
-  const result: string[] = [];
-  for (const item of [...current, ...incoming]) {
-    const value = item.trim();
-    if (!value) continue;
-    const key = value.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    result.push(value);
-  }
-  return result;
-}
-
 function isOAuthAccount(account: AccountRow | null): boolean {
   return account?.account_type === "oauth";
 }
@@ -980,7 +968,7 @@ function useMediaQuery(query: string) {
   return matches;
 }
 
-type BatchOperationAction = "batch_test" | "batch_delete" | "batch_refresh" | "batch_usage_refresh" | "clean";
+type BatchOperationAction = "batch_test" | "batch_delete" | "batch_refresh" | "batch_usage_refresh" | "batch_codex_models" | "clean";
 
 interface BatchOperationEvent {
   type: "start" | "progress" | "complete";
@@ -2185,8 +2173,11 @@ export default function Accounts() {
   );
   // 跳转地址快捷编辑：配置 account_href 或回退打开 base_url。
   const [hrefAccount, setHrefAccount] = useState<AccountRow | null>(null);
-  // OAuth 账号“支持模型”白名单编辑器状态;空白名单表示该账号可调度所有模型。
+  // Every open/close invalidates pending results, even when reopening the same account.
+  const modelsEditorGeneration = useRef(0);
+  useEffect(() => () => { modelsEditorGeneration.current++; }, []);
   const [modelsAccount, setModelsAccount] = useState<AccountRow | null>(null);
+  const [batchModelScope, setBatchModelScope] = useState<CodexBatchScope | null>(null);
   const [modelsDraft, setModelsDraft] = useState<string[]>([]);
   const [modelsInputDraft, setModelsInputDraft] = useState("");
   const [modelsSyncing, setModelsSyncing] = useState(false);
@@ -2641,10 +2632,10 @@ export default function Accounts() {
       }));
       if (event.type === "complete") {
         if (
-          showOperationResultsRef.current &&
-          (event.action === "batch_test" ||
-            event.action === "batch_refresh" ||
-            event.action === "batch_usage_refresh")
+          event.action === "batch_codex_models" ||
+          (showOperationResultsRef.current && (
+            event.action === "batch_test" || event.action === "batch_refresh" || event.action === "batch_usage_refresh"
+          ))
         ) {
           setOperationResults({
             action: event.action,
@@ -5378,9 +5369,14 @@ export default function Accounts() {
   };
 
   const openModelsEditor = (account: AccountRow) => {
+    const generation = ++modelsEditorGeneration.current;
+    setModelsSyncing(false);
+    setModelsSaving(false);
+    setModelsProbing(false);
+    setModelsAccount(null);
     void loadAccountDetail(account)
-      .then(populateModelsEditor)
-      .catch((error) => showToast(getErrorMessage(error), "error"));
+      .then(detail => { if (generation === modelsEditorGeneration.current) populateModelsEditor(detail); })
+      .catch(error => { if (generation === modelsEditorGeneration.current) showToast(getErrorMessage(error), "error"); });
   };
 
   const openTestingAccount = (account: AccountRow) => {
@@ -5396,7 +5392,9 @@ export default function Accounts() {
   };
 
   const closeModelsEditor = () => {
-    if (modelsSaving || modelsSyncing || modelsProbing) return;
+    if (modelsSaving || modelsProbing) return;
+    modelsEditorGeneration.current++;
+    setModelsSyncing(false);
     setModelsAccount(null);
     setModelsDraft([]);
     setModelsInputDraft("");
@@ -5420,16 +5418,22 @@ export default function Accounts() {
 
   const handleSyncModelsUpstream = async () => {
     if (!modelsAccount) return;
+    const generation = modelsEditorGeneration.current;
     setModelsSyncing(true);
     try {
       const result = await api.syncAccountModelsUpstream(modelsAccount.id);
       const fetched = result.models ?? [];
       void reloadSilently();
-      setModelsDraft((current) => mergeModelLists(current, fetched));
+      if (generation !== modelsEditorGeneration.current) return;
+      setModelsDraft(current => syncedModelDraft(modelsAccount.models ?? [], current, fetched, Boolean(result.saved)));
+      if (result.saved) {
+        setModelsAccount({ ...modelsAccount, models: fetched, models_source: "upstream" });
+      }
       showToast(
-        t("accounts.supportedModelsSyncDone", { count: fetched.length }),
+        t(result.saved ? "accounts.batchModels.syncSaved" : "accounts.batchModels.syncPreview", { count: fetched.length }),
       );
     } catch (error) {
+      if (generation !== modelsEditorGeneration.current) return;
       showToast(
         t("accounts.supportedModelsSyncFailed", {
           error: getErrorMessage(error),
@@ -5437,12 +5441,13 @@ export default function Accounts() {
         "error",
       );
     } finally {
-      setModelsSyncing(false);
+      if (generation === modelsEditorGeneration.current) setModelsSyncing(false);
     }
   };
 
   const handleProbeModels = async () => {
     if (!modelsAccount) return;
+    const generation = modelsEditorGeneration.current;
     setModelsProbing(true);
     setProbeBoard([]);
     let available: string[] = [];
@@ -5464,6 +5469,7 @@ export default function Accounts() {
       let buffer = "";
       for (;;) {
         const { done, value } = await reader.read();
+        if (generation !== modelsEditorGeneration.current) { await reader.cancel(); return; }
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
         const lines = buffer.split("\n");
@@ -5521,6 +5527,7 @@ export default function Accounts() {
         );
       }
     } catch (error) {
+      if (generation !== modelsEditorGeneration.current) return;
       showToast(
         t("accounts.supportedModelsProbeFailed", {
           error: getErrorMessage(error),
@@ -5528,22 +5535,25 @@ export default function Accounts() {
         "error",
       );
     } finally {
-      setModelsProbing(false);
+      if (generation === modelsEditorGeneration.current) setModelsProbing(false);
       void reloadSilently();
     }
   };
 
   const handleSaveModels = async () => {
     if (!modelsAccount) return;
+    const generation = modelsEditorGeneration.current;
     setModelsSaving(true);
     try {
       await api.updateAccountModels(modelsAccount.id, modelsDraft);
+      if (generation !== modelsEditorGeneration.current) return;
       showToast(t("accounts.supportedModelsSaveDone"));
       void reloadSilently();
       setModelsAccount(null);
       setModelsDraft([]);
       setModelsInputDraft("");
     } catch (error) {
+      if (generation !== modelsEditorGeneration.current) return;
       showToast(
         t("accounts.supportedModelsSaveFailed", {
           error: getErrorMessage(error),
@@ -5551,7 +5561,7 @@ export default function Accounts() {
         "error",
       );
     } finally {
-      setModelsSaving(false);
+      if (generation === modelsEditorGeneration.current) setModelsSaving(false);
     }
   };
 
@@ -5686,6 +5696,33 @@ export default function Accounts() {
       );
     } finally {
       setBatchQuotaAutoPauseSubmitting(false);
+    }
+  };
+
+  const handleBatchModels = async (scope: CodexBatchScope, change: CodexBatchModelChange) => {
+    if (batchLoading || batchTesting) return;
+    setBatchLoading(true);
+    operationResultMap.current.clear();
+    try {
+      const target = scope === "selected" ? { ids: Array.from(selected) } : { selector: currentAccountSelector };
+      const result = await runStreamingAccountOperation(
+        "/accounts/codex/batch-models?stream=true", { ...target, ...change }, t("accounts.batchModels.title"),
+      );
+      if (!result) throw new Error(t("accounts.batchModels.interrupted"));
+      setBatchModelScope(null);
+      showToast(t("accounts.batchModels.done", { success: result.success ?? 0, failed: result.failed ?? 0 }),
+        (result.failed ?? 0) > 0 ? "error" : "success");
+    } catch (error) {
+      closeOperationProgress();
+      const partial = snapshotAccountOperationResults(operationResultMap.current);
+      if (partial.length) {
+        setBatchModelScope(null);
+        setOperationResults({ action: "batch_codex_models", results: partial });
+      }
+      showToast(getErrorMessage(error), "error");
+    } finally {
+      setBatchLoading(false);
+      void reloadSilently();
     }
   };
 
@@ -6485,7 +6522,7 @@ export default function Accounts() {
         onClose={closeOperationProgress}
       />
       <OperationResultsModal
-        state={showOperationResults ? operationResults : null}
+        state={showOperationResults || operationResults?.action === "batch_codex_models" ? operationResults : null}
         accounts={accounts}
         channel="codex"
         onClose={() => setOperationResults(null)}
@@ -6587,6 +6624,13 @@ export default function Accounts() {
                           disabled: batchLoading || batchTesting,
                           title: t("accounts.refreshAllUsageHint"),
                           onSelect: () => void handleBatchUsageRefresh(),
+                        },
+                        {
+                          key: "batch-models",
+                          label: t("accounts.batchModels.title"),
+                          icon: <Layers className="size-3.5" />,
+                          disabled: batchLoading || batchTesting || data.total === 0,
+                          onSelect: () => setBatchModelScope("filtered"),
                         },
                         {
                           key: "lock-subscription",
@@ -7632,6 +7676,13 @@ export default function Accounts() {
                       icon: <Unlock className="size-3.5" />,
                       disabled: batchLoading || batchTesting,
                       onSelect: () => void handleBatchLock(false),
+                    },
+                    {
+                      key: "models",
+                      label: t("accounts.batchModels.title"),
+                      icon: <Layers className="size-3.5" />,
+                      disabled: batchLoading || batchTesting,
+                      onSelect: () => setBatchModelScope("selected"),
                     },
                     {
                       key: "meta",
@@ -10547,6 +10598,10 @@ export default function Accounts() {
             </div>
           </Modal>
 
+          {batchModelScope !== null && (
+            <CodexBatchModelsModal initialScope={batchModelScope} selectedCount={selected.size} filteredCount={data.total}
+              busy={batchLoading} onClose={() => setBatchModelScope(null)} onApply={(scope, change) => void handleBatchModels(scope, change)} />
+          )}
           <Modal
             show={Boolean(modelsAccount)}
             title={t("accounts.supportedModelsTitle")}
@@ -10557,7 +10612,7 @@ export default function Accounts() {
                 <Button
                   type="button"
                   variant="outline"
-                  disabled={modelsSaving || modelsSyncing || modelsProbing}
+                  disabled={modelsSaving || modelsProbing}
                   onClick={closeModelsEditor}
                 >
                   {t("common.cancel")}
@@ -10571,7 +10626,7 @@ export default function Accounts() {
                     ? t("common.saving")
                     : modelsDraft.length === 0
                       ? t("accounts.supportedModelsClearSave")
-                      : t("common.save")}
+                      : t("accounts.batchModels.saveManual")}
                 </Button>
               </>
             }
@@ -10582,6 +10637,7 @@ export default function Accounts() {
                   {modelsAccount ? formatAccountName(modelsAccount) : ""}
                 </div>
                 <div className="mt-1">{t("accounts.supportedModelsDesc")}</div>
+                <div className="mt-1">{t(`accounts.batchModels.source.${modelsAccount?.models_source ?? (modelsAccount?.models?.length ? "manual" : "inherit")}`)}</div>
               </div>
 
               {/* 自动获取：探测/同步按钮 + 说明，成一体 */}
@@ -10619,6 +10675,7 @@ export default function Accounts() {
                 <p className="mt-2 text-xs text-muted-foreground">
                   {t("accounts.supportedModelsProbeHint")}
                 </p>
+                <p className="mt-1 text-xs text-muted-foreground">{t("accounts.batchModels.previewHint")}</p>
                 {probeBoard.length > 0 && (
                   <div className="mt-3">
                     <ModelProbeBoard items={probeBoard} t={t} />
@@ -10627,6 +10684,7 @@ export default function Accounts() {
               </div>
 
               {/* 手动添加 */}
+              <fieldset className="space-y-4" disabled={modelsSaving || modelsSyncing || modelsProbing}>
               <div className="flex gap-2">
                 <Input
                   placeholder={t("accounts.openaiModelsPlaceholder")}
@@ -10688,6 +10746,7 @@ export default function Accounts() {
                   emptyLabel={t("accounts.supportedModelsEmpty")}
                 />
               </div>
+              </fieldset>
             </div>
           </Modal>
 
@@ -13136,7 +13195,7 @@ function OperationProgressToast({
             tone: "text-red-600 dark:text-red-400",
           },
         ]
-      : progress.action === "batch_refresh"
+      : progress.action === "batch_refresh" || progress.action === "batch_codex_models"
         ? [
             {
               label: t("accounts.operationProgressSuccess"),

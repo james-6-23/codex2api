@@ -336,7 +336,9 @@ func (h *Handler) ActivatePromptReviewProfile(c *gin.Context) {
 	settings.PromptFilterReviewTimeoutSeconds = profile.TimeoutSecond
 	settings.PromptFilterAdvancedConfig = document.Raw
 	settings.PreservePromptFilterReviewAPIKey = false
-	settings.CodexPlanModelAllowlists = nil // Preserve concurrent plan-rule changes from other instances.
+	// This update does not own the Codex model settings.
+	settings.CodexPlanModelAllowlists = nil
+	settings.CodexModelAutoSyncMode = ""
 	if err := h.db.UpdateSystemSettings(c.Request.Context(), settings); err != nil {
 		writeInternalError(c, err)
 		return

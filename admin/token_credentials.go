@@ -320,6 +320,7 @@ func (h *Handler) newCodexAccountCredentials(seed tokenCredentialSeed) map[strin
 // newCodexAccountCredentials 落库内容保持一致（默认档位无需重载即生效）。
 func (h *Handler) newCodexAccountFromSeed(id int64, proxyURL string, seed tokenCredentialSeed) *auth.Account {
 	account := accountFromCredentialSeed(id, proxyURL, seed)
+	account.CredentialGeneration = 1 // Newly inserted OAuth rows start at generation one.
 	account.Timezone = strings.TrimSpace(seed.newAccountTimezone)
 	account.CodexFingerprintMode = h.defaultCodexFingerprintModeForNewAccount()
 	return account

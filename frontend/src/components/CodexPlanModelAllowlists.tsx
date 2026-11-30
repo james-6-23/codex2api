@@ -3,12 +3,12 @@ import { useTranslation } from 'react-i18next'
 import { Plus, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { isValidCodexModelID } from '@/lib/codexModelAllowlists'
 
 type Rules = Record<string, string[]>
 type Row = { key: string; plan: string; models: string }
 
 const suggestedPlans = ['free', 'plus', 'team', 'pro', 'prolite', 'promax', 'enterprise', 'edu', 'k12', 'go']
-const validID = (id: string) => /^[\p{L}\p{N}._:/@+-]+$/u.test(id) && [...id].length <= 255
 
 export default function CodexPlanModelAllowlists({ value, disabled, onSave }: {
   value: Rules
@@ -35,7 +35,7 @@ export default function CodexPlanModelAllowlists({ value, disabled, onSave }: {
     const rules = new Map<string, string[]>()
     for (const row of rows) {
       const plan = row.plan.trim().toLowerCase()
-      if (!validID(plan)) {
+      if (!isValidCodexModelID(plan)) {
         setError(t('settings.planModelRules.invalidPlan'))
         return
       }
@@ -48,7 +48,7 @@ export default function CodexPlanModelAllowlists({ value, disabled, onSave }: {
         setError(t('settings.planModelRules.missingModels', { plan }))
         return
       }
-      const invalid = models.find(id => !validID(id))
+      const invalid = models.find(id => !isValidCodexModelID(id))
       if (invalid) {
         setError(t('settings.planModelRules.invalidModel', { model: invalid, plan }))
         return

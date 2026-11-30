@@ -457,3 +457,34 @@ func TestCodexRefreshLazyKeepaliveIsOptIn(t *testing.T) {
 	}
 	store.Stop()
 }
+
+func TestCodexRefreshOnlyQueuesModelsAfterActualExchange(t *testing.T) {
+	store, _, id, _ := codexRefreshFixture(t, func(w http.ResponseWriter, r *http.Request) { writeCodexRefreshedTokens(w) })
+	store.SetCodexModelAutoSyncMode(CodexModelAutoSyncAll)
+	var queued int
+	store.SetCodexModelRefreshHook(func(a *Account) {
+		if a.ID() != id {
+			t.Errorf("unexpected account %d", a.ID())
+		}
+		queued++
+	})
+	acc := store.FindByID(id)
+	if err := store.refreshAccount(context.Background(), acc); err != nil {
+		t.Fatal(err)
+	}
+	if queued != 1 {
+		t.Fatalf("background refresh queued %d syncs", queued)
+	}
+	if err := store.refreshAccount(context.Background(), acc); err != nil {
+		t.Fatal(err)
+	}
+	if queued != 1 {
+		t.Fatal("fresh cache hit queued a manifest sync")
+	}
+	if err := store.RefreshSingle(WithScheduledCodexModelWarmup(context.Background(), id), id); err != nil {
+		t.Fatal(err)
+	}
+	if queued != 1 {
+		t.Fatal("queued duplicate during scheduled warmup")
+	}
+}

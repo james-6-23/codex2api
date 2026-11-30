@@ -39,6 +39,17 @@ func TestCodexPlanModelAllowlistsPersistence(t *testing.T) {
 					t.Fatalf("persisting %v did not retain expected model rules %v", change, want)
 				}
 			}
+			for _, tc := range []struct{ update, want string }{
+				{"free", "free"}, {"", "free"}, {"all", "all"}, {"off", "off"},
+			} {
+				if err := db.UpdateSystemSettings(t.Context(), &SystemSettings{CodexModelAutoSyncMode: tc.update}); err != nil {
+					t.Fatal(err)
+				}
+				stored, err := db.GetSchedulerRuntimeSettings(t.Context())
+				if err != nil || stored == nil || stored.CodexModelAutoSyncMode != tc.want {
+					t.Fatalf("after mode update %q expected %q, err = %v", tc.update, tc.want, err)
+				}
+			}
 		})
 	}
 }

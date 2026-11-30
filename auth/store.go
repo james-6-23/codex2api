@@ -218,6 +218,8 @@ type Account struct {
 	antigravityPenaltyAt    time.Time
 	BaseURL                 string
 	APIKey                  string
+	codexModelsSource       string
+	codexModelsRevision     int64
 	Models                  []string
 	ModelMapping            string
 	CodexClientMetadataMode string
@@ -4051,6 +4053,7 @@ type Store struct {
 	usageProbe                         func(context.Context, *Account) error
 	claudeTokenRefresh                 func(context.Context, string, string) (*ClaudeTokenData, error)
 	usageProbeCompletion               func()
+	codexModelRefreshHook              func(*Account)
 	usageProbeBatch                    atomic.Bool
 	antigravityCatalogBatch            atomic.Bool
 	recoveryProbeBatch                 atomic.Bool
@@ -4172,6 +4175,7 @@ type Store struct {
 	modelMapping                  atomic.Value // 模型映射 JSON 字符串
 	codexModelMapping             atomic.Value // Codex 模型映射 JSON 字符串
 	codexPlanModels               codexPlanModelPolicy
+	codexModelAutoSyncMode        atomic.Value // string, off/free/all
 	payloadRules                  atomic.Value // Payload 请求体重写规则 JSON 字符串
 	reasoningEffortModels         atomic.Value // 带思考强度的模型别名 JSON 数组
 	schedulerMode                 atomic.Value // string: "round_robin" / "remaining_quota" / "fill_first" / "reset_5h_first"
@@ -4932,6 +4936,7 @@ func NewStore(db *database.DB, tc cache.TokenCache, settings *database.SystemSet
 		s.codexModelMapping.Store(settings.CodexModelMapping)
 	}
 	s.SetCodexPlanModelAllowlists(settings.CodexPlanModelAllowlists)
+	s.SetCodexModelAutoSyncMode(settings.CodexModelAutoSyncMode)
 	if settings.PayloadRules != "" {
 		s.payloadRules.Store(settings.PayloadRules)
 	}
@@ -6082,12 +6087,13 @@ func (s *Store) Init(ctx context.Context) error {
 		}
 		// Other replicas may have changed the rules after NewStore received
 		// its settings and before this watermark. Later updates arrive via outbox.
-		_, rules, err := s.db.GetSchedulerRoutingSettings(ctx)
+		settings, err := s.db.GetSchedulerRuntimeSettings(ctx)
 		if err != nil {
 			return fmt.Errorf("读取 Codex 套餐模型设置失败: %w", err)
 		}
-		if rules != nil {
-			s.SetCodexPlanModelAllowlists(rules)
+		if settings != nil {
+			s.SetCodexPlanModelAllowlists(settings.CodexPlanModelAllowlists)
+			s.SetCodexModelAutoSyncMode(settings.CodexModelAutoSyncMode)
 		}
 	}
 	// 1. 从数据库加载账号到内存
@@ -6254,7 +6260,8 @@ func (s *Store) buildAccountFromRow(ctx context.Context, row *database.AccountRo
 	upstreamType := row.GetCredential("upstream_type")
 	baseURL := row.GetCredential("base_url")
 	apiKey := row.GetCredential("api_key")
-	models := normalizeModelList(row.GetCredentialStringSlice("models"))
+	modelState := row.CodexModelState()
+	models := normalizeModelList(modelState.Models)
 	modelMapping := strings.TrimSpace(row.GetCredential("model_mapping"))
 	codexClientMetadataMode := NormalizeCodexClientMetadataMode(row.GetCredential("codex_client_metadata_mode"))
 	codexPassthroughMode := NormalizeCodexPassthroughMode(row.GetCredential("codex_passthrough_mode"))
@@ -6302,6 +6309,8 @@ func (s *Store) buildAccountFromRow(ctx context.Context, row *database.AccountRo
 		BaseURL:                      strings.TrimRight(strings.TrimSpace(baseURL), "/"),
 		APIKey:                       strings.TrimSpace(apiKey),
 		Models:                       models,
+		codexModelsSource:            modelState.Source,
+		codexModelsRevision:          modelState.Revision,
 		ModelMapping:                 modelMapping,
 		CodexClientMetadataMode:      codexClientMetadataMode,
 		CodexPassthroughMode:         codexPassthroughMode,
@@ -6454,6 +6463,11 @@ func (s *Store) buildAccountFromRow(ctx context.Context, row *database.AccountRo
 		}
 	}
 
+	// A native Codex account may already have a known plan while waiting for its first access token.
+	if !isGrokAccount && (at != "" || row.IsNativeCodexModelRow()) {
+		account.PlanType = row.GetCredential("plan_type")
+	}
+
 	// Agent Identity：填充签名凭据与身份信息（无 AT/RT，健康档直接置为 healthy）
 	if isAgentIdentityAccount {
 		account.CodexAuthMode = CodexAuthModeAgentIdentity
@@ -6462,7 +6476,6 @@ func (s *Store) buildAccountFromRow(ctx context.Context, row *database.AccountRo
 		account.AgentTaskID = strings.TrimSpace(row.GetCredential("task_id"))
 		account.AccountID = row.GetCredential("account_id")
 		account.Email = row.GetCredential("email")
-		account.PlanType = row.GetCredential("plan_type")
 		if account.PlanType == "" {
 			account.PlanType = "free"
 		}
@@ -6476,9 +6489,6 @@ func (s *Store) buildAccountFromRow(ctx context.Context, row *database.AccountRo
 		account.AccessToken = at
 		account.AccountID = row.GetCredential("account_id")
 		account.Email = row.GetCredential("email")
-		if !isGrokAccount {
-			account.PlanType = row.GetCredential("plan_type")
-		}
 		if account.Status != StatusError {
 			account.HealthTier = HealthTierHealthy
 		}

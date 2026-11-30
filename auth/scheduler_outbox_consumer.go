@@ -491,7 +491,10 @@ func (s *Store) applyPersistentAccountSnapshot(dst, src *Account, enabled bool) 
 	dst.UpstreamType = src.UpstreamType
 	dst.BaseURL = src.BaseURL
 	dst.APIKey = src.APIKey
-	dst.Models = cloneStringSlice(src.Models)
+	if src.CredentialGeneration > dst.CredentialGeneration || (src.CredentialGeneration == dst.CredentialGeneration && src.codexModelsRevision >= dst.codexModelsRevision) {
+		dst.Models = cloneStringSlice(src.Models)
+		dst.codexModelsSource, dst.codexModelsRevision = src.codexModelsSource, src.codexModelsRevision
+	}
 	dst.ModelMapping = src.ModelMapping
 	dst.CodexClientMetadataMode = src.CodexClientMetadataMode
 	dst.CodexPassthroughMode = src.CodexPassthroughMode
@@ -775,13 +778,14 @@ func (s *Store) writeBackAntigravityConfig(ctx context.Context, raw string, merg
 }
 
 func (s *Store) reloadSchedulerSettings(ctx context.Context) error {
-	engine, rules, err := s.db.GetSchedulerRoutingSettings(ctx)
-	if err != nil || rules == nil {
+	settings, err := s.db.GetSchedulerRuntimeSettings(ctx)
+	if err != nil || settings == nil {
 		return err
 	}
-	s.SetCodexPlanModelAllowlists(rules)
+	s.SetCodexPlanModelAllowlists(settings.CodexPlanModelAllowlists)
+	s.SetCodexModelAutoSyncMode(settings.CodexModelAutoSyncMode)
 	if strings.TrimSpace(os.Getenv("CODEX_SCHEDULER_ENGINE")) == "" {
-		s.SetSchedulerEngine(engine)
+		s.SetSchedulerEngine(settings.SchedulerEngine)
 	}
 	return nil
 }

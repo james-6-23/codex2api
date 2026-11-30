@@ -48,28 +48,29 @@ import (
 
 // Handler 管理后台 API 处理器
 type Handler struct {
-	reauth                   scopedReauthStore
-	reauthExchange           scopedCodeExchange
-	accountImportFolders     accountImportFolderStore
-	intelligenceDeviceConfig *proxy.DeviceProfileConfig
-	intelligenceOnce         sync.Once
-	intelligenceWG           sync.WaitGroup
-	imageQueue               *imageJobQueue
-	qualityTestContext       context.Context
-	qualityTestWG            sync.WaitGroup
-	store                    *auth.Store
-	modelRefreshFuncs        map[string]channelModelRefreshFunc // nil = 各渠道默认实现；测试注入用
-	proxyRiskJobsMu          sync.RWMutex
-	proxyRiskJobs            map[string]*proxyRiskScoringJob
-	cache                    cache.TokenCache
-	authCacheProxy           *proxy.Handler
-	db                       *database.DB
-	cacheCfgStore            responseCacheSettingsStore
-	rateLimiter              *proxy.RateLimiter
-	systemUpdate             *systemUpdater
-	systemUpdateOnce         sync.Once
-	refreshAccount           func(context.Context, int64) error
-	probeUsage               func(context.Context, *auth.Account) error
+	readCodexAccountModelList func(context.Context, *auth.Account) ([]string, error)
+	reauth                    scopedReauthStore
+	reauthExchange            scopedCodeExchange
+	accountImportFolders      accountImportFolderStore
+	intelligenceDeviceConfig  *proxy.DeviceProfileConfig
+	intelligenceOnce          sync.Once
+	intelligenceWG            sync.WaitGroup
+	imageQueue                *imageJobQueue
+	qualityTestContext        context.Context
+	qualityTestWG             sync.WaitGroup
+	store                     *auth.Store
+	modelRefreshFuncs         map[string]channelModelRefreshFunc // nil = 各渠道默认实现；测试注入用
+	proxyRiskJobsMu           sync.RWMutex
+	proxyRiskJobs             map[string]*proxyRiskScoringJob
+	cache                     cache.TokenCache
+	authCacheProxy            *proxy.Handler
+	db                        *database.DB
+	cacheCfgStore             responseCacheSettingsStore
+	rateLimiter               *proxy.RateLimiter
+	systemUpdate              *systemUpdater
+	systemUpdateOnce          sync.Once
+	refreshAccount            func(context.Context, int64) error
+	probeUsage                func(context.Context, *auth.Account) error
 
 	promptRequestRecording bool
 	promptTraceExporter    *promptTraceExporter
@@ -1100,6 +1101,7 @@ func NewHandler(store *auth.Store, db *database.DB, tc cache.TokenCache, rl *pro
 		handler.imageProxy.SetRuntimeCache(tc)
 	}
 	store.SetUsageProbeCompletionFunc(handler.invalidateAccountSnapshotCaches)
+	store.SetCodexModelRefreshHook(handler.queueCodexModelSyncAfterRefresh)
 	handler.refreshAccount = handler.refreshSingleAccount
 	handler.probeUsage = handler.ProbeUsageSnapshot
 	handler.syncAccountPlanOnReset = handler.syncSingleAccountPlanOnReset
@@ -1193,6 +1195,7 @@ func (h *Handler) RegisterRoutes(r *gin.Engine) {
 	api.GET("/accounts/:id", h.GetAccount)
 	api.POST("/accounts", h.AddAccount)
 	api.POST("/accounts/at", h.AddATAccount)
+	api.POST("/accounts/codex/batch-models", h.BatchCodexModels)
 	api.POST("/accounts/codex/agent-identity", h.ImportCodexAgentIdentity)
 	api.POST("/accounts/codex/agent-identity/import", h.BatchImportCodexAgentIdentity)
 	api.POST("/accounts/openai-responses", h.AddOpenAIResponsesAccount)
@@ -1852,6 +1855,7 @@ type accountResponse struct {
 	BaseURL                       string                      `json:"base_url,omitempty"`
 	BalanceQueryURL               string                      `json:"balance_query_url,omitempty"`
 	Models                        []string                    `json:"models,omitempty"`
+	ModelsSource                  string                      `json:"models_source,omitempty"`
 	ModelMapping                  string                      `json:"model_mapping,omitempty"`
 	CodexClientMetadataMode       string                      `json:"codex_client_metadata_mode,omitempty"`
 	CodexPassthroughMode          string                      `json:"codex_passthrough_mode,omitempty"`
@@ -4835,11 +4839,18 @@ func (h *Handler) UpdateAccountModels(c *gin.Context) {
 
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
 	defer cancel()
-	if err := h.db.UpdateCredentials(ctx, id, map[string]interface{}{"models": models}); err != nil {
+	if isCodexOAuthAccount(account) {
+		err = h.saveManualCodexModels(ctx, account, models)
+	} else {
+		err = h.db.UpdateCredentials(ctx, id, map[string]interface{}{"models": models})
+		if err == nil {
+			h.store.ApplyAccountModels(id, models)
+		}
+	}
+	if err != nil {
 		writeInternalError(c, err)
 		return
 	}
-	h.store.ApplyAccountModels(id, models)
 	h.db.InsertAccountEventAsync(id, "updated", "account_models")
 	c.JSON(http.StatusOK, gin.H{"models": models})
 }
@@ -4863,7 +4874,7 @@ func validateAccountModelsForAccount(account *auth.Account, models []string) err
 }
 
 // SyncAccountUpstreamModels 用账号自身凭据实时拉取上游模型清单，
-// 返回该账号真实可用的模型 slug 列表。账号白名单本身只读不落库，由管理端确认后再保存；
+// 返回本次清单的模型 slug。命中自动同步的 Codex 账号可直接保存，手工白名单保留；
 // 但清单里注册表尚不认识的模型会顺手学习进注册表（只增不改不删，与客户端刷新
 // 选单时的学习同一实现）：否则 Trusted Access for Cyber 这类只有个别账号才有的模型
 // 探测看得见、保存进白名单后 /v1/models 却不列、调用直接报模型不存在（issue #624）。
@@ -4914,35 +4925,16 @@ func (h *Handler) SyncAccountUpstreamModels(c *gin.Context) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 20*time.Second)
-	defer cancel()
-	daybreakSnapshot := account.BeginDaybreakObservation()
-	manifest, err := proxy.FetchCodexModelsManifest(ctx, account, h.store.ResolveProxyForAccount(account), "", "", nil)
+	models, saved, err := h.syncCodexModels(c.Request.Context(), account, false)
 	if err != nil {
-		writeError(c, http.StatusBadGateway, fmt.Sprintf("拉取上游模型清单失败: %s", err.Error()))
+		if errors.Is(err, database.ErrCodexModelsChanged) {
+			writeError(c, http.StatusConflict, err.Error())
+		} else {
+			writeError(c, http.StatusBadGateway, err.Error())
+		}
 		return
 	}
-	proxy.RecordResponsesLiteSupportFromManifest(manifest.Body)
-	if err := manifest.SaveCapabilities(ctx, h.db); err != nil {
-		writeError(c, http.StatusBadGateway, "保存 Codex 能力快照失败: "+err.Error())
-		return
-	}
-	if err := (proxy.DaybreakObservation{Account: account, Snapshot: daybreakSnapshot, Body: manifest.Body}).Save(ctx, h.db); err != nil {
-		writeError(c, http.StatusBadGateway, "保存 Daybreak 能力失败: "+err.Error())
-		return
-	}
-	models := auth.NormalizeAccountModels(proxy.ExtractManifestModelSlugs(manifest.Body))
-	if len(models) == 0 {
-		writeError(c, http.StatusBadGateway, "上游模型清单未返回可用模型")
-		return
-	}
-	// 学习失败只记日志，不影响本次探测结果的返回。
-	if added, learnErr := proxy.LearnModelsFromManifest(ctx, h.db, manifest.Body, time.Now().UTC()); learnErr != nil {
-		log.Printf("[账号 %d] 模型清单学习失败（不影响探测结果）: %v", id, learnErr)
-	} else if len(added) > 0 {
-		log.Printf("[账号 %d] 已从上游模型清单学习 %d 个新模型进注册表: %s", id, len(added), strings.Join(added, ", "))
-	}
-	c.JSON(http.StatusOK, gin.H{"models": models})
+	c.JSON(http.StatusOK, gin.H{"models": models, "saved": saved})
 }
 
 // importToken 导入时的统一 token 载体
@@ -7209,7 +7201,7 @@ func (h *Handler) refreshAccountByID(ctx context.Context, id int64) error {
 }
 
 func (h *Handler) refreshAccountByIDWithProbe(ctx context.Context, id int64, probeAfterRefresh bool) error {
-	refreshCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	refreshCtx, cancel := context.WithTimeout(auth.WithScheduledCodexModelWarmup(ctx, id), 30*time.Second)
 	defer cancel()
 
 	refreshFn := h.refreshAccount
@@ -7224,17 +7216,17 @@ func (h *Handler) refreshAccountByIDWithProbe(ctx context.Context, id int64, pro
 	// 续费后 access/id token 里的 chatgpt_subscription_active_until 不一定立即更新（会滞后），
 	// 仅靠 token 刷新会让"有效期"长期停留在旧值；wham/usage 返回的是服务端当前订阅到期时间。
 	// （issue #300）
-	if probeAfterRefresh {
-		probe := h.usageProbeFunc()
-		if probe == nil || h.store == nil {
-			return nil
-		}
+	if probeAfterRefresh && h.store != nil {
 		if acc := h.store.FindByID(id); acc != nil {
-			probeCtx, probeCancel := context.WithTimeout(ctx, 15*time.Second)
-			if err := probe(probeCtx, acc); err != nil {
-				log.Printf("[账号 %d] 刷新后用量/订阅到期探针失败（忽略）: %v", id, err)
+			if probe := h.usageProbeFunc(); probe != nil {
+				probeCtx, probeCancel := context.WithTimeout(ctx, 15*time.Second)
+				if err := probe(probeCtx, acc); err != nil {
+					log.Printf("[账号 %d] 刷新后用量/订阅到期探针失败（忽略）: %v", id, err)
+				}
+				probeCancel()
 			}
-			probeCancel()
+			// The usage probe may have resolved an unknown plan to free.
+			h.queueCodexModelSyncAfterRefresh(acc)
 		}
 	}
 	return nil
@@ -9628,6 +9620,7 @@ type settingsResponse struct {
 	OAuthModelCooldownBackoffEnabled   bool                             `json:"oauth_model_cooldown_backoff_enabled"`
 	OAuthUnsupportedCooldownSeconds    int                              `json:"oauth_unsupported_model_cooldown_seconds"`
 	CodexPlanModelAllowlists           map[string][]string              `json:"codex_plan_model_allowlists"`
+	CodexModelAutoSyncMode             string                           `json:"codex_model_auto_sync_mode"`
 	OutputGuardEnabled                 bool                             `json:"output_guard_enabled"`
 	OutputGuardMaxToolArgumentBytes    int64                            `json:"output_guard_max_tool_argument_bytes"`
 	OutputGuardMaxToolArgumentDeltas   int                              `json:"output_guard_max_tool_argument_deltas"`
@@ -9742,6 +9735,7 @@ type updateSettingsReq struct {
 	ModelMapping                        *string                          `json:"model_mapping"`
 	CodexModelMapping                   *string                          `json:"codex_model_mapping"`
 	CodexPlanModelAllowlists            json.RawMessage                  `json:"codex_plan_model_allowlists"`
+	CodexModelAutoSyncMode              *string                          `json:"codex_model_auto_sync_mode"`
 	PayloadRules                        *string                          `json:"payload_rules"`
 	ReasoningEffortModels               *string                          `json:"reasoning_effort_models"`
 	ResinURL                            *string                          `json:"resin_url"`
@@ -10614,6 +10608,7 @@ func (h *Handler) GetSettings(c *gin.Context) {
 		ModelMapping:                        h.store.GetModelMapping(),
 		CodexModelMapping:                   h.store.GetCodexModelMapping(),
 		CodexPlanModelAllowlists:            h.store.GetCodexPlanModelAllowlists(),
+		CodexModelAutoSyncMode:              h.store.GetCodexModelAutoSyncMode(),
 		PayloadRules:                        h.store.GetPayloadRules(),
 		ReasoningEffortModels:               h.store.GetReasoningEffortModels(),
 		ResinURL:                            resinURL,
@@ -10855,6 +10850,14 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 		req.CodexImagesMainModel = &normalized
 	}
 	var codexPlanModelAllowlists map[string][]string
+	var codexModelAutoSyncMode string
+	if req.CodexModelAutoSyncMode != nil {
+		codexModelAutoSyncMode = strings.ToLower(strings.TrimSpace(*req.CodexModelAutoSyncMode))
+		if !auth.ValidCodexModelAutoSyncMode(codexModelAutoSyncMode) {
+			writeError(c, http.StatusBadRequest, "codex_model_auto_sync_mode 必须是 off、free 或 all")
+			return
+		}
+	}
 	if req.CodexPlanModelAllowlists != nil {
 		rules, err := parseCodexPlanModelAllowlists(req.CodexPlanModelAllowlists)
 		if err != nil {
@@ -12257,6 +12260,7 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 		ModelMapping:                        h.store.GetModelMapping(),
 		CodexModelMapping:                   h.store.GetCodexModelMapping(),
 		CodexPlanModelAllowlists:            codexPlanModelAllowlists,
+		CodexModelAutoSyncMode:              codexModelAutoSyncMode,
 		PayloadRules:                        h.store.GetPayloadRules(),
 		ReasoningEffortModels:               h.store.GetReasoningEffortModels(),
 		ResinURL:                            resinURL,
@@ -12383,6 +12387,9 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 		// settings 事务提交成功后立即热应用基础运行时上限与全局限流，
 		// 确保后续 UpdateContinuousRetryPolicy 等独立步骤即使失败，
 		// 已提交到数据库的并发/重试/RPM 配置在本实例内存中也保持一致。
+		if req.CodexModelAutoSyncMode != nil {
+			h.store.SetCodexModelAutoSyncMode(codexModelAutoSyncMode)
+		}
 		if codexPlanModelAllowlists != nil {
 			h.store.SetCodexPlanModelAllowlists(codexPlanModelAllowlists)
 		}
@@ -12692,6 +12699,7 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 		ModelMapping:                        h.store.GetModelMapping(),
 		CodexModelMapping:                   h.store.GetCodexModelMapping(),
 		CodexPlanModelAllowlists:            h.store.GetCodexPlanModelAllowlists(),
+		CodexModelAutoSyncMode:              h.store.GetCodexModelAutoSyncMode(),
 		PayloadRules:                        h.store.GetPayloadRules(),
 		ReasoningEffortModels:               h.store.GetReasoningEffortModels(),
 		ResinURL:                            resinURL,

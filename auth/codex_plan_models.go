@@ -49,6 +49,36 @@ func (s *Store) HasCodexPlanModelRules() bool {
 	return s != nil && len(s.codexPlanModels.rules()) != 0
 }
 
+const (
+	CodexModelAutoSyncOff  = "off"
+	CodexModelAutoSyncFree = "free"
+	CodexModelAutoSyncAll  = "all"
+)
+
+func ValidCodexModelAutoSyncMode(mode string) bool {
+	return mode == CodexModelAutoSyncOff || mode == CodexModelAutoSyncFree || mode == CodexModelAutoSyncAll
+}
+
+func (s *Store) SetCodexModelAutoSyncMode(mode string) {
+	if !ValidCodexModelAutoSyncMode(mode) {
+		mode = CodexModelAutoSyncOff
+	}
+	s.codexModelAutoSyncMode.Store(mode)
+}
+
+func (s *Store) GetCodexModelAutoSyncMode() string {
+	mode, ok := s.codexModelAutoSyncMode.Load().(string)
+	if !ok {
+		return CodexModelAutoSyncOff
+	}
+	return mode
+}
+
+func (s *Store) ShouldAutoSyncCodexModels(plan string) bool {
+	mode := s.GetCodexModelAutoSyncMode()
+	return mode == CodexModelAutoSyncAll || (mode == CodexModelAutoSyncFree && lowerTrimPlan(plan) == "free")
+}
+
 func (a *Account) effectiveCodexModelsLocked() []string {
 	if len(a.Models) > 0 {
 		return a.Models

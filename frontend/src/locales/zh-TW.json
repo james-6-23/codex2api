@@ -481,6 +481,33 @@
     }
   },
   "accounts": {
+    "batchModels": {
+      "title": "批次設定支援模型",
+      "scope": "目標帳號",
+      "selected": "已勾選的 {{count}} 個帳號",
+      "filtered": "符合目前篩選的全部 {{count}} 個帳號（跨頁）",
+      "action": "操作",
+      "set": "寫入固定允許清單",
+      "sync": "逐一從上游同步並儲存",
+      "clear": "清除帳號允許清單",
+      "setHint": "使用同一份清單取代目標 Codex 帳號的現有清單，並標為手動維護。",
+      "syncHint": "個別取得每個帳號的上游清單。成功時會取代現有清單，包括手動清單；失敗時保留原清單。",
+      "clearHint": "清除手動或上游清單，恢復方案預設規則。開啟自動同步時，下次成功同步可再次寫入清單。",
+      "apply": "套用至 {{count}} 個帳號",
+      "invalid": "請輸入 1 至 200 個完整模型 ID，每行一個或用逗號分隔。",
+      "results": "批次支援模型操作結果",
+      "done": "模型操作完成，成功 {{success}} 個，失敗 {{failed}} 個。",
+      "interrupted": "連線已中斷，未收到完整結果。請確認已處理的帳號。",
+      "saveManual": "儲存為手動允許清單",
+      "syncSaved": "已同步並儲存 {{count}} 個上游模型。",
+      "syncPreview": "已載入 {{count}} 個上游模型。儲存後會套用為手動清單。",
+      "previewHint": "預覽會將上游模型加入草稿。自動同步生效時會儲存最新上游清單，尚未儲存的手動增刪仍保留在草稿中。",
+      "source": {
+        "manual": "目前來源：手動允許清單",
+        "upstream": "目前來源：上游同步",
+        "inherit": "目前來源：方案預設規則"
+      }
+    },
     "supportedModelsDesc": "在此設定帳號專用的文字模型允許清單。留空時繼承方案預設清單，未設定方案規則時沿用既有調度。",
     "supportedModelsEmpty": "尚未設定帳號專用模型。",
     "supportedModelsHintAll": "使用方案預設設定。",
@@ -689,6 +716,14 @@
     "hrefClickHint": "點擊開啟跳轉位址（未設定時開啟 api-base）；Alt/Option+點擊 設定自訂連結"
   },
   "settings": {
+    "codexModelSync": {
+      "title": "自動同步帳號模型",
+      "description": "匯入或重新整理時，將帳號本身的上游模型清單儲存為允許清單。手動清單優先，取得失敗或清單為空時保留原清單。",
+      "scope": "自動同步範圍",
+      "off": "關閉",
+      "free": "僅 Free 方案",
+      "all": "全部 Codex 帳號"
+    },
     "planModelRules": {
       "title": "方案預設模型允許清單",
       "description": "Codex 帳號未設定「支援的模型」時，會使用所屬方案的允許清單。請填寫完整的模型 ID。沒有規則的方案沿用既有的調度方式。",
