@@ -14,6 +14,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
+
+	"github.com/codex2api/internal/imageproc"
 )
 
 // sizedPNGBase64 生成指定尺寸的纯色 PNG,模拟上游返回的基础分辨率图。
@@ -165,6 +167,31 @@ func TestApplyImageUpscalePlanDisabledNoop(t *testing.T) {
 	results := applyImageUpscalePlan(context.Background(), imageUpscalePlan{}, []imageCallResult{{Result: b64}})
 	if results[0].Result != b64 {
 		t.Fatal("disabled plan must not touch results")
+	}
+}
+
+// upscale_fit=cover 时严格尺寸裁剪铺满画布，不再有透明补边(issue #942)。
+func TestApplyImageUpscalePlanCoverFillsCanvasWithoutTransparentEdges(t *testing.T) {
+	b64 := sizedPNGBase64(t, 16, 8)
+	results := applyImageUpscalePlan(context.Background(), imageUpscalePlan{Scale: "2k", RequestedSize: "12x6", Fit: imageproc.ResizeFitCover}, []imageCallResult{{Result: b64}})
+	data, err := base64.StdEncoding.DecodeString(results[0].Result)
+	if err != nil {
+		t.Fatalf("decode base64: %v", err)
+	}
+	img, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("decode png: %v", err)
+	}
+	bounds := img.Bounds()
+	if bounds.Dx() != 12 || bounds.Dy() != 6 {
+		t.Fatalf("physical size = %dx%d, want 12x6", bounds.Dx(), bounds.Dy())
+	}
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			if _, _, _, a := img.At(x, y).RGBA(); a == 0 {
+				t.Fatalf("cover fit left a transparent pixel at (%d,%d)", x, y)
+			}
+		}
 	}
 }
 

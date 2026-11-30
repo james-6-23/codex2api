@@ -1267,6 +1267,11 @@ func (h *Handler) ImagesGenerations(c *gin.Context) {
 		responseFormat = "b64_json"
 	}
 	stream := gjson.GetBytes(rawBody, "stream").Bool()
+	// upscale_fit 让调用方显式选择严格尺寸下的补边策略(默认 pad)；
+	// 不写入发上游的 tool，避免上游拒绝未知字段(issue #942)。
+	if fit := imageUpscaleFitFromRawBody(rawBody); fit != "" {
+		c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), imageUpscaleFitContextKey{}, fit))
+	}
 
 	style := strings.TrimSpace(gjson.GetBytes(rawBody, "style").String())
 	promptForRequest := AppendImageStyleToPrompt(prompt, style)
@@ -1701,6 +1706,7 @@ func (h *Handler) forwardImagesRequest(c *gin.Context, inboundEndpoint, requestM
 		urlFor = persister.buildURL
 	}
 	upscalePlan := imageUpscalePlanForRequest(requestModel, responsesBody)
+	upscalePlan.Fit = imageUpscaleFitFromContext(c.Request.Context())
 
 	var replay *os.File
 	if pipeline := pipelineFromContext(c.Request.Context()); pipeline != nil {
@@ -2403,6 +2409,34 @@ const imageUpscaleTimeout = 3 * time.Minute
 type imageUpscalePlan struct {
 	Scale         string
 	RequestedSize string
+	// Fit 是调用方显式选择的补边策略(cover/pad)，空值保持默认 pad。
+	Fit string
+}
+
+// imageUpscaleFitContextKey 携带公共 Images API 请求里调用方显式声明的
+// upscale_fit，供 forwardImagesRequest 构建超分计划时使用(issue #942)。
+type imageUpscaleFitContextKey struct{}
+
+// imageUpscaleFitFromRawBody 读取公共 Images API 请求体里的 upscale_fit。
+// 只接受 imageproc 支持的三种值，其余一律按未声明处理，维持默认 pad。
+func imageUpscaleFitFromRawBody(rawBody []byte) string {
+	switch strings.ToLower(strings.TrimSpace(gjson.GetBytes(rawBody, "upscale_fit").String())) {
+	case imageproc.ResizeFitCover:
+		return imageproc.ResizeFitCover
+	case imageproc.ResizeFitPad:
+		return imageproc.ResizeFitPad
+	case imageproc.ResizeFitInside:
+		return imageproc.ResizeFitInside
+	}
+	return ""
+}
+
+// imageUpscaleFitFromContext 取出请求侧显式声明的补边策略，未声明返回空串。
+func imageUpscaleFitFromContext(ctx context.Context) string {
+	if fit, ok := ctx.Value(imageUpscaleFitContextKey{}).(string); ok {
+		return fit
+	}
+	return ""
 }
 
 func (p imageUpscalePlan) enabled() bool {
@@ -2440,7 +2474,7 @@ func applyImageUpscalePlan(ctx context.Context, plan imageUpscalePlan, results [
 			continue
 		}
 		upscaleCtx, cancel := context.WithTimeout(ctx, imageUpscaleTimeout)
-		upscaled, err := imageupscale.EnsureSize(upscaleCtx, data, plan.Scale, plan.RequestedSize)
+		upscaled, err := imageupscale.EnsureSizeWithFit(upscaleCtx, data, plan.Scale, plan.RequestedSize, plan.Fit)
 		cancel()
 		if err != nil {
 			log.Printf("images 超分失败,按上游基础分辨率返回 (scale=%s size=%s backend=%s): %v",
