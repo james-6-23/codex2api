@@ -105,6 +105,33 @@ func TestValidateMigrateRedirectURL(t *testing.T) {
 			next:      "http://127.0.0.1:1456/export",
 			wantError: "拒绝跨源重定向",
 		},
+		{
+			name:      "greek sigma vs final sigma are different hosts",
+			original:  "https://σ.example/export",
+			next:      "https://ς.example/export",
+			wantError: "拒绝跨源重定向",
+		},
+		{
+			name:      "sigma punycode vs final sigma punycode are different hosts",
+			original:  "https://xn--4xa.example/export",
+			next:      "https://xn--3xa.example/export",
+			wantError: "拒绝跨源重定向",
+		},
+		{
+			name:     "sigma unicode and punycode are the same host",
+			original: "https://σ.example/export",
+			next:     "https://xn--4xa.example/export",
+		},
+		{
+			name:     "ASCII host comparison remains case insensitive",
+			original: "https://Example.COM/export",
+			next:     "https://example.com/export",
+		},
+		{
+			name:     "loopback http ipv6 same origin",
+			original: "http://[::1]:1455/export",
+			next:     "http://[::1]:1455/export/next",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
