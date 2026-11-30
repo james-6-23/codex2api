@@ -13,23 +13,31 @@
   - [Videos (Grok 生视频)](#4-videos-grok-生视频)
   - [List Models](#5-list-models)
   - [Health Check](#6-health-check)
+  - [Token 估算与上下文压缩](#token-估算与上下文压缩)
 - [管理 API](#管理-api)
   - [统计接口](#统计接口)
+  - [降智检测](#降智检测) — 固定账号检测、自动处置、自适应退避与逐次历史
   - [账号管理](#账号管理) — 添加 RT / AT 账号、批量导入、导出、迁移
-  - [降智检测](#降智检测) — 固定账号检测、自动处置和逐次历史
-  - [Claude OAuth 与原生 Messages](#claude-oauth-与原生-messages) — 导入、采样、模型与指纹配置
+  - [Claude 凭据与原生 Messages](#claude-凭据与原生-messages) — 导入、采样、模型与指纹配置
+  - [Antigravity 凭据与状态管理](#antigravity-凭据与状态管理) — 凭据导出、脱敏状态与能力探测
   - [Kiro 账号与渠道设置](#kiro-账号与渠道设置) — 导入导出、Social / 设备码登录、额度与模型同步
+  - [OpenCode 渠道](#opencode-渠道) — 账号配置、模型同步与用量查询
   - [用量统计](#用量统计)
+  - [模型价格同步](#模型价格同步)
+  - [模型生图计费设置](#模型生图计费设置)
   - [API Key 管理](#api-key-管理)
+  - [账号分组管理](#账号分组管理)
   - [系统设置](#系统设置)
   - [代理池管理](#代理池管理)
   - [运维监控](#运维监控)
   - [模型管理](#模型管理)
-  - [生图工作台](#生图工作台) — 文生图、图生图任务与图库管理
+  - [生图工作台](#生图工作台) — 文生图、图生图任务、持久化队列与图库管理
   - [OAuth 授权](#oauth-授权) — PKCE 流程获取 Token
 - [支持模型](#支持模型)
 - [错误码](#错误码)
+  - [Responses 上下文不可用](#responses-上下文不可用)
 - [限流说明](#限流说明)
+  - [API Key 模型周请求次数预算](#api-key-模型周请求次数预算)
 
 ---
 
@@ -677,6 +685,10 @@ Codex 的流式 remote compact v2（`POST /v1/responses`，`stream:true`，`inpu
 `action`，存在运行中或当前可执行的排队任务时附带 `active_run_id` 和 `active_status`。
 关闭自动检测后，不可执行的自动排队任务不占用按钮的活动状态，仍可提交手动检测。
 
+#### 自适应降智检测配置
+
+`PUT /api/admin/intelligence-check/settings` 支持 `adaptive_enabled`、`pause_initial_seconds`、`pause_max_seconds`、`recovery_initial_seconds`、`recovery_min_seconds`。仍需提交当前 `revision` 和完整设置。字段语义、边界与兼容规则见 [自适应降智检测](INTELLIGENCE_BACKOFF.md)。检测 bars 增加 `probe_phase`、`next_interval_seconds`、`passed_streak`、`next_due_at`，用于展示退避或恢复确认进度。账号限流或额度耗尽、自动检测正在等待恢复时，`probe_phase` 为 `quota_wait` 且不返回 `next_due_at`。
+
 ### 账号管理
 
 #### HTML 动画降智检测
@@ -1241,7 +1253,7 @@ Claude 模型探测和连接测试的输出预算默认 4096；配置了正数 `
 X-Stainless 身份头收敛为账号绑定指纹；显式修改账号时区会轮换该账号的身份指纹，
 最终上游 User-Agent 会写入 UsageLog 审计字段。
 
-### Antigravity credential and state administration
+### Antigravity 凭据与状态管理
 
 Every endpoint in this section is registered under the existing `/api/admin` authentication middleware and requires the configured admin secret.
 
@@ -2883,6 +2895,10 @@ curl -X DELETE http://localhost:8080/api/admin/images/jobs/1 \
 
 删除单个图库资产。
 
+#### 可选的持久化生图队列
+
+设置 `IMAGE_JOB_WORKERS=2` 可启用固定并发的数据库任务队列。启用后创建接口只返回 `job.id` 和 `job.status`；参考图在任务执行时读取。数据库增量迁移、内存限制、重启恢复及兼容性详见 [图片任务队列](IMAGE_JOB_QUEUE.md)。
+
 ### OAuth 授权
 
 通过 OAuth PKCE 流程授权获取 Codex 账号的 Refresh Token，适用于无法手动获取 RT 的场景。
@@ -3225,12 +3241,3 @@ Retry-After: 3600
 2. 实现指数退避重试策略
 3. 处理 429/503 状态码，根据 `Retry-After` 等待后重试
 4. 避免在短时内发送大量请求
-
-
-### 可选的持久化生图队列
-
-设置 `IMAGE_JOB_WORKERS=2` 可启用固定并发的数据库任务队列。启用后创建接口只返回 `job.id` 和 `job.status`；参考图在任务执行时读取。数据库增量迁移、内存限制、重启恢复及兼容性详见 [图片任务队列](IMAGE_JOB_QUEUE.md)。
-
-### 自适应降智检测配置
-
-`PUT /api/admin/intelligence-check/settings` 支持 `adaptive_enabled`、`pause_initial_seconds`、`pause_max_seconds`、`recovery_initial_seconds`、`recovery_min_seconds`。仍需提交当前 `revision` 和完整设置。字段语义、边界与兼容规则见 [自适应降智检测](INTELLIGENCE_BACKOFF.md)。检测 bars 增加 `probe_phase`、`next_interval_seconds`、`passed_streak`、`next_due_at`，用于展示退避或恢复确认进度。账号限流或额度耗尽、自动检测正在等待恢复时，`probe_phase` 为 `quota_wait` 且不返回 `next_due_at`。

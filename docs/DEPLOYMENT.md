@@ -12,22 +12,41 @@
 - [生产环境配置](#生产环境配置)
 - [升级指南](#升级指南)
 - [备份与恢复](#备份与恢复)
+- [容器名与卷名对照](#容器名与卷名对照)
 
 ---
 
 ## 部署模式概览
 
-| 模式 | 适用场景 | 数据库 | 缓存 |
-|------|----------|--------|------|
-| **标准 Docker** | 生产环境推荐 | PostgreSQL | Redis |
-| **SQLite 轻量** | 单机/测试环境 | SQLite | 内存 |
-| **本地源码** | 开发调试 | 可选 | 可选 |
+| 模式 | Compose 文件 | 适用场景 | 数据库 | 缓存 | 默认绑定 |
+|------|--------------|----------|--------|------|----------|
+| **标准 Docker 镜像** | `docker-compose.yml` | 生产环境推荐 | PostgreSQL 18 | Redis 7 | `0.0.0.0` |
+| **SQLite 轻量单容器** | `docker-compose.sqlite.yml` | 单机 / 测试环境 | SQLite | 内存 | `127.0.0.1` |
+| **本地源码构建** | `docker-compose.local.yml` / `docker-compose.sqlite.local.yml` | 本地代码验证 | PostgreSQL / SQLite | Redis / 内存 | `0.0.0.0` / `127.0.0.1` |
+| **本地源码运行** | — | 前后端开发调试 | 可选 | 可选 | `0.0.0.0` |
 
 ---
 
 ## 快速开始
 
-### 1. 标准模式（推荐）
+### 1. 一键交互部署（推荐）
+
+`deploy.sh` 提供 6 步交互式向导（依次确认端口、监听地址 `BIND_HOST`、数据库形态、密钥、构建方式与确认信息），自动生成 `.env` 并启动容器。已有 `.env` 时会自动读取原配置作为默认值。
+
+```bash
+# 未克隆仓库时直接拉起
+bash <(curl -sSL https://raw.githubusercontent.com/james-6-23/codex2api/main/deploy.sh)
+```
+
+或先克隆仓库再运行：
+
+```bash
+git clone https://github.com/james-6-23/codex2api.git
+cd codex2api
+bash deploy.sh
+```
+
+### 2. 标准模式（PostgreSQL + Redis）
 
 ```bash
 # 克隆仓库
@@ -46,13 +65,15 @@ docker compose up -d
 docker compose logs -f codex2api
 ```
 
-### 2. SQLite 轻量模式
+### 3. SQLite 轻量模式
 
 ```bash
 cp .env.sqlite.example .env
 docker compose -f docker-compose.sqlite.yml pull
 docker compose -f docker-compose.sqlite.yml up -d
 ```
+
+> SQLite compose 默认绑定 `127.0.0.1`（仅本机访问）。如需对外暴露，请在 `.env` 中设置 `BIND_HOST=0.0.0.0`。
 
 ---
 
@@ -65,16 +86,17 @@ docker compose -f docker-compose.sqlite.yml up -d
 ```yaml
 services:
   codex2api:    # 主应用服务
-  postgres:     # PostgreSQL 数据库
-  redis:        # Redis 缓存
+  postgres:     # PostgreSQL 18 数据库
+  redis:        # Redis 7 缓存
 ```
 
 **数据持久化:**
 
-| 卷名 | 用途 |
-|------|------|
-| codex2api_pgdata | PostgreSQL 数据 |
-| codex2api_redisdata | Redis 数据 |
+| 卷名 | 挂载路径 | 用途 |
+|------|----------|------|
+| `codex2api_pgdata` | `/var/lib/postgresql/data` | PostgreSQL 数据 |
+| `codex2api_redisdata` | `/data` (redis) | Redis AOF 持久化数据 |
+| `codex2api_image-assets` | `/data` (codex2api) | 生图工作台图库（`/data/images`）与背景图（`/data/backgrounds`） |
 
 **完整部署流程:**
 
@@ -333,8 +355,11 @@ REDIS_ADDR=rediss://default:your-redis-password@your-redis-host:6379/0
 **可选配置:**
 
 ```bash
-# 快速调度器
-FAST_SCHEDULER_ENABLED=true
+# 宿主机端口绑定地址（配合反代部署时推荐 127.0.0.1）
+BIND_HOST=127.0.0.1
+
+# 调度引擎：legacy / shadow / indexed（推荐灰度顺序 legacy -> shadow -> indexed）
+CODEX_SCHEDULER_ENGINE=indexed
 
 # 实验性：Codex Multi-Agent v2 第三方子 Agent 明文兼容（默认关闭）
 # CODEX_MULTI_AGENT_V2_COMPAT=false
@@ -399,11 +424,9 @@ server {
 }
 ```
 
-### 4. Docker Compose 生产配置
+### 4. Docker Compose 生产配置参考
 
 ```yaml
-version: '3.8'
-
 services:
   codex2api:
     image: ghcr.io/james-6-23/codex2api:latest
@@ -412,7 +435,10 @@ services:
     env_file:
       - .env
     ports:
-      - "127.0.0.1:8080:8080"  # 仅本地监听，通过 nginx 暴露
+      - "${BIND_HOST:-127.0.0.1}:${CODEX_PORT:-8080}:${CODEX_PORT:-8080}"  # 默认仅本机监听，通过 Nginx/Caddy 暴露
+    volumes:
+      - image-assets:/data
+      - ./logs:/app/logs
     depends_on:
       postgres:
         condition: service_healthy
@@ -427,13 +453,14 @@ services:
         max-file: "3"
 
   postgres:
-    image: postgres:15-alpine
+    image: postgres:18-alpine
     container_name: codex2api-postgres
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${DATABASE_USER}
       POSTGRES_PASSWORD: ${DATABASE_PASSWORD}
       POSTGRES_DB: ${DATABASE_NAME}
+      PGDATA: /var/lib/postgresql/data
     volumes:
       - pgdata:/var/lib/postgresql/data
     networks:
@@ -448,13 +475,13 @@ services:
     image: redis:7-alpine
     container_name: codex2api-redis
     restart: unless-stopped
-    command: redis-server --requirepass ${REDIS_PASSWORD}
+    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD}
     volumes:
       - redisdata:/data
     networks:
       - codex2api
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -462,6 +489,7 @@ services:
 volumes:
   pgdata:
   redisdata:
+  image-assets:
 
 networks:
   codex2api:
@@ -517,6 +545,10 @@ cp /path/to/codex2api.db /path/to/codex2api.db.backup_$(date +%Y%m%d_%H%M%S)
 docker compose -f docker-compose.sqlite.yml pull
 docker compose -f docker-compose.sqlite.yml up -d
 ```
+
+### 大型用量表的索引升级
+
+PostgreSQL 的网关/上游请求 ID 索引与账号代际索引在启动后的后台使用 `CREATE INDEX CONCURRENTLY` 构建，避免在启动迁移事务中扫描大表并阻塞写入。多实例通过数据库 advisory lock 协调构建；中断遗留的 `INVALID` 索引会在线清理后重建。构建失败只影响相关查询性能，服务继续运行并在下次启动重试；日志可查看构建结果。
 
 ---
 
@@ -597,16 +629,9 @@ docker compose -f docker-compose.sqlite.yml start
 
 | 部署模式 | 容器名 | 数据卷 |
 |----------|--------|--------|
-| 标准镜像 | codex2api | codex2api_pgdata, codex2api_redisdata |
-| 标准本地 | codex2api-local | codex2api-local_pgdata, codex2api-local_redisdata |
-| SQLite 镜像 | codex2api-sqlite | codex2api-sqlite_sqlite-data |
-| SQLite 本地 | codex2api-sqlite-local | codex2api-sqlite-local_sqlite-data-local |
+| 标准镜像 | `codex2api` | `codex2api_pgdata`, `codex2api_redisdata`, `codex2api_image-assets` |
+| 标准本地 | `codex2api-local` | `codex2api-local_pgdata`, `codex2api-local_redisdata`, `codex2api-local_image-assets` |
+| SQLite 镜像 | `codex2api-sqlite` | `codex2api-sqlite_sqlite-data` |
+| SQLite 本地 | `codex2api-sqlite-local` | `codex2api-sqlite-local_sqlite-data-local` |
 
-**注意:** 不同模式的数据卷相互隔离，切换 compose 文件后看到空数据是正常现象。
-
-### 大型用量表的索引升级
-
-PostgreSQL 的网关/上游请求 ID 索引与账号代际索引在启动后的后台使用
-`CREATE INDEX CONCURRENTLY` 构建，避免在启动迁移事务中扫描大表并阻塞写入。
-多实例通过数据库 advisory lock 协调构建；中断遗留的 INVALID 索引会在线清理后重建。
-构建失败只影响相关查询性能，服务继续运行并在下次启动重试；日志可查看构建结果。
+> 不同模式的数据卷相互隔离，切换 compose 文件后看到空数据属于正常隔离行为，原数据卷不会被自动删除。

@@ -78,23 +78,22 @@ docker compose -f docker-compose.local.yml up -d --build
 
 我们遵循标准的 Go 代码规范：
 
-1. **使用 gofmt 格式化代码**
+1. **使用 `gofmt` 格式化代码**
 
 ```bash
 gofmt -w .
 ```
 
-2. **使用 golint 检查**
-
-```bash
-go install golang.org/x/lint/golint@latest
-golint ./...
-```
-
-3. **使用 go vet 静态分析**
+2. **使用 `go vet` 静态分析**
 
 ```bash
 go vet ./...
+```
+
+3. **运行测试验证**
+
+```bash
+go test ./...
 ```
 
 4. **代码风格要求**
@@ -155,21 +154,25 @@ npm run test:svg
 
 ### 项目结构规范
 
-```
+```text
 codex2api/
-├── admin/          # 管理后台 API 处理器
-├── auth/           # 账号池和调度逻辑
-├── cache/          # 缓存抽象层
-├── config/         # 配置加载
-├── database/       # 数据库访问层
-├── proxy/          # 代理转发和翻译
-├── frontend/       # React 前端
-│   ├── src/
-│   │   ├── components/  # UI 组件
-│   │   ├── pages/       # 页面组件
-│   │   └── locales/     # 国际化
-├── docs/           # 文档
-└── main.go         # 入口文件
+├── admin/          # 管理后台 REST API 处理器
+├── api/            # 公共中间件、错误模型与请求校验
+├── auth/           # 多渠道账号池、调度器与代理池
+├── cache/          # Redis 与内存缓存抽象层
+├── config/         # 环境变量配置加载
+├── database/       # PostgreSQL / SQLite 数据库访问层与迁移
+├── internal/       # 内部公共工具与版本元数据
+├── proxy/          # 代理转发、协议桥接与流式处理
+├── security/       # Prompt 过滤、审计日志与敏感信息脱敏
+├── frontend/       # React 19 + Vite 8 管理后台
+│   └── src/
+│       ├── components/  # UI 组件
+│       ├── pages/       # 页面组件
+│       └── locales/     # 中英文国际化
+├── docs/           # 项目文档
+├── deploy.sh       # 一键交互部署脚本
+└── main.go         # 服务入口文件
 ```
 
 ---
@@ -335,18 +338,21 @@ func TestCalculateScore(t *testing.T) {
 }
 ```
 
-### 集成测试
+### 本地完整容器验证
+
+涉及跨模块、构建或启动流程改动时，可使用本地源码构建模板进行完整容器验证：
 
 ```bash
-# 启动测试环境
-docker compose -f docker-compose.test.yml up -d
+# 轻量验证（SQLite + 内存缓存）
+cp .env.sqlite.example .env
+docker compose -f docker-compose.sqlite.local.yml up -d --build
 
-# 运行集成测试
-go test -tags=integration ./...
-
-# 清理
-docker compose -f docker-compose.test.yml down
+# 标准验证（PostgreSQL + Redis）
+cp .env.example .env
+docker compose -f docker-compose.local.yml up -d --build
 ```
+
+> 注意：`docker compose down` 默认保留命名卷；除非明确需要清理测试数据，不要执行 `docker compose down -v`。
 
 ---
 
@@ -384,26 +390,21 @@ docker compose -f docker-compose.test.yml down
 
 ### 版本号规范
 
-使用 [Semantic Versioning](https://semver.org/):
+本项目采用**顺序递增的发布编号**（不按 SemVer 语义判断变更级别）：
 
-- `MAJOR.MINOR.PATCH`
-- MAJOR: 不兼容的 API 变更
-- MINOR: 向下兼容的功能添加
-- PATCH: 向下兼容的问题修复
+- 每个 minor 周期从 `.0` 开始，补丁位按 `.1`、`.2` … `.9` 顺序递增（例如 `v2.6.6 → v2.6.7`）。
+- 补丁位到达 `.9` 后，minor 位加 `1`、补丁位归零（例如 `v2.6.9 → v2.7.0`）。
 
 ### 发布步骤
 
-1. 更新版本号
-2. 更新 CHANGELOG.md
-3. 创建 Git Tag
-4. 构建并推送镜像
+1. 在 `CHANGELOG.md` 顶部补充新版本变更记录并推送至 `main`
+2. 在该 Changelog 提交上打轻量 Tag 并推送至远端
+3. 等待 GitHub Actions 自动完成多平台产物构建（`release.yml`）与 GHCR 多架构镜像推送（`docker-image.yml`）
+4. 校验 GitHub Release 附件并更新中文 Release Notes
 
 ```bash
-# 创建发布
-git tag -a v1.0.0 -m "Release version 1.0.0"
-git push origin v1.0.0
-
-# CI 会自动构建并推送镜像
+git tag vX.Y.Z
+git push origin vX.Y.Z
 ```
 
 ---
