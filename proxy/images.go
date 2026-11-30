@@ -1303,7 +1303,7 @@ func (h *Handler) ImagesGenerations(c *gin.Context) {
 	tool = setDefaultImageToolSize(tool, defaultSize)
 
 	responsesBody := buildImagesResponsesRequest(promptForRequest, nil, tool)
-	h.forwardImagesRequest(c, "/v1/images/generations", imageModel, requestModel, logEffectiveModel, responsesBody, responseFormat, "image_generation", stream)
+	h.forwardImagesRequest(c, "/v1/images/generations", imageModel, requestModel, logEffectiveModel, responsesBody, gjson.GetBytes(rawBody, "upscale_fit").String(), responseFormat, "image_generation", stream)
 }
 
 func (h *Handler) ImagesEdits(c *gin.Context) {
@@ -1427,7 +1427,7 @@ func (h *Handler) imagesEditsFromMultipart(c *gin.Context) {
 	}
 	tool := buildImagesEditToolFromForm(c, imageModel, maskDataURL)
 	responsesBody := buildImagesResponsesRequest(promptForRequest, images, tool)
-	h.forwardImagesRequest(c, "/v1/images/edits", imageModel, requestModel, logEffectiveModel, responsesBody, responseFormat, "image_edit", stream)
+	h.forwardImagesRequest(c, "/v1/images/edits", imageModel, requestModel, logEffectiveModel, responsesBody, c.PostForm("upscale_fit"), responseFormat, "image_edit", stream)
 }
 
 // captureSignedMultipartIngress preserves the exact wire body for NewAPI HMAC
@@ -1583,7 +1583,7 @@ func (h *Handler) imagesEditsFromJSON(c *gin.Context) {
 	tool = setDefaultImageToolSize(tool, defaultSize)
 
 	responsesBody := buildImagesResponsesRequest(promptForRequest, images, tool)
-	h.forwardImagesRequest(c, "/v1/images/edits", imageModel, requestModel, logEffectiveModel, responsesBody, responseFormat, "image_edit", stream)
+	h.forwardImagesRequest(c, "/v1/images/edits", imageModel, requestModel, logEffectiveModel, responsesBody, gjson.GetBytes(rawBody, "upscale_fit").String(), responseFormat, "image_edit", stream)
 }
 
 // buildImagesResponsesRequest builds the shared Images envelope, leaving reasoning
@@ -1656,7 +1656,7 @@ func (h *Handler) nextImageAccount(c *gin.Context, apiKeyID int64, exclude map[i
 }
 
 // forwardImagesRequest 执行 Images 请求的账号调度、上游重试、响应聚合和下游输出。
-func (h *Handler) forwardImagesRequest(c *gin.Context, inboundEndpoint, requestModel, logModel, logEffectiveModel string, responsesBody []byte, responseFormat, streamPrefix string, stream bool) {
+func (h *Handler) forwardImagesRequest(c *gin.Context, inboundEndpoint, requestModel, logModel, logEffectiveModel string, responsesBody []byte, upscaleFit, responseFormat, streamPrefix string, stream bool) {
 	if strings.TrimSpace(logModel) == "" {
 		logModel = requestModel
 	}
@@ -1701,6 +1701,9 @@ func (h *Handler) forwardImagesRequest(c *gin.Context, inboundEndpoint, requestM
 		urlFor = persister.buildURL
 	}
 	upscalePlan := imageUpscalePlanForRequest(requestModel, responsesBody)
+	if upscalePlan.RequestedSize != "" {
+		upscalePlan.Fit = imageproc.NormalizeResizeFit(upscaleFit, true)
+	}
 
 	var replay *os.File
 	if pipeline := pipelineFromContext(c.Request.Context()); pipeline != nil {
@@ -2403,6 +2406,7 @@ const imageUpscaleTimeout = 3 * time.Minute
 type imageUpscalePlan struct {
 	Scale         string
 	RequestedSize string
+	Fit           string
 }
 
 func (p imageUpscalePlan) enabled() bool {
@@ -2440,7 +2444,7 @@ func applyImageUpscalePlan(ctx context.Context, plan imageUpscalePlan, results [
 			continue
 		}
 		upscaleCtx, cancel := context.WithTimeout(ctx, imageUpscaleTimeout)
-		upscaled, err := imageupscale.EnsureSize(upscaleCtx, data, plan.Scale, plan.RequestedSize)
+		upscaled, err := imageupscale.EnsureSizeWithFit(upscaleCtx, data, plan.Scale, plan.RequestedSize, plan.Fit)
 		cancel()
 		if err != nil {
 			log.Printf("images 超分失败,按上游基础分辨率返回 (scale=%s size=%s backend=%s): %v",
