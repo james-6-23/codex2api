@@ -13066,6 +13066,102 @@ type migrateReq struct {
 	AdminKey string `json:"admin_key"`
 }
 
+func parseMigrateRemoteURL(raw string) (*url.URL, error) {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || parsed == nil || parsed.Host == "" {
+		return nil, fmt.Errorf("url 必须是完整的 https 地址")
+	}
+	switch strings.ToLower(parsed.Scheme) {
+	case "https":
+		return parsed, nil
+	case "http":
+		if isMigrateLoopbackHost(parsed.Hostname()) {
+			return parsed, nil
+		}
+		return nil, fmt.Errorf("明文 http 仅允许用于本机回环地址")
+	default:
+		return nil, fmt.Errorf("url 必须是完整的 https 地址")
+	}
+}
+
+func isMigrateLoopbackHost(host string) bool {
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return false
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+func migrateURLPort(u *url.URL) string {
+	if u == nil {
+		return ""
+	}
+	if port := u.Port(); port != "" {
+		return port
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http":
+		return "80"
+	case "https":
+		return "443"
+	default:
+		return ""
+	}
+}
+
+func sameMigrateOrigin(a, b *url.URL) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	return strings.EqualFold(a.Scheme, b.Scheme) &&
+		strings.EqualFold(a.Hostname(), b.Hostname()) &&
+		migrateURLPort(a) == migrateURLPort(b)
+}
+
+func validateMigrateRedirectURL(next, original *url.URL) error {
+	if next == nil || original == nil {
+		return fmt.Errorf("拒绝无效重定向")
+	}
+	if strings.EqualFold(original.Scheme, "https") && strings.EqualFold(next.Scheme, "http") {
+		return fmt.Errorf("拒绝将 https 重定向到 http")
+	}
+	if !sameMigrateOrigin(original, next) {
+		return fmt.Errorf("拒绝跨源重定向")
+	}
+	if strings.EqualFold(next.Scheme, "http") && !isMigrateLoopbackHost(next.Hostname()) {
+		return fmt.Errorf("明文 http 仅允许用于本机回环地址")
+	}
+	scheme := strings.ToLower(next.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return fmt.Errorf("拒绝无效重定向")
+	}
+	return nil
+}
+
+func migrateAccountsCheckRedirect(req *http.Request, via []*http.Request) error {
+	if req == nil || req.URL == nil {
+		return fmt.Errorf("拒绝无效重定向")
+	}
+	if len(via) == 0 || via[0] == nil || via[0].URL == nil {
+		return fmt.Errorf("拒绝无效重定向")
+	}
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	return validateMigrateRedirectURL(req.URL, via[0].URL)
+}
+
+func newMigrateAccountsClient() *http.Client {
+	return &http.Client{
+		Timeout:       60 * time.Second,
+		CheckRedirect: migrateAccountsCheckRedirect,
+	}
+}
+
 // MigrateAccounts 从远程 codex2api 实例迁移健康账号（SSE 流式进度）
 func (h *Handler) MigrateAccounts(c *gin.Context) {
 	if !h.hasConfiguredAdminSecret(c.Request.Context()) {
@@ -13082,9 +13178,9 @@ func (h *Handler) MigrateAccounts(c *gin.Context) {
 		writeError(c, http.StatusBadRequest, "url 和 admin_key 是必填字段")
 		return
 	}
-	parsedURL, err := url.Parse(strings.TrimSpace(req.URL))
-	if err != nil || parsedURL.Host == "" || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") {
-		writeError(c, http.StatusBadRequest, "url 必须是完整的 http/https 地址")
+	parsedURL, err := parseMigrateRemoteURL(req.URL)
+	if err != nil {
+		writeError(c, http.StatusBadRequest, err.Error())
 		return
 	}
 
@@ -13101,7 +13197,7 @@ func (h *Handler) MigrateAccounts(c *gin.Context) {
 	}
 	httpReq.Header.Set("X-Admin-Key", req.AdminKey)
 
-	resp, err := (&http.Client{Timeout: 60 * time.Second}).Do(httpReq)
+	resp, err := newMigrateAccountsClient().Do(httpReq)
 	if err != nil {
 		writeError(c, http.StatusBadGateway, "连接远程实例失败: "+err.Error())
 		return
