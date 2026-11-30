@@ -576,6 +576,11 @@ paths:
                 model:
                   type: string
                   example: gpt-image-2
+                upscale_fit:
+                  type: string
+                  enum: [pad, cover]
+                  default: pad
+                  description: Gateway resize policy for 2K/4K aliases with a target canvas.
                 prompt:
                   type: string
                 size:
@@ -631,6 +636,11 @@ paths:
                 model:
                   type: string
                   example: gpt-image-2
+                upscale_fit:
+                  type: string
+                  enum: [pad, cover]
+                  default: pad
+                  description: Gateway resize policy for 2K/4K aliases with a target canvas.
                 prompt:
                   type: string
                 images:
@@ -661,6 +671,11 @@ paths:
                 model:
                   type: string
                   example: gpt-image-2
+                upscale_fit:
+                  type: string
+                  enum: [pad, cover]
+                  default: pad
+                  description: Gateway resize policy for 2K/4K aliases with a target canvas.
                 prompt:
                   type: string
                 image:

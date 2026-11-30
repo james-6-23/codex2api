@@ -141,6 +141,25 @@ func TestCollectImagesResponsePadsMismatchedSourceToExactCustomSize(t *testing.T
 	}
 }
 
+func TestImageUpscaleFitControlsTransparentEdges(t *testing.T) {
+	source := sizedPNGBase64(t, 4, 4)
+	for _, tc := range []struct {
+		fit       string
+		wantAlpha uint32
+	}{{"", 0}, {"pad", 0}, {"cover", 0xffff}} {
+		plan := imageUpscalePlan{Scale: "4k", RequestedSize: "12x6", Fit: tc.fit}
+		results := applyImageUpscalePlan(context.Background(), plan, []imageCallResult{{Result: source}})
+		img, err := png.Decode(base64.NewDecoder(base64.StdEncoding, strings.NewReader(results[0].Result)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, _, alpha := img.At(0, 3).RGBA()
+		if img.Bounds() != image.Rect(0, 0, 12, 6) || alpha != tc.wantAlpha {
+			t.Errorf("fit %q: bounds %v, left edge alpha %d, want %d", tc.fit, img.Bounds(), alpha, tc.wantAlpha)
+		}
+	}
+}
+
 // 上游已达标时不重编码,原始字节原样返回。
 func TestApplyImageUpscalePlanSkipsWhenAlreadyAtTarget(t *testing.T) {
 	b64 := sizedPNGBase64(t, 2048, 2048)
