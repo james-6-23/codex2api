@@ -31,6 +31,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"golang.org/x/net/idna"
+
 	"github.com/codex2api/auth"
 	"github.com/codex2api/cache"
 	"github.com/codex2api/database"
@@ -13113,12 +13115,48 @@ func migrateURLPort(u *url.URL) string {
 	}
 }
 
+func isPureASCIIHost(host string) bool {
+	for i := 0; i < len(host); i++ {
+		if host[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
+}
+
+func migrateHostASCII(host string) (string, bool) {
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return "", false
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.String(), true
+	}
+	if isPureASCIIHost(host) {
+		return host, true
+	}
+	ascii, err := idna.Lookup.ToASCII(host)
+	if err != nil || ascii == "" {
+		return "", false
+	}
+	return ascii, true
+}
+
+func sameMigrateHost(a, b string) bool {
+	left, okLeft := migrateHostASCII(a)
+	right, okRight := migrateHostASCII(b)
+	if !okLeft || !okRight {
+		return false
+	}
+	return strings.EqualFold(left, right)
+}
+
 func sameMigrateOrigin(a, b *url.URL) bool {
 	if a == nil || b == nil {
 		return false
 	}
 	return strings.EqualFold(a.Scheme, b.Scheme) &&
-		strings.EqualFold(a.Hostname(), b.Hostname()) &&
+		sameMigrateHost(a.Hostname(), b.Hostname()) &&
 		migrateURLPort(a) == migrateURLPort(b)
 }
 
