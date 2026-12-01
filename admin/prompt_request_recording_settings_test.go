@@ -210,3 +210,83 @@ func TestPromptRequestRecordingSettingsApplyWithoutRestart(t *testing.T) {
 		t.Fatalf("downgrading hid historical request: %s", raw)
 	}
 }
+
+func TestPromptRequestRecordingSettingsUseReplicaScope(t *testing.T) {
+	for _, tc := range []struct{ local, saved string }{{"events", "full"}, {"full", "events"}} {
+		t.Run(tc.local+"_saved_"+tc.saved, func(t *testing.T) {
+			b, db := newTestAdminHandlerFixture(t)
+			previous := proxy.CurrentRuntimeSettings()
+			t.Cleanup(func() { proxy.ApplyRuntimeSettings(previous) })
+			settings := func(h *Handler, method string, fields map[string]any) map[string]any {
+				t.Helper()
+				w := invokeAdminSettingsEndpoint(t, h, method, fields)
+				var result map[string]any
+				if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &result) != nil {
+					t.Fatalf("%s settings: %d %s", method, w.Code, w.Body)
+				}
+				return result
+			}
+			setScope := func(h *Handler, scope string) {
+				t.Helper()
+				settings(h, http.MethodPut, map[string]any{"prompt_filter_enabled": true, "prompt_filter_advanced_config": fmt.Sprintf(`{"record_scope":%q}`, scope)})
+			}
+			setScope(b, tc.local)
+			saved, err := db.GetSystemSettings(t.Context())
+			if err != nil || saved == nil {
+				t.Fatalf("load shared settings: %v", err)
+			}
+			storeA := auth.NewStore(db, b.cache, saved)
+			t.Cleanup(storeA.Stop)
+			a := NewHandler(storeA, db, b.cache, proxy.NewRateLimiter(saved.GlobalRPM), "admin-secret")
+			setScope(a, tc.saved)
+			put := settings(b, http.MethodPut, map[string]any{"site_name": "replica test"})
+			get := settings(b, http.MethodGet, nil)
+			var advanced struct {
+				RecordScope string `json:"record_scope"`
+			}
+			if raw, ok := get["prompt_filter_advanced_config"].(string); !ok || json.Unmarshal([]byte(raw), &advanced) != nil || advanced.RecordScope != tc.saved {
+				t.Fatalf("saved scope after unrelated PUT: %q, want %q", advanced.RecordScope, tc.saved)
+			}
+
+			recording := tc.local == "full"
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+			c.Request = httptest.NewRequest(http.MethodGet, "/api/admin/prompt-filter/requests", nil)
+			b.ListPromptRequests(c)
+			var history map[string]any
+			if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &history) != nil || history["record_scope"] != tc.local || history["enabled"] != recording || history["inspection_enabled"] != true {
+				t.Fatalf("history: %d %s", w.Code, w.Body)
+			}
+
+			const body = `{"model":"fixture","input":"replica prompt"}`
+			model := proxy.NewHandler(b.store, db, &config.Config{}, nil)
+			router := gin.New()
+			router.POST("/v1/responses", security.RequestSizeLimiter(1<<20), model.RecordModelRequest, func(c *gin.Context) {
+				c.Data(http.StatusOK, "application/json", []byte(`{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"replica reply"}]}]}`))
+			})
+			req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			w = httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			rows, err := db.ListPromptRequests(t.Context(), 0, 10)
+			if w.Code != http.StatusOK || err != nil || (!recording && len(rows) != 0) || (recording && len(rows) != 1) {
+				t.Fatalf("model status=%d rows=%d recording=%t err=%v", w.Code, len(rows), recording, err)
+			}
+			if recording {
+				record, err := db.GetPromptRequest(t.Context(), rows[0].ID)
+				if err != nil || string(record.Body) != body {
+					t.Fatalf("unexpected request body for %d: %v", rows[0].ID, err)
+				}
+				reply, err := db.GetPromptRequestResponse(t.Context(), rows[0].ID)
+				if err != nil || reply == nil || reply.Text != "replica reply" {
+					t.Fatalf("unexpected response body for %d: %v", rows[0].ID, err)
+				}
+			}
+			for method, response := range map[string]map[string]any{"PUT": put, "GET": get} {
+				if response["prompt_filter_enabled"] != true || response["prompt_filter_record_scope"] != tc.local || response["prompt_request_recording_enabled"] != recording {
+					t.Errorf("%s: enabled=%v scope=%v recording=%v, want true/%s/%t", method, response["prompt_filter_enabled"], response["prompt_filter_record_scope"], response["prompt_request_recording_enabled"], tc.local, recording)
+				}
+			}
+		})
+	}
+}
