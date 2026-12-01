@@ -3644,15 +3644,57 @@ const (
 // 稳定错误码 ErrorCodeUpstreamStreamBreak，下游网关/客户端可据此自动重试。
 const upstreamStreamBreakMessage = "Upstream stream ended prematurely; safe to retry (status 502)"
 
+// responsesStreamBreakIdentity holds client-facing metadata from one Responses attempt.
+type responsesStreamBreakIdentity struct {
+	id    string
+	model string
+}
+
+func (i *responsesStreamBreakIdentity) observeRelayFrame(eventType string, data []byte, event gjson.Result) {
+	if !isPreContentLifecycleEvent(eventType) && eventType != "response.queued" {
+		return
+	}
+	// The relay drops the event name and emits just one data: prefix.
+	if kind := event.Get("type"); kind.Type != gjson.String || strings.TrimSpace(kind.Str) != eventType {
+		return
+	}
+	if bytes.IndexAny(bytes.TrimRight(data, " \t\r\n"), "\r\n") >= 0 || !gjson.ValidBytes(data) {
+		return
+	}
+	response := event.Get("response")
+	if object := response.Get("object"); object.Exists() && object.String() != "response" {
+		return
+	}
+	if id := response.Get("id"); id.Type == gjson.String && strings.TrimSpace(id.Str) != "" {
+		if i.id != "" && i.id != id.Str {
+			return
+		}
+		i.id = id.Str
+	}
+	if model := response.Get("model"); i.model == "" && model.Type == gjson.String && strings.TrimSpace(model.Str) != "" {
+		i.model = model.Str
+	}
+}
+
 // writeResponsesStreamBreakEvent 在已写出正文的 Responses SSE 流上合成
 // response.failed 终止事件。首包后断流无法整段静默重试，又不能让 SSE 静默
 // EOF——下游会把截断响应当正常 200 收尾，既无从感知失败也无从重试
 // (issue #473)。不发 response.completed，避免截断响应被当成功计费。
 func writeResponsesStreamBreakEvent(w *streamFlushWriter) error {
+	return writeResponsesStreamBreakEventWithIdentity(w, responsesStreamBreakIdentity{})
+}
+
+func writeResponsesStreamBreakEventWithIdentity(w *streamFlushWriter, identity responsesStreamBreakIdentity) error {
 	payload := []byte(fmt.Sprintf(
 		`{"type":"response.failed","response":{"created_at":%d,"status":"failed","error":{"code":"%s","message":"%s"}}}`,
 		time.Now().Unix(), ErrorCodeUpstreamStreamBreak, upstreamStreamBreakMessage,
 	))
+	if identity.id != "" {
+		payload = jsonbody.SetString(payload, "response.id", identity.id)
+	}
+	if identity.model != "" {
+		payload = jsonbody.SetString(payload, "response.model", identity.model)
+	}
 	if err := w.WriteSSEData(payload); err != nil {
 		return err
 	}
@@ -5048,6 +5090,10 @@ func (h *Handler) Responses(c *gin.Context) {
 				streamWriter.diag = streamDiag
 				clientGone := false
 				var pendingFirstTokenEvents bytes.Buffer
+				// A private retry replay can count writes that never reach the client.
+				trackStreamIdentity := streamAttempt == nil && account.IsOpenAIResponsesAPI() && !useWebsocket
+				var streamBreakIdentity responsesStreamBreakIdentity
+				var queuedSSEBytes, idAt, modelAt int64
 				emptyIncomplete := &emptyIncompleteTracker{}
 				readErr = readSSEStreamWithContinuousRetryKeepalive(readCtx, resp.Body, func(sseEvent string, data []byte) bool {
 					// [OutputGuard 前置检查] 必须早于 provenance/usage 记录、事件重写、
@@ -5150,7 +5196,21 @@ func (h *Handler) Responses(c *gin.Context) {
 						// 首包前静默换号分支。必须写出时改写降载码为客户端可重试码。
 						shouldDefer := shouldDeferPreContentSSEEvent(eventType, contentTokenSeen, gotTerminal, preflightPassthrough) ||
 							(!contentTokenSeen && !visibleBody && !gotTerminal && isRetryableUpstreamErrorFrame(eventType, data, continuousRetryPolicy))
-						wrote, err := writeDeferredSSEData(streamWriter, &pendingFirstTokenEvents, sanitizeCapacityShedEventForClient(eventType, data), shouldDefer)
+						data = sanitizeCapacityShedEventForClient(eventType, data)
+						if trackStreamIdentity {
+							// Count framed bytes in writer order, including deferred or filtered bytes.
+							queuedSSEBytes += int64(len(sseDataPrefix) + len(data) + len(sseDataSuffix))
+							if idAt == 0 || modelAt == 0 {
+								streamBreakIdentity.observeRelayFrame(eventType, data, parsed)
+								if idAt == 0 && streamBreakIdentity.id != "" {
+									idAt = queuedSSEBytes
+								}
+								if modelAt == 0 && streamBreakIdentity.model != "" {
+									modelAt = queuedSSEBytes
+								}
+							}
+						}
+						wrote, err := writeDeferredSSEData(streamWriter, &pendingFirstTokenEvents, data, shouldDefer)
 						if err != nil {
 							writeErr = err
 							clientGone = true
@@ -5168,7 +5228,14 @@ func (h *Handler) Responses(c *gin.Context) {
 				// 已写正文后的上游断流：合成 response.failed 终态（code=
 				// upstream_stream_break），避免下游收到静默 EOF 的"假 200"(issue #473)。
 				if shouldWriteStreamBreakEvent(gotTerminal, wroteAnyBody, c.Request.Context().Err(), writeErr) {
-					if err := writeResponsesStreamBreakEvent(streamWriter); err != nil {
+					delivered := streamWriter.deliveredBytes()
+					if idAt > delivered {
+						streamBreakIdentity.id = ""
+					}
+					if modelAt > delivered {
+						streamBreakIdentity.model = ""
+					}
+					if err := writeResponsesStreamBreakEventWithIdentity(streamWriter, streamBreakIdentity); err != nil {
 						log.Printf("写入合成 response.failed 断流事件失败 (OpenAI Responses relay): %v", err)
 					}
 				}
