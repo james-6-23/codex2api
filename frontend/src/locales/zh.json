@@ -1789,6 +1789,8 @@
     "allowedAPIKeysPlaceholder": "选择允许调用的 Token",
     "allowedAPIKeysNoOptions": "暂无 API Key",
     "allowedAPIKeysNoOptionsHint": "当前未创建 API Key，因此该账号默认允许全部调用。",
+    "allowedAPIKeysUnavailable": "尚未读取到 API Key 列表，暂时无法更改白名单。",
+    "allowedAPIKeysClearConfirm": "将清空此账号的白名单，允许所有 API Key 调用该账号（仍受其他访问规则限制）。确认保存？",
     "tagsLabel": "标签",
     "tagsHint": "为账号添加可搜索的自由文本标签。",
     "tagsPlaceholder": "输入标签后按 Enter",
