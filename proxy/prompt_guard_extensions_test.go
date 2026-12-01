@@ -679,6 +679,7 @@ func setPromptExtensionBreakerOpen(t *testing.T, handler *Handler, key string) {
 
 func promptSessionTestConfig() promptfilter.Config {
 	cfg := promptGuardExtensionTestConfig()
+	cfg.Advanced.RecordScope = "full"
 	cfg.Advanced.NewAPI.Enabled = true
 	cfg.Advanced.NewAPI.MaxClockSkewSeconds = 300
 	cfg.Advanced.Session.Enabled = true
@@ -692,6 +693,7 @@ func promptSessionTestConfig() promptfilter.Config {
 
 func promptAttachmentTestConfig(baseURL string) promptfilter.Config {
 	cfg := promptGuardExtensionTestConfig()
+	cfg.Advanced.RecordScope = "full"
 	cfg.Advanced.Attachment.Enabled = true
 	cfg.Advanced.Attachment.BaseURL = baseURL
 	cfg.Advanced.Attachment.AllowRemoteURLs = false

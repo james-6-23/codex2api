@@ -273,6 +273,35 @@ func TestAdvancedConfigDocumentRejectsInvalidJSON(t *testing.T) {
 	}
 }
 
+func TestAdvancedConfigDocumentRecordingScopeCompatibility(t *testing.T) {
+	for _, raw := range []string{
+		`{"request_recording_enabled":true}`,
+		`{"Request_Recording_Enabled":{"enabled":true}}`,
+		`{"record_scope":"FULL","request_recording_enabled":true}`,
+		`{"record_scope":true}`,
+		`{"Record_Scope":"full"}`,
+	} {
+		document, err := ParseAdvancedConfigDocument(raw)
+		if err != nil {
+			t.Fatalf("parse %s: %v", raw, err)
+		}
+		cfg := Config{Enabled: true, Advanced: document.Effective}
+		if cfg.RecordScope() != RecordScopeEvents || cfg.RecordsRequests() {
+			t.Fatalf("parse %s: unexpected recording scope %q", raw, cfg.RecordScope())
+		}
+		if strings.Contains(strings.ToLower(document.Raw), "request_recording_enabled") {
+			t.Fatalf("retired recording field survived round trip: %s", document.Raw)
+		}
+	}
+	if got := (Config{}).RecordScope(); got != RecordScopeEvents {
+		t.Fatalf("zero config scope=%q, want events", got)
+	}
+	reset, err := MergeAdvancedConfigDocument(`{"record_scope":"full","guard":{"mode":"warn"}}`, `{"record_scope":null}`)
+	if err != nil || reset.Effective.RecordScope != RecordScopeEvents || reset.Effective.Guard.Mode != GuardModeWarn {
+		t.Fatalf("reset recording scope: scope=%q guard=%q err=%v", reset.Effective.RecordScope, reset.Effective.Guard.Mode, err)
+	}
+}
+
 func decodeDocumentObject(t *testing.T, raw string) map[string]json.RawMessage {
 	t.Helper()
 	var object map[string]json.RawMessage

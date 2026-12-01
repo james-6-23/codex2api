@@ -249,7 +249,7 @@ func TestPromptGuardApprovalReviewModelsTrustConfiguredReviewer(t *testing.T) {
 	if untrusted.Decision.Action != promptfilter.ActionBlock || untrusted.Decision.ApprovalReviewModelUntrusted != "gpt-5.6-luna" {
 		t.Fatalf("reviewer outside approval_review_models was not enforced and annotated: %+v", untrusted.Decision)
 	}
-	input := (&Handler{}).buildPromptFilterLogInput(promptFilterAuditContext{}, "/v1/responses", "gpt-5.6-luna", "local_filter", "", untrusted.Verdict, &untrusted.Decision, &untrusted.Envelope, true)
+	input := (&Handler{}).buildPromptFilterLogInput(promptFilterAuditContext{recordScope: "full"}, "/v1/responses", "gpt-5.6-luna", "local_filter", "", untrusted.Verdict, &untrusted.Decision, &untrusted.Envelope, true)
 	if input == nil || !strings.HasPrefix(input.MatchContext, "approval_review_model_untrusted: gpt-5.6-luna") {
 		t.Fatalf("audit log does not name the untrusted review model: %+v", input)
 	}

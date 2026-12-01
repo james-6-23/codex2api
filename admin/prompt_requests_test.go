@@ -22,7 +22,6 @@ import (
 
 func TestPromptRequestDetailsRequireAuthAndServeOriginalImages(t *testing.T) {
 	handler, db := newTestAdminHandlerFixture(t)
-	handler.ConfigurePromptRequestRecords(true)
 	router := gin.New()
 	handler.RegisterRoutes(router)
 	ctx := context.Background()
@@ -122,7 +121,7 @@ func TestPromptRequestDetailsRequireAuthAndServeOriginalImages(t *testing.T) {
 		}
 	}
 	page := request(recordRoute, true)
-	if page.Code != http.StatusOK || strings.Contains(page.Body.String(), "Complete request text") {
+	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), `"enabled":false`) || strings.Contains(page.Body.String(), "Complete request text") {
 		t.Fatalf("list exposes details or failed: %d %s", page.Code, page.Body)
 	}
 	if err := db.PurgeExpiredPromptRequests(ctx, time.Now().AddDate(0, 0, 31)); err != nil {

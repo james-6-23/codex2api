@@ -1619,6 +1619,7 @@ func cacheExactGuardVerdict(verdict Verdict) Verdict {
 	verdict.FullText = ""
 	verdict.TextPreview = ""
 	verdict.MatchContext = ""
+	verdict.auditSnippet = ""
 	verdict.Matched = append([]Match(nil), verdict.Matched...)
 	return verdict
 }
@@ -1641,7 +1642,7 @@ func restoreCurrentUserPrecheckVerdictWithPerformanceBudget(engine *Engine, verd
 	// Precheck evidence is consumed immediately and then cleared by
 	// prepareCurrentUserPrecheck. Rebuild only the bounded match context; never
 	// reattach the complete prompt or a long-lived preview to the cache result.
-	verdict.MatchContext = engine.cachedVerdictMatchContextWithPerformanceBudget(text, verdict.Matched, maxScanBytes, performance)
+	verdict.MatchContext, verdict.auditSnippet = engine.cachedVerdictMatchContextWithPerformanceBudget(text, verdict.Matched, maxScanBytes, performance)
 	verdict.Matched = append([]Match(nil), verdict.Matched...)
 	return verdict
 }
@@ -1671,7 +1672,7 @@ func restoreExactGuardVerdictWithPerformanceBudget(engine *Engine, verdict Verdi
 	}
 	verdict.FullText = text
 	verdict.TextPreview = cachedVerdictRedactedPreview(text, 500)
-	verdict.MatchContext = engine.cachedVerdictMatchContextWithPerformanceBudget(text, verdict.Matched, maxScanBytes, performance)
+	verdict.MatchContext, verdict.auditSnippet = engine.cachedVerdictMatchContextWithPerformanceBudget(text, verdict.Matched, maxScanBytes, performance)
 	verdict.ExtractedChars = utf8.RuneCountInString(text)
 	verdict.Matched = append([]Match(nil), verdict.Matched...)
 	return verdict
@@ -1741,12 +1742,13 @@ func (e *Engine) cachedVerdictMatchContextWithBudget(text string, matches []Matc
 	if e == nil {
 		return ""
 	}
-	return e.cachedVerdictMatchContextWithPerformanceBudget(text, matches, maxScanBytes, e.cfg.Advanced.Guard.Performance)
+	context, _ := e.cachedVerdictMatchContextWithPerformanceBudget(text, matches, maxScanBytes, e.cfg.Advanced.Guard.Performance)
+	return context
 }
 
-func (e *Engine) cachedVerdictMatchContextWithPerformanceBudget(text string, matches []Match, maxScanBytes int, performance GuardPerformanceConfig) string {
+func (e *Engine) cachedVerdictMatchContextWithPerformanceBudget(text string, matches []Match, maxScanBytes int, performance GuardPerformanceConfig) (string, string) {
 	if e == nil || len(matches) == 0 || strings.TrimSpace(text) == "" {
-		return ""
+		return "", ""
 	}
 	if maxScanBytes <= 0 {
 		maxScanBytes = e.cfg.MaxTextLength
@@ -1761,7 +1763,11 @@ func (e *Engine) cachedVerdictMatchContextWithPerformanceBudget(text string, mat
 	limitedText := limitScanText(text, maxScanBytes)
 	views := boundedEnforcementScanViews(scanViewsWithRuntimeBudget(limitedText, e.cfg.Advanced.Normalization, maxScanBytes, performance, e), maxScanBytes)
 	matchContexts := make([]string, 0, 3)
-	recordContext := func(context string) {
+	snippet := ""
+	recordContext := func(sample, context string) {
+		if snippet == "" {
+			snippet = sample
+		}
 		context = strings.TrimSpace(context)
 		if context == "" || len(matchContexts) >= 3 {
 			return
@@ -1786,8 +1792,7 @@ func (e *Engine) cachedVerdictMatchContextWithPerformanceBudget(text string, mat
 					continue
 				}
 				if loc := sensitiveWordMatchIndex(scanText, literalHits, word); loc != nil {
-					_, context := regexMatchContext(scanText, loc)
-					recordContext(context)
+					recordContext(regexMatchContext(scanText, loc))
 				}
 			}
 		}
@@ -1818,12 +1823,11 @@ func (e *Engine) cachedVerdictMatchContextWithPerformanceBudget(text string, mat
 				loc = compiledPatternMatchIndex(scanText, pattern)
 			}
 			if loc != nil {
-				_, context := regexMatchContext(scanText, loc)
-				recordContext(context)
+				recordContext(regexMatchContext(scanText, loc))
 			}
 		}
 	}
-	return strings.Join(matchContexts, "\n---\n")
+	return strings.Join(matchContexts, "\n---\n"), snippet
 }
 
 type aggregatedGuardSegment struct {

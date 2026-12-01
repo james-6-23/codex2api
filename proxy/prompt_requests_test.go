@@ -18,6 +18,13 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+func setPromptRequestScopeForTest(store *auth.Store, enabled bool, scope string) {
+	cfg := store.GetPromptFilterConfig()
+	cfg.Enabled = enabled
+	cfg.Advanced.RecordScope = scope
+	store.SetPromptFilterConfig(cfg)
+}
+
 func TestPromptRequestRecordsAllowedAndBlockedIngress(t *testing.T) {
 	var forwarded atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -29,8 +36,8 @@ func TestPromptRequestRecordsAllowedAndBlockedIngress(t *testing.T) {
 	defer upstream.Close()
 
 	handler, store, _ := setupLifecycleTestHandler(t, upstream.URL, auth.UpstreamOpenAIResponses, "gpt-5.5")
-	handler.cfg.PromptRequestRecording = true
 	cfg := promptGuardTestConfig()
+	cfg.Advanced.RecordScope = promptfilter.RecordScopeFull
 	cfg.LogMatches = false
 	cfg.CustomPatterns = []promptfilter.PatternConfig{
 		{Name: "request_record_test", Pattern: "fixture-block-watermelon", Weight: 100, Category: "test"},
@@ -82,16 +89,27 @@ func TestPromptRequestRecordsAllowedAndBlockedIngress(t *testing.T) {
 }
 
 func TestPromptRequestRecordsOneEntryPerWebSocketTurn(t *testing.T) {
-	handler, _, _ := setupLifecycleTestHandler(t, "", "", "gpt-5.5")
-	handler.cfg.PromptRequestRecording = true
+	handler, store, _ := setupLifecycleTestHandler(t, "", "", "gpt-5.5")
 	previous := WebsocketExecuteFunc
 	t.Cleanup(func() { WebsocketExecuteFunc = previous })
+	turns := []struct {
+		id, scope string
+		enabled   bool
+	}{
+		{"resp_record_off", promptfilter.RecordScopeFull, false},
+		{"resp_record_events", promptfilter.RecordScopeEvents, true},
+		{"resp_record_one", promptfilter.RecordScopeFull, true},
+		{"resp_record_two", promptfilter.RecordScopeFull, true},
+		{"resp_record_snippets", promptfilter.RecordScopeSnippets, true},
+		{"resp_record_downgraded", promptfilter.RecordScopeFull, true},
+	}
 	var calls atomic.Int32
 	WebsocketExecuteFunc = func(_ context.Context, _ *auth.Account, _ []byte, _, _, _ string, _ *DeviceProfileConfig, _ http.Header, _ string) (*http.Response, error) {
-		if calls.Add(1) == 1 {
-			return responsesWSMultiplexResponse("resp_record_one"), nil
+		id := turns[calls.Add(1)-1].id
+		if id == "resp_record_downgraded" {
+			setPromptRequestScopeForTest(store, true, promptfilter.RecordScopeSnippets)
 		}
-		return responsesWSMultiplexResponse("resp_record_two"), nil
+		return responsesWSMultiplexResponse(id), nil
 	}
 	router := gin.New()
 	router.Use(security.RequestSizeLimiter(1 << 20))
@@ -104,35 +122,53 @@ func TestPromptRequestRecordsOneEntryPerWebSocketTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	tokens := []string{"websocket first prompt", "websocket second prompt"}
-	for index, id := range []string{"resp_record_one", "resp_record_two"} {
-		responsesWSMultiplexSend(t, conn, "test", tokens[index])
-		responsesWSMultiplexReadTerminal(t, conn, "test", id)
+	awaitRows := func(count int) []database.PromptRequestRecord {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		for {
+			records, err := handler.db.ListPromptRequests(ctx, 0, 10)
+			if err != nil || len(records) > count {
+				t.Fatalf("expected %d finished WebSocket records, got %+v err=%v", count, records, err)
+			}
+			finished := len(records) == count
+			for _, record := range records {
+				finished = finished && record.Action == "allow"
+			}
+			if finished {
+				return records
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatalf("expected %d finished WebSocket records, got %+v", count, records)
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+	}
+	for _, turn := range turns {
+		setPromptRequestScopeForTest(store, turn.enabled, turn.scope)
+		responsesWSMultiplexSend(t, conn, "test", "prompt for "+turn.id)
+		responsesWSMultiplexReadTerminal(t, conn, "test", turn.id)
+		if turn.id == "resp_record_two" {
+			awaitRows(2) // The terminal frame can arrive before the reply is persisted.
+		}
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	var records []database.PromptRequestRecord
-	for {
-		records, err = handler.db.ListPromptRequests(ctx, 0, 10)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(records) == 2 && records[0].Action == "allow" {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatalf("expected two completed WebSocket records, got %+v", records)
-		case <-time.After(10 * time.Millisecond):
-		}
-	}
-	for index, summary := range records {
+	records := awaitRows(3)
+	ctx := context.Background()
+	for index, wantID := range []string{"resp_record_downgraded", "resp_record_two", "resp_record_one"} {
+		summary := records[index]
 		row, err := handler.db.GetPromptRequest(ctx, summary.ID)
-		if err != nil || row.Action != "allow" || row.Transport != "websocket" || !strings.Contains(string(row.Body), tokens[1-index]) {
+		if err != nil || row.Action != "allow" || row.Transport != "websocket" || !strings.Contains(string(row.Body), "prompt for "+wantID) {
 			t.Fatalf("WebSocket row=%+v err=%v", row, err)
 		}
 		response, err := handler.db.GetPromptRequestResponse(ctx, summary.ID)
+		if index == 0 {
+			if err != nil || response != nil {
+				t.Fatalf("archived reply after WebSocket downgrade: response=%+v err=%v", response, err)
+			}
+			continue
+		}
 		if err != nil || response == nil || response.Status != "completed" || response.Text == "" {
 			t.Fatalf("WebSocket response=%+v err=%v", response, err)
 		}

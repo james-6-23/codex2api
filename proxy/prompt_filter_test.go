@@ -101,7 +101,7 @@ func TestCleanModelReviewIsPersistedForReviewHistory(t *testing.T) {
 		t.Fatalf("database.New: %v", err)
 	}
 	defer db.Close()
-	store := auth.NewStore(nil, nil, &database.SystemSettings{PromptFilterEnabled: true, PromptFilterLogMatches: true})
+	store := auth.NewStore(nil, nil, &database.SystemSettings{PromptFilterEnabled: true, PromptFilterLogMatches: true, PromptFilterReviewModel: "review-model"})
 	handler := NewHandler(store, db, nil, nil)
 	recorder := httptest.NewRecorder()
 	ginCtx, _ := gin.CreateTestContext(recorder)

@@ -28,10 +28,7 @@ func (h *Handler) ListPromptRequestConversations(c *gin.Context) {
 		groups = groups[:pageSize]
 		next = groups[pageSize-1].ID
 	}
-	c.Header("Cache-Control", "private, no-store")
-	c.JSON(http.StatusOK, gin.H{
-		"groups": groups, "next_before": next, "enabled": h.promptRequestRecording, "retention_days": days,
-	})
+	h.writePromptRequestHistory(c, gin.H{"groups": groups, "next_before": next, "retention_days": days})
 }
 
 func (h *Handler) ListPromptRequestRounds(c *gin.Context) {

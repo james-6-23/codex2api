@@ -2504,6 +2504,9 @@ export interface SystemSettings {
   prompt_filter_strict_threshold: number
   prompt_filter_strict_terminal_enabled: boolean
   prompt_filter_advanced_config: string
+  /** Configured scope, even when Prompt inspection is off. Write via the advanced-config record_scope field. */
+  prompt_filter_record_scope?: PromptRecordScope
+  prompt_request_recording_enabled?: boolean
   prompt_filter_log_matches: boolean
   prompt_filter_max_text_length: number
   prompt_filter_sensitive_words: string
@@ -3215,6 +3218,22 @@ export function readAdvancedConfigPath(
     current = current[key]
   }
   return current
+}
+
+/** Smallest JSON merge patch from the saved document to the edited draft. */
+export function diffAdvancedConfigObjects(saved: AdvancedConfigObject, draft: AdvancedConfigObject): AdvancedConfigObject {
+  const patch: AdvancedConfigObject = Object.create(null)
+  for (const key of new Set([...Object.keys(saved), ...Object.keys(draft)])) {
+    const before = Object.prototype.hasOwnProperty.call(saved, key) ? saved[key] : undefined
+    const after = Object.prototype.hasOwnProperty.call(draft, key) ? draft[key] : undefined
+    if (isAdvancedConfigObject(before) && isAdvancedConfigObject(after)) {
+      const changes = diffAdvancedConfigObjects(before, after)
+      if (Object.keys(changes).length) patch[key] = changes
+    } else if (JSON.stringify(before) !== JSON.stringify(after)) {
+      patch[key] = after ?? null
+    }
+  }
+  return patch
 }
 
 /**
@@ -4665,6 +4684,9 @@ export interface PromptRequestRecord {
 export interface PromptRequestPage {
   records: PromptRequestRecord[]
   next_before: number
+  inspection_enabled: boolean
+  record_scope: PromptRecordScope
+  /** Legacy status: true only when full recording is currently effective. */
   enabled: boolean
   retention_days: number
 }
@@ -4679,9 +4701,19 @@ export interface PromptRequestKeyRecording {
   excluded: boolean
 }
 
+export const PROMPT_RECORD_SCOPES = ['events', 'snippets', 'full'] as const
+export type PromptRecordScope = typeof PROMPT_RECORD_SCOPES[number]
+
+export function normalizePromptRecordScope(value: unknown): PromptRecordScope {
+  return value === 'snippets' || value === 'full' ? value : 'events'
+}
+
 export interface PromptRequestConversationPage {
   groups: PromptRequestConversation[]
   next_before: number
+  inspection_enabled: boolean
+  record_scope: PromptRecordScope
+  /** Legacy status: true only when full recording is currently effective. */
   enabled: boolean
   retention_days: number
 }

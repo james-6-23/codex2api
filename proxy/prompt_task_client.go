@@ -109,6 +109,10 @@ func (h *Handler) recordPromptTaskClient(c *gin.Context) {
 		}
 	}
 	groups := database.PromptTaskClientGroups(report.SessionID, keyID)
+	if !h.promptRequestRecordingEnabled() {
+		api.SendError(c, api.NewAPIError(api.ErrCodeResourceNotFound, "Prompt task recording is disabled", api.ErrorTypeInvalidRequest))
+		return
+	}
 	matched, err := h.db.StorePromptTaskClientSnapshot(ctx, groups, strings.ToLower(report.UserDigest), report.PromptTaskClientSnapshot)
 	if err != nil {
 		log.Printf("[prompt-task-replay] could not store client report: %T", err)

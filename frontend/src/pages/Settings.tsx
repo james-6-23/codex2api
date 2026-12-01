@@ -3512,9 +3512,11 @@ export default function Settings() {
     setSavingSettings(true)
     try {
       const adminSecretChanged = settingsForm.admin_auth_source !== 'env' && settingsForm.admin_secret !== loadedAdminSecret
-	      const payload: Partial<SystemSettings> = omitOutputGuardFields(buildWritableSettingsPayload(normalized))
-      // 自定义 Prompt 规则由规则页单独保存，避免普通设置提交覆盖并发发布结果。
-      delete payload.prompt_filter_custom_patterns
+      const payload: Partial<SystemSettings> = omitOutputGuardFields(buildWritableSettingsPayload(normalized))
+      // Prompt inspection and its rules are edited on their own page, never by a full-form snapshot.
+      for (const key of Object.keys(payload)) {
+        if (key.startsWith('prompt_filter_') || key.startsWith('prompt_request_recording_')) Reflect.deleteProperty(payload, key)
+      }
       // Plan rules have their own Save button. A full-form save must not replay a stale rule map.
       delete payload.codex_plan_model_allowlists
       delete payload.codex_model_auto_sync_mode
@@ -7246,17 +7248,11 @@ export default function Settings() {
                     <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/20 bg-destructive/5 p-3.5 text-xs">
                       <div className="flex items-center gap-2 font-medium text-foreground">
                         <ShieldAlert className="size-4 text-destructive" />
-                        <span>系统防护与审计 (Security Guard)</span>
+                        <span>{t('promptFilter.inspection.title')}</span>
                       </div>
-                      <div className="flex items-center gap-2">
-                        <Badge variant={settingsForm.prompt_filter_enabled ? 'default' : 'outline'} className="text-[11px] gap-1">
-                          <span className={`size-1.5 rounded-full ${settingsForm.prompt_filter_enabled ? 'bg-emerald-400' : 'bg-amber-400'}`} />
-                          Prompt 风控: {settingsForm.prompt_filter_enabled ? '已开启' : '未开启'}
-                        </Badge>
-                        <Badge variant="secondary" className="text-[11px] uppercase font-mono">
-                          模式: {settingsForm.prompt_filter_mode}
-                        </Badge>
-                      </div>
+                      <Button variant="outline" size="sm" asChild>
+                        <Link to="/prompt-filter/overview?advanced=1">{t('promptFilter.manageProtection')}</Link>
+                      </Button>
                     </div>
 
                     <div className={SETTINGS_FIELD_GRID}>
@@ -7280,19 +7276,8 @@ export default function Settings() {
                           })}
                         />
                       </SettingField>
-                      <SettingField label={t('settings.promptFilterMode')} description={t('settings.promptFilterModeDesc')}>
-                        <Select
-                          value={settingsForm.prompt_filter_mode}
-                          onValueChange={(value) => autoSaveStringField('prompt_filter_mode', value)}
-                          options={[
-                            { label: t('promptFilter.modeMonitor'), value: 'monitor' },
-                            { label: t('promptFilter.modeWarn'), value: 'warn' },
-                            { label: t('promptFilter.modeBlock'), value: 'block' },
-                          ]}
-                        />
-                      </SettingField>
                     </div>
-                    <div className={SETTINGS_SWITCH_GRID}>
+                    <div className={SETTINGS_SWITCH_ROW}>
                       <SettingField
                         label={t('settings.allowRemoteMigration')}
                         description={t('settings.allowRemoteMigrationDesc')}
@@ -7307,12 +7292,6 @@ export default function Settings() {
                           checked={settingsForm.allow_remote_migration}
                           disabled={!canConfigureRemoteMigration}
                           onCheckedChange={(checked) => autoSaveBooleanField('allow_remote_migration', checked)}
-                        />
-                      </SettingField>
-                      <SettingField label={t('settings.promptFilterEnabled')} description={t('settings.promptFilterEnabledDesc')} layout="switch">
-                        <Switch
-                          checked={settingsForm.prompt_filter_enabled}
-                          onCheckedChange={(checked) => autoSaveBooleanField('prompt_filter_enabled', checked)}
                         />
                       </SettingField>
                     </div>

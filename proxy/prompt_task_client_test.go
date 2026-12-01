@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,12 +13,26 @@ import (
 
 	"github.com/codex2api/database"
 	"github.com/codex2api/security"
+	"github.com/codex2api/security/promptfilter"
 	"github.com/gin-gonic/gin"
 )
 
+type promptTaskScopeSwitchReader struct {
+	io.Reader
+	onRead func()
+}
+
+func (r *promptTaskScopeSwitchReader) Read(p []byte) (int, error) {
+	if r.onRead != nil {
+		r.onRead()
+		r.onRead = nil
+	}
+	return r.Reader.Read(p)
+}
+
 func TestPromptTaskClientIntakeRejectsAnonymousAndCrossKeyReports(t *testing.T) {
 	h, _, _ := setupLifecycleTestHandler(t, "", "", "gpt-5.5")
-	h.cfg.PromptRequestRecording = true
+	setPromptRequestScopeForTest(h.store, true, promptfilter.RecordScopeFull)
 	ctx := context.Background()
 	const credential = "sk-task-replay-integration-test-1"
 	const other = "sk-task-replay-integration-test-2"
@@ -38,7 +53,7 @@ func TestPromptTaskClientIntakeRejectsAnonymousAndCrossKeyReports(t *testing.T) 
 		PromptRequestRecord: database.PromptRequestRecord{
 			CreatedAt: observed, Endpoint: "/v1/responses", Transport: "http", APIKey: "client",
 		},
-		Body: body, ContentType: "application/json", ConversationGroup: group,
+		APIKeyID: keyID, Body: body, ContentType: "application/json", ConversationGroup: group,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -92,11 +107,41 @@ func TestPromptTaskClientIntakeRejectsAnonymousAndCrossKeyReports(t *testing.T) 
 	if err != nil || missing != nil {
 		t.Fatalf("explicit turn disagreement did not prevent matching: err=%v", err)
 	}
+	for _, state := range []struct {
+		enabled bool
+		scope   string
+	}{
+		{false, promptfilter.RecordScopeFull}, {true, promptfilter.RecordScopeEvents}, {true, promptfilter.RecordScopeSnippets},
+	} {
+		setPromptRequestScopeForTest(h.store, state.enabled, state.scope)
+		if got := send(credential, encoded); got != http.StatusNotFound {
+			t.Fatalf("task report with inspection=%t scope=%s: status=%d", state.enabled, state.scope, got)
+		}
+	}
+	setPromptRequestScopeForTest(h.store, true, promptfilter.RecordScopeFull)
+	reply := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(reply)
+	c.Set(contextAPIKeyID, keyID)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/codex/task-replays", &promptTaskScopeSwitchReader{
+		Reader: bytes.NewReader(encoded),
+		onRead: func() { setPromptRequestScopeForTest(h.store, true, promptfilter.RecordScopeSnippets) },
+	})
+	h.recordPromptTaskClient(c)
+	if reply.Code != http.StatusNotFound {
+		t.Fatalf("in-flight task report after downgrade: status=%d", reply.Code)
+	}
+	setPromptRequestScopeForTest(h.store, true, promptfilter.RecordScopeFull)
+	if _, err := h.db.SetPromptRequestExcludedKeys(ctx, []int64{keyID}); err != nil {
+		t.Fatal(err)
+	}
+	if got := send(credential, encoded); got != http.StatusNotFound {
+		t.Fatalf("report from excluded key: status=%d", got)
+	}
 }
 
 func TestPromptTaskClientRejectsAnonymousEvenWhenModelRoutesAllowIt(t *testing.T) {
 	h, _, _ := setupLifecycleTestHandler(t, "", "", "gpt-5.5")
-	h.cfg.PromptRequestRecording = true
+	setPromptRequestScopeForTest(h.store, true, promptfilter.RecordScopeFull)
 	h.cfg.AllowAnonymousV1 = true
 	r := gin.New()
 	h.RegisterRoutes(r)
