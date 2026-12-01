@@ -552,7 +552,7 @@ function OpenCodeModelPicker({
 export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNode }) {
   const { t } = useTranslation();
   const { showToast } = useToast();
-  const { confirm } = useConfirmDialog();
+  const { confirm, confirmDialog } = useConfirmDialog();
 
   const [accounts, setAccounts] = useState<AccountRow[]>([]);
   const [summary, setSummary] = useState<AccountListSummary | null>(null);
@@ -2001,6 +2001,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
         }}
         onGroupsChanged={() => void loadAux()}
       />
+      {confirmDialog}
     </div>
   );
 }
