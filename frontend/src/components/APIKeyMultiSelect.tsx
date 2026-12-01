@@ -3,9 +3,11 @@ import { Check, ChevronDown } from "lucide-react";
 import type { APIKeyRow } from "../types";
 import { applyManualScroll, applyWheelScroll } from "../lib/selectScroll";
 
-function formatAPIKeyOptionLabel(apiKey: APIKeyRow): string {
+type APIKeyOption = Pick<APIKeyRow, "id"> & Partial<Pick<APIKeyRow, "name" | "key">>;
+
+function formatAPIKeyOptionLabel(apiKey: APIKeyOption): string {
   const name = apiKey.name?.trim() || `API Key #${apiKey.id}`;
-  return `${name} · ${apiKey.key}`;
+  return apiKey.key ? `${name} · ${apiKey.key}` : name;
 }
 
 // APIKeyMultiSelect 选择账号允许绑定的 API Key；未选任何项表示不限。
@@ -20,7 +22,7 @@ export default function APIKeyMultiSelect({
   emptyLabel,
   emptyHint,
 }: {
-  options: APIKeyRow[];
+  options: APIKeyOption[];
   value: number[];
   disabled: boolean;
   onChange: (value: number[]) => void;

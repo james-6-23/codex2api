@@ -481,6 +481,8 @@
     }
   },
   "accounts": {
+    "allowedAPIKeysUnavailable": "尚未讀取到 API Key 清單，暫時無法變更白名單。",
+    "allowedAPIKeysClearConfirm": "將清空此帳號的白名單，允許所有 API Key 呼叫該帳號（仍受其他存取規則限制）。確認儲存？",
     "openCodePicker": {
       "label": "可用模型",
       "fetch": "擷取模型清單",
