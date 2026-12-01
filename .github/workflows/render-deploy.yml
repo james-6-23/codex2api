@@ -1,11 +1,6 @@
 name: Deploy Render
 
 on:
-  workflow_run:
-    workflows:
-      - Build Docker Image
-    types:
-      - completed
   workflow_dispatch:
 
 permissions:
@@ -19,7 +14,7 @@ jobs:
   deploy:
     name: Trigger Render deploy hook
     runs-on: ubuntu-latest
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    timeout-minutes: 5
     env:
       RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
     steps:
@@ -32,4 +27,4 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          curl --fail --silent --show-error --request POST "$RENDER_DEPLOY_HOOK_URL"
+          curl --fail --silent --show-error --connect-timeout 15 --max-time 60 --request POST "$RENDER_DEPLOY_HOOK_URL"

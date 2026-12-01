@@ -103,3 +103,28 @@ jobs:
           docker buildx imagetools create \
             --tag "${REGISTRY}/${IMAGE_NAME}:latest" \
             "${REGISTRY}/${IMAGE_NAME}@${SOURCE_DIGEST}"
+
+  deploy-render:
+    name: Trigger Render deploy hook
+    runs-on: ubuntu-latest
+    needs: docker
+    if: ${{ success() && (inputs.promote_digest != '' || github.event_name != 'workflow_dispatch' || github.ref_name == github.event.repository.default_branch) }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    concurrency:
+      group: render-deploy
+      cancel-in-progress: true
+    env:
+      RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+    steps:
+      - name: Skip Render deploy
+        if: ${{ env.RENDER_DEPLOY_HOOK_URL == '' }}
+        run: echo "RENDER_DEPLOY_HOOK_URL is not configured; skipping Render deploy."
+
+      - name: Trigger Render deploy hook
+        if: ${{ env.RENDER_DEPLOY_HOOK_URL != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --connect-timeout 15 --max-time 60 --request POST "$RENDER_DEPLOY_HOOK_URL"

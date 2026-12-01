@@ -226,15 +226,15 @@ Render 的 image-backed 服务不会在 `latest` 标签更新后自动重新部�
 RENDER_DEPLOY_HOOK_URL=<Render Deploy Hook URL>
 ```
 
-之后 `.github/workflows/render-deploy.yml` 会在 `Build Docker Image` 工作流成功后自动请求该 Hook，让 Render 重新拉取 `ghcr.io/james-6-23/codex2api:latest` 并部署。
+之后 `.github/workflows/docker-image.yml` 会在更新 `ghcr.io/james-6-23/codex2api:latest` 成功后，由内置的 `deploy-render` job 自动请求该 Hook，让 Render 重新拉取 `latest` 镜像并部署。
 
-也可以手动触发镜像构建工作流，镜像推送成功后会自动进入 Render 部署工作流：
+也可以手动触发镜像构建工作流，更新 `latest` 成功后会自动执行 Render 部署 job：
 
 ```bash
 gh workflow run docker-image.yml
 ```
 
-如果只想让 Render 重新拉取当前 `latest` 镜像，也可以单独触发 Render 部署工作流：
+如果只想让 Render 重新拉取当前 `latest` 镜像，也可以单独手动触发 `.github/workflows/render-deploy.yml`：
 
 ```bash
 gh workflow run render-deploy.yml
