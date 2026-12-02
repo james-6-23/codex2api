@@ -777,7 +777,7 @@ func TestAntigravityInteractionsRequestEndpointHeadersAndBody(t *testing.T) {
 	if gotPath != "/v1beta/interactions" || gotAPIKey != "google-key" || gotAccept != "text/event-stream" {
 		t.Fatalf("request path=%q key=%q accept=%q", gotPath, gotAPIKey, gotAccept)
 	}
-	if gotBody["input"] != "hello" || gotBody["model"] != "gemini-2.5-flash" || gotBody["agent"] != antigravityInteractionsAgent || gotBody["stream"] != true {
+	if gotBody["input"] != "hello" || gotBody["model"] != "gemini-2.5-flash" || gotBody["stream"] != true {
 		t.Fatalf("request body = %#v", gotBody)
 	}
 }

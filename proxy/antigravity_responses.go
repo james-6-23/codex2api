@@ -30,7 +30,6 @@ import (
 	"github.com/tidwall/sjson"
 )
 
-const antigravityInteractionsAgent = "antigravity-preview-05-2026"
 
 const (
 	antigravityFunctionToolsEnv     = "ANTIGRAVITY_FUNCTION_TOOLS_ENABLED"
@@ -533,8 +532,10 @@ func executeAntigravityInteractionsRequest(ctx context.Context, account *auth.Ac
 		reasoning["effort"] = variant.level
 		request["reasoning"] = reasoning
 	}
+	// Google's Interactions endpoint rejects requests that set both "model"
+	// and "agent"; the API-key path targets normal Gemini models, so it must
+	// only carry the top-level model.
 	request["model"] = wireModel
-	request["agent"] = antigravityInteractionsAgent
 	request["stream"] = stream
 	payload, err := json.Marshal(request)
 	if err != nil {
