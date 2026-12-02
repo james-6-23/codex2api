@@ -2,7 +2,7 @@
 
 > **Status:** integrated. Social (Google) sign-in accounts were verified end to end against the real upstream (Messages, Responses and Chat Completions, streaming and non-streaming, tool calls, token refresh, credits and model sync, connection/quality/intelligence tests). Builder ID, Enterprise (IAM Identity Center), external IdP and Kiro API key credentials are covered by unit tests and mocked upstreams only.
 
-The protocol layer is a Go port of [ZyphrZero/kiro.rs](https://github.com/ZyphrZero/kiro.rs) pinned to revision `c37fe5afe7ee3adba836abfcee9a97aba5ea54f9` (MIT). See [third_party/kiro.rs](../third_party/kiro.rs/NOTICE).
+The protocol layer is a Go port of [ZyphrZero/kiro.rs](https://github.com/ZyphrZero/kiro.rs) pinned to revision `c37fe5afe7ee3adba836abfcee9a97aba5ea54f9` (MIT), plus the account-throttle threshold (kiro.rs #184) and tool-call ID mapping (kiro.rs #186) from v0.9.10–v0.9.11, and a text form of its `tool_reference` handling (kiro.rs #185). See [third_party/kiro.rs](../third_party/kiro.rs/NOTICE).
 
 ## Overview
 
@@ -63,10 +63,12 @@ Ported from kiro.rs:
 - Anthropic ↔ Kiro conversion: system prompts, history, images (resized/re-encoded as needed), tool definitions and results, long tool names, `tool_choice`, effort, prefill handling.
 - Thinking from native `reasoningContentEvent` or `<thinking>` tags, with signatures; when the upstream rejects a historical thinking signature, the request is retried once without historical reasoning.
 - Tool-call JSON validation, refusal handling, and filtering of `<invoke>` XML that leaks into assistant text.
+- Historical tool-call IDs that Kiro rejects (empty, longer than 64 characters, or containing anything outside `[A-Za-z0-9_-]`) are mapped to `toolu_` plus a SHA-256 prefix. The same ID maps identically in `tool_use`, `tool_result` and the compaction fallback's call-ID table. Valid IDs pass through unchanged.
+- Claude Code ToolSearch `tool_reference` blocks become `Loaded tool: <name>` text, using the Kiro-side tool name. Kiro accepts structured references but silently drops them, so the model would see an empty search result (checked against the live upstream on 2026-12-02). Every tool definition is already sent with the request.
 - Structured output emulation (`output_config.format` JSON Schema).
 - Hosted `web_search` through Kiro's MCP endpoint.
 - Repetition guard, context-window-full and content-filter stop reasons.
-- Upstream error mapping: invalid bearer → `401` (refresh and retry), monthly request limit → cooldown until the next reset, account throttling → 30-minute cooldown, suspended account → error state, generic `429` → 1-minute cooldown.
+- Upstream error mapping: invalid bearer → `401` (refresh and retry), monthly request limit → cooldown until the next reset, account throttling → request-rate throttles (`USER_REQUEST_RATE_EXCEEDED`, `SERVICE_REQUEST_RATE_EXCEEDED`) are retried on the same account after 800 ms until the third hit within 60 seconds (counting resets on success), also for web search; then, and immediately for suspicious-activity or credit-rate limits, a 30-minute cooldown, suspended account → error state, generic `429` → 1-minute cooldown.
 - The credits sync applies the same cooldown before any request fails: an account whose credits are used up (with overage disabled) cools as `usage_limited` until Kiro's reported reset, the cooldown follows a changed reset time, and it is released once a later snapshot shows credits again.
 
 When structured output is requested with only `web_search`, the gateway uses the model/search loop to generate the answer before extracting JSON. The plain-search shortcut remains available when no schema is requested. Schema extraction prefers candidates satisfying supported bounds and falls back to kiro.rs's basic rules if none do; it is not a guarantee of strict schema compliance. Numeric bounds and nested equality preserve decimal precision.

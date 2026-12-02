@@ -107,13 +107,26 @@ func kiroCallMCPSearch(ctx context.Context, account *auth.Account, query, proxyO
 	}
 	proxyURL = requestProxyURL(ctx, proxyURL)
 	client := *getRequestClient(ctx, account, proxyURL)
-	resp, err := doTracedUpstreamRequest(&client, req, account, proxyURL)
-	if err != nil {
-		return nil, nil, ErrUpstream(0, "请求 Kiro web_search 失败", err)
-	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+	var raw []byte
+	throttleRetries := 0
+	for {
+		attempt := req.Clone(ctx)
+		attempt.Body, _ = req.GetBody()
+		resp, err := doTracedUpstreamRequest(&client, attempt, account, proxyURL)
+		if err != nil {
+			return nil, nil, ErrUpstream(0, "请求 Kiro web_search 失败", err)
+		}
+		raw, _ = io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+		resp.Body.Close()
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			kiroResetAccountThrottle(account.ID())
+			break
+		}
+		if retry, err := kiroAccountThrottleRetry(ctx, account, string(raw), &throttleRetries); err != nil {
+			return nil, nil, ErrUpstream(0, "请求 Kiro web_search 失败", err)
+		} else if retry {
+			continue
+		}
 		return nil, kiroSyntheticResponse(kiroMapUpstreamStatus(resp.StatusCode, string(raw)), raw), nil
 	}
 	var parsed struct {

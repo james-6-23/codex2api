@@ -205,7 +205,7 @@ func kiroPrepareCompactionMessages(requestBody []byte, headers http.Header, fall
 			}
 			blocks, _ := entry["content"].([]any)
 			for _, use := range kiroTerminalToolUses(blocks) {
-				names[use[0]] = use[1]
+				names[kiroToolUseID(use[0])] = use[1]
 			}
 		}
 		if len(names) > 0 {

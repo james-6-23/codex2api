@@ -593,6 +593,24 @@ func (c *kiroConverter) mapToolName(name string) string {
 	return short
 }
 
+const kiroToolUseIDMaxLen = 64
+
+// kiroToolUseID 把客户端历史里的 tool_use id 映射成 Kiro 各模型都接受的格式：1–64 位
+// [A-Za-z0-9_-] 原样保留，其余（含 . : / 空格、非 ASCII、超长）确定性映射成 toolu_ 加哈希，
+// 同一个 id 在 tool_use 与 tool_result 里得到相同结果（kiro.rs #186）。
+func kiroToolUseID(id string) string {
+	valid := id != "" && len(id) <= kiroToolUseIDMaxLen
+	for i := 0; valid && i < len(id); i++ {
+		b := id[i]
+		valid = b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_' || b == '-'
+	}
+	if valid {
+		return id
+	}
+	sum := sha256.Sum256([]byte(id))
+	return "toolu_" + hex.EncodeToString(sum[:])[:kiroToolUseIDMaxLen-len("toolu_")]
+}
+
 func (c *kiroConverter) convertTools() []kiroTool {
 	seen := map[string]struct{}{}
 	out := make([]kiroTool, 0, len(c.req.Tools))
@@ -785,6 +803,7 @@ func (c *kiroConverter) processUserContent(raw json.RawMessage, images *[]kiroIm
 			if id == "" {
 				continue
 			}
+			id = kiroToolUseID(id)
 			isError, _ := block["is_error"].(bool)
 			results = append(results, newKiroToolResult(id, c.toolResultContent(block["content"], id, images), isError))
 		case "tool_use", "thinking", "redacted_thinking":
@@ -817,6 +836,15 @@ func (c *kiroConverter) toolResultContent(content any, toolUseID string, images 
 				if text, ok := block["text"].(string); ok {
 					parts = append(parts, text)
 				}
+			case "tool_reference":
+				// Claude Code ToolSearch 的结果。Kiro 会静默丢掉 tool_reference 块，模型只看到空结果；
+				// 工具定义本来就全量随请求发出，这里写明已加载、可直接调用的工具名。
+				name := kiroString(block, "tool_name")
+				if name == "" {
+					parts = append(parts, kiroUnsupportedBlockPlaceholder(block))
+					continue
+				}
+				parts = append(parts, "Loaded tool: "+c.mapToolName(name))
 			default:
 				parts = append(parts, kiroUnsupportedBlockPlaceholder(block))
 			}
@@ -1021,6 +1049,7 @@ func (c *kiroConverter) convertAssistantMessage(message kiroInboundMessage) kiro
 			if id == "" || name == "" {
 				continue
 			}
+			id = kiroToolUseID(id)
 			input := block["input"]
 			if input == nil {
 				input = map[string]any{}

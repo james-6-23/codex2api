@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -170,7 +171,9 @@ func kiroOpenUpstream(ctx context.Context, account *auth.Account, model string, 
 	}
 	proxyURL = requestProxyURL(ctx, proxyURL)
 	request := conversion.Request
-	for attempt := 0; ; attempt++ {
+	strippedReasoning := false
+	throttleRetries := 0
+	for {
 		req, err := kiroUpstreamRequest(ctx, requestAuth, request)
 		if err != nil {
 			return nil, nil, ErrInternalError("创建 Kiro 请求失败", err)
@@ -186,13 +189,21 @@ func kiroOpenUpstream(ctx context.Context, account *auth.Account, model string, 
 			return nil, nil, ErrUpstream(0, "请求 Kiro 失败", err)
 		}
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			kiroResetAccountThrottle(account.ID())
 			return resp, nil, nil
 		}
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, kiroUpstreamErrorReadLimit))
 		resp.Body.Close()
 		// 上游拒绝历史思考签名不是账号问题：去掉历史 reasoningContent 后同号重试一次。
-		if attempt == 0 && resp.StatusCode == http.StatusBadRequest && kiroIsThinkingSignatureInvalid(string(raw)) && kiroStripHistoryReasoning(&request) {
+		if !strippedReasoning && resp.StatusCode == http.StatusBadRequest && kiroIsThinkingSignatureInvalid(string(raw)) && kiroStripHistoryReasoning(&request) {
+			strippedReasoning = true
 			log.Printf("[Kiro] 上游拒绝历史思考签名，移除 history reasoningContent 后重试 (account=%d)", account.ID())
+			continue
+		}
+		// 账号级限流没到冷却阈值时同号退避重试，偶发一次 429 不再直接冷却 30 分钟（kiro.rs #184）。
+		if retry, err := kiroAccountThrottleRetry(ctx, account, string(raw), &throttleRetries); err != nil {
+			return nil, nil, ErrUpstream(0, "请求 Kiro 失败", err)
+		} else if retry {
 			continue
 		}
 		failure := kiroSyntheticResponse(kiroMapUpstreamStatus(resp.StatusCode, string(raw)), raw)
@@ -630,7 +641,79 @@ func kiroMapUpstreamStatus(status int, body string) int {
 const (
 	kiroAccountThrottleCooldown  = 30 * time.Minute
 	kiroGenericRateLimitCooldown = time.Minute
+	// 同一账号 60 秒内累计 3 次账号级限流才冷却；前两次隔 800ms 同号重试。
+	kiroAccountThrottleMinHits    = 3
+	kiroAccountThrottleHitWindow  = time.Minute
+	kiroAccountThrottleRetryDelay = 800 * time.Millisecond
 )
+
+type kiroThrottleWindow struct {
+	start time.Time
+	hits  int
+}
+
+var kiroAccountThrottleHits = struct {
+	sync.Mutex
+	byAccount map[int64]kiroThrottleWindow
+}{byAccount: map[int64]kiroThrottleWindow{}}
+
+// kiroAccountThrottleShouldCool 记一次账号级限流；窗口内累计到阈值时清零并返回 true。
+func kiroAccountThrottleShouldCool(accountID int64, now time.Time) bool {
+	kiroAccountThrottleHits.Lock()
+	defer kiroAccountThrottleHits.Unlock()
+	window := kiroAccountThrottleHits.byAccount[accountID]
+	if window.hits == 0 || now.Sub(window.start) > kiroAccountThrottleHitWindow {
+		window = kiroThrottleWindow{start: now}
+	}
+	window.hits++
+	if window.hits >= kiroAccountThrottleMinHits {
+		delete(kiroAccountThrottleHits.byAccount, accountID)
+		return true
+	}
+	kiroAccountThrottleHits.byAccount[accountID] = window
+	return false
+}
+
+// kiroResetAccountThrottle 在请求成功后清零该账号的限流计数。
+func kiroResetAccountThrottle(accountID int64) {
+	kiroAccountThrottleHits.Lock()
+	delete(kiroAccountThrottleHits.byAccount, accountID)
+	kiroAccountThrottleHits.Unlock()
+}
+
+// kiroIsRequestRateThrottle：只有按请求频率的账号级限流适合同号重试；可疑活动临时限制与额度
+// 消耗速率限制直接冷却，避免在风控期间继续打同一个号。
+func kiroIsRequestRateThrottle(body string) bool {
+	if gjson.Valid(body) {
+		switch gjson.Get(body, "reason").String() {
+		case "USER_REQUEST_RATE_EXCEEDED", "SERVICE_REQUEST_RATE_EXCEEDED":
+			return true
+		}
+	}
+	message := body
+	if value := gjson.Get(body, "message"); value.Exists() {
+		message = value.String()
+	}
+	return strings.TrimRight(strings.ToLower(strings.TrimSpace(message)), ".") == "too many requests, please wait before trying again"
+}
+
+// kiroAccountThrottleRetry：按请求频率的账号级限流还没到冷却阈值时等待退避并返回 true，调用方同号重试；
+// 单个请求最多重试阈值减一次。ctx 结束时返回其错误。
+func kiroAccountThrottleRetry(ctx context.Context, account *auth.Account, body string, retries *int) (bool, error) {
+	if !kiroIsRequestRateThrottle(body) || *retries >= kiroAccountThrottleMinHits-1 || kiroAccountThrottleShouldCool(account.ID(), time.Now()) {
+		return false, nil
+	}
+	*retries++
+	log.Printf("[Kiro] 账号级限流未达冷却阈值，%v 后同号重试 (account=%d, retry=%d)", kiroAccountThrottleRetryDelay, account.ID(), *retries)
+	timer := time.NewTimer(kiroAccountThrottleRetryDelay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false, ctx.Err()
+	case <-timer.C:
+		return true, nil
+	}
+}
 
 // kiroRefreshAfterUnauthorized 在上游 401 后刷新一次 Kiro 令牌；成功时调用方同号重试。
 // retried 与 Antigravity 共用同一张按请求去重的表。
@@ -648,6 +731,7 @@ func (h *Handler) kiroRefreshAfterUnauthorized(ctx context.Context, account *aut
 }
 
 // applyKiroCooldown：额度用尽冷却到重置日，封号标错误，账号级限流冷却 30 分钟（kiro.rs 默认）。
+// 账号级限流先由 kiroAccountThrottleRetry 按命中阈值同号重试，仍失败才到这里。
 func applyKiroCooldown(store *auth.Store, account *auth.Account, statusCode int, body []byte, model string) codex429Decision {
 	text := string(body)
 	message := upstreamAccountErrorMessage(statusCode, body)
