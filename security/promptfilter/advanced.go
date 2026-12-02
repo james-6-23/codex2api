@@ -37,6 +37,49 @@ type AdvancedConfig struct {
 	Guard           GuardConfig           `json:"guard"`
 	ReviewAdapter   ReviewAdapterConfig   `json:"review_adapter"`
 	AdaptiveReview  AdaptiveReviewConfig  `json:"adaptive_review"`
+	RecordScope     string                `json:"record_scope"`
+}
+
+const (
+	RecordScopeEvents   = "events"
+	RecordScopeSnippets = "snippets"
+	RecordScopeFull     = "full"
+)
+
+// RecordScope reports the configured retention scope even while inspection is disabled.
+func (cfg Config) RecordScope() string {
+	return normalizeRecordScope(cfg.Advanced.RecordScope)
+}
+
+func (cfg Config) RecordsRequests() bool {
+	return cfg.Enabled && cfg.RecordScope() == RecordScopeFull
+}
+
+func normalizeRecordScope(scope string) string {
+	switch scope {
+	case RecordScopeSnippets, RecordScopeFull:
+		return scope
+	default:
+		return RecordScopeEvents
+	}
+}
+
+func validRecordScopeJSON(raw json.RawMessage) bool {
+	var scope string
+	return json.Unmarshal(raw, &scope) == nil && scope == normalizeRecordScope(scope)
+}
+
+func sanitizeAdvancedRecordScope(root map[string]json.RawMessage) {
+	for key, raw := range root {
+		switch strings.ToLower(strings.TrimSpace(key)) {
+		case "request_recording_enabled":
+			delete(root, key)
+		case "record_scope":
+			if key != "record_scope" || !validRecordScopeJSON(raw) {
+				delete(root, key)
+			}
+		}
+	}
 }
 
 const (
@@ -312,6 +355,7 @@ func DefaultAdvancedConfig() AdvancedConfig {
 		NewAPI:          NewAPIConfig{MaxClockSkewSeconds: 120},
 		Enforcement:     EnforcementConfig{TerminalBypassModels: []string{"codex-auto-review"}, ApprovalReviewModels: []string{"codex-auto-review"}, ConversationLockEnabled: true, ConversationLockTTLHours: 168, UserCyberCooldownMinutes: DefaultUserCyberCooldownMinutes, CYBStrikeEnabled: false, LocalSevereStrikeEnabled: true},
 		Guard:           DefaultGuardConfig(),
+		RecordScope:     RecordScopeEvents,
 	}
 }
 
@@ -430,6 +474,7 @@ func ParseAdvancedConfigDocument(raw string) (AdvancedConfigDocument, error) {
 	if err != nil {
 		return AdvancedConfigDocument{}, err
 	}
+	sanitizeAdvancedRecordScope(root)
 	// Stable-cohort rollout used to be downgrade-only. Removing the field
 	// without migrating an enabled legacy document would silently turn a
 	// partial enforce deployment into full enforce. Collapse that retired
@@ -462,6 +507,9 @@ func MergeAdvancedConfigDocument(baseRaw, patchRaw string) (AdvancedConfigDocume
 	patch, err := parseAdvancedConfigObject(patchRaw)
 	if err != nil {
 		return AdvancedConfigDocument{}, fmt.Errorf("parse advanced config update: %w", err)
+	}
+	if raw, ok := patch["record_scope"]; ok && !isJSONNull(raw) && !validRecordScopeJSON(raw) {
+		return AdvancedConfigDocument{}, fmt.Errorf("record_scope must be events, snippets, or full")
 	}
 	if err := mergeAdvancedConfigObjects(base, patch, ""); err != nil {
 		return AdvancedConfigDocument{}, err
@@ -501,6 +549,7 @@ func parseAdvancedConfigObject(raw string) (map[string]json.RawMessage, error) {
 }
 
 func marshalAdvancedConfigDocument(root map[string]json.RawMessage, cfg AdvancedConfig) (string, error) {
+	sanitizeAdvancedRecordScope(root)
 	removeAdvancedConfigSensitiveFields(root)
 	removeAdvancedConfigRetiredFields(root)
 	knownRaw, err := json.Marshal(NormalizeAdvancedConfig(cfg))
@@ -776,6 +825,7 @@ func normalizeEnforcementModels(models []string, defaults []string) []string {
 
 func NormalizeAdvancedConfig(cfg AdvancedConfig) AdvancedConfig {
 	d := DefaultAdvancedConfig()
+	cfg.RecordScope = normalizeRecordScope(cfg.RecordScope)
 	cfg.Guard = NormalizeGuardConfig(cfg.Guard)
 	seenCategories := map[string]bool{}
 	categories := make([]string, 0, len(cfg.Enforcement.TerminalCategories))

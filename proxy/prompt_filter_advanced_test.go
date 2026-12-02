@@ -79,10 +79,11 @@ func TestSidecarCanEscalateButCannotDowngrade(t *testing.T) {
 	}))
 	defer server.Close()
 	cfg := promptfilter.DefaultConfig()
+	cfg.Enabled = true
 	cfg.Advanced.Sidecar = promptfilter.SidecarConfig{Enabled: true, BaseURL: server.URL, TimeoutSeconds: 2}
 	blocked := promptfilter.Verdict{Action: promptfilter.ActionBlock, Score: 80}
 	got := applyPromptSidecar(t.Context(), "test", blocked, cfg)
-	if got.Action != promptfilter.ActionBlock {
+	if got.Action != promptfilter.ActionBlock || got.ReviewModel != "semantic-sidecar" {
 		t.Fatalf("sidecar downgraded block: %+v", got)
 	}
 }

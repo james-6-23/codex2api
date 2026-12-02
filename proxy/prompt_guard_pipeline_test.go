@@ -270,6 +270,7 @@ func TestPromptGuardLogsRealCurrentPromptInsteadOfAgentReplay(t *testing.T) {
 			defer db.Close()
 
 			cfg := promptGuardTestConfig()
+			cfg.Advanced.RecordScope = "full"
 			cfg.SensitiveWords = "IDA"
 			store := auth.NewStore(nil, nil, &database.SystemSettings{MaxConcurrency: 2, TestConcurrency: 1})
 			store.SetPromptFilterConfig(cfg)
@@ -327,6 +328,7 @@ func TestPromptGuardLogsAuxiliaryMatchContextWithoutInventingUserPrompt(t *testi
 	defer db.Close()
 
 	cfg := promptGuardTestConfig()
+	cfg.Advanced.RecordScope = "full"
 	cfg.Mode = promptfilter.ModeMonitor
 	cfg.Advanced.Guard.Layers.ToolOutput.Mode = promptfilter.GuardModeShadow
 	cfg = promptfilter.NormalizeConfig(cfg)
@@ -392,6 +394,7 @@ func TestPromptGuardAsyncShadowAuditPersistsFirstSample(t *testing.T) {
 	defer db.Close()
 
 	cfg := promptGuardTestConfig()
+	cfg.Advanced.RecordScope = "full"
 	cfg.Mode = promptfilter.ModeWarn
 	cfg.LogMatches = true
 	cfg.Advanced.Guard.Mode = promptfilter.GuardModeWarn

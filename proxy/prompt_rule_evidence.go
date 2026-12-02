@@ -17,6 +17,7 @@ const promptRuleLearningEvidenceContextKey = "prompt_rule_learning_evidence"
 type promptRuleLearningEvidence struct {
 	EvaluationState string
 	Text            string
+	Snippet         string
 	Endpoint        string
 	Protocol        string
 	Provider        string
@@ -120,6 +121,11 @@ func (h *Handler) capturePromptRuleLearningEvidence(c *gin.Context, endpoint, mo
 	if c == nil {
 		return
 	}
+	cfg := h.promptFilterConfigForRequest(c)
+	if !cfg.Enabled {
+		return
+	}
+	audit := evaluation.Verdict.ForAudit(cfg.RecordScope(), cfg.Review.Model)
 	text := strings.TrimSpace(promptGuardReviewText(evaluation.Decision, evaluation.Envelope))
 	protocol := ""
 	if evaluation.Envelope.Protocol != promptfilter.ProtocolUnknown {
@@ -133,6 +139,7 @@ func (h *Handler) capturePromptRuleLearningEvidence(c *gin.Context, endpoint, mo
 		EvaluationState: database.PromptPolicyEvaluationCompleted,
 		Text:            text,
 		Endpoint:        endpoint,
+		Snippet:         audit.MatchContext,
 		Protocol:        protocol,
 		Provider:        provider,
 		Model:           model,
@@ -148,9 +155,9 @@ func (h *Handler) capturePromptRuleLearningEvidence(c *gin.Context, endpoint, mo
 		Reason:          evaluation.Decision.Reason,
 		PrimaryOrigin:   string(evaluation.Decision.PrimaryOrigin),
 		StrikeEligible:  evaluation.Decision.StrikeEligible,
-		ReviewModel:     evaluation.Verdict.ReviewModel,
+		ReviewModel:     audit.ReviewModel,
 		ReviewFlagged:   evaluation.Verdict.ReviewFlagged,
-		ReviewError:     evaluation.Verdict.ReviewError,
+		ReviewError:     audit.ReviewError,
 		Matches:         append([]promptfilter.Match(nil), evaluation.Verdict.Matched...),
 		Envelope:        evaluation.Envelope,
 	})
@@ -158,6 +165,10 @@ func (h *Handler) capturePromptRuleLearningEvidence(c *gin.Context, endpoint, mo
 
 func (h *Handler) enqueueUpstreamCyberPolicyEvidence(c *gin.Context, endpoint, model, errorCode string, body []byte, attempt upstreamCyberPolicyAttempt) (string, bool) {
 	if h == nil || h.db == nil || c == nil {
+		return "", false
+	}
+	cfg := h.promptFilterConfigForRequest(c)
+	if !cfg.Enabled {
 		return "", false
 	}
 	requestCorrelationID := ensurePromptPolicyRequestCorrelationID(c)
@@ -188,7 +199,18 @@ func (h *Handler) enqueueUpstreamCyberPolicyEvidence(c *gin.Context, endpoint, m
 	if len(matchesJSON) == 0 || string(matchesJSON) == "null" {
 		matchesJSON = []byte("[]")
 	}
+	// The lock/replay guard may still need the original request-local evidence.
+	// Narrow this copy before constructing any incident, candidate, or JSON bundle.
+	scope := cfg.RecordScope()
+	if scope != "full" {
+		captured.Text, captured.Reason = "", ""
+		captured.Envelope = promptfilter.RequestEnvelope{}
+		body, available = nil, false
+	}
 	preview := promptfilter.RedactedPreview(captured.Text, 2000)
+	if scope == "snippets" {
+		preview = captured.Snippet
+	}
 	checkText := promptfilter.RedactedPreview(captured.Text, promptFilterFullTextMaxRunes)
 	learningSourceText := strings.TrimSpace(envelopeDirectCurrentUserText(captured.Envelope))
 	if learningSourceText == "" && captured.PrimaryOrigin == string(promptfilter.OriginApplicationCandidate) {

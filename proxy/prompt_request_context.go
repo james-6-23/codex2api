@@ -54,6 +54,7 @@ func resetPromptRequestSecurityFrame(c *gin.Context) {
 		// A WebSocket connection carries multiple logical requests. Never let a
 		// prior turn's upstream CYB decision leak into the next turn.
 		c.Set(newAPIUpstreamCyberDecisionContextKey, nil)
+		c.Set(promptRuleLearningEvidenceContextKey, nil)
 	}
 }
 
@@ -66,6 +67,7 @@ func releasePromptRequestFrameBody(c *gin.Context) {
 	}
 	c.Set("raw_body", nil)
 	c.Set(ingressRequestBodyContextKey, nil)
+	c.Set(promptRuleLearningEvidenceContextKey, nil)
 	c.Set(promptRequestSecurityContextKey, nil)
 }
 

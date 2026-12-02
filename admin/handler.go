@@ -72,8 +72,7 @@ type Handler struct {
 	refreshAccount            func(context.Context, int64) error
 	probeUsage                func(context.Context, *auth.Account) error
 
-	promptRequestRecording bool
-	promptTraceExporter    *promptTraceExporter
+	promptTraceExporter *promptTraceExporter
 
 	codexUsageRefreshRunning atomic.Bool
 
@@ -9562,6 +9561,8 @@ type settingsResponse struct {
 	PromptFilterStrictThreshold        int                              `json:"prompt_filter_strict_threshold"`
 	PromptFilterStrictTerminalEnabled  bool                             `json:"prompt_filter_strict_terminal_enabled"`
 	PromptFilterAdvancedConfig         string                           `json:"prompt_filter_advanced_config"`
+	PromptFilterRecordScope            string                           `json:"prompt_filter_record_scope"`
+	PromptRequestRecordingEnabled      bool                             `json:"prompt_request_recording_enabled"`
 	PromptFilterLogMatches             bool                             `json:"prompt_filter_log_matches"`
 	PromptFilterMaxTextLength          int                              `json:"prompt_filter_max_text_length"`
 	PromptFilterSensitiveWords         string                           `json:"prompt_filter_sensitive_words"`
@@ -10623,6 +10624,8 @@ func (h *Handler) GetSettings(c *gin.Context) {
 		PromptFilterStrictThreshold:         promptFilterCfg.StrictThreshold,
 		PromptFilterStrictTerminalEnabled:   promptFilterCfg.StrictTerminalEnabled,
 		PromptFilterAdvancedConfig:          promptFilterAdvancedRaw,
+		PromptFilterRecordScope:             promptFilterCfg.RecordScope(),
+		PromptRequestRecordingEnabled:       promptFilterCfg.RecordsRequests(),
 		PromptFilterLogMatches:              promptFilterCfg.LogMatches,
 		PromptFilterMaxTextLength:           promptFilterCfg.MaxTextLength,
 		PromptFilterSensitiveWords:          promptFilterCfg.SensitiveWords,
@@ -12572,6 +12575,8 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 		adminSecretForDisplay = ""
 	}
 	modelCooldownSettings := h.store.GetModelCooldownSettings()
+	// An unrelated save can read another replica's persisted scope without applying it here.
+	activePromptFilter := h.store.GetPromptFilterConfigSnapshot()
 
 	c.JSON(http.StatusOK, settingsResponse{
 		antigravityOAuthSettingsView:        currentAntigravityOAuthSettingsView(),
@@ -12708,12 +12713,14 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 		ResinURL:                            resinURL,
 		ResinPlatformName:                   resinPlatformName,
 		CodexEgress:                         proxy.CurrentCodexEgressSummary(),
-		PromptFilterEnabled:                 promptFilterCfg.Enabled,
+		PromptFilterEnabled:                 activePromptFilter.Enabled,
 		PromptFilterMode:                    promptFilterCfg.Mode,
 		PromptFilterThreshold:               promptFilterCfg.Threshold,
 		PromptFilterStrictThreshold:         promptFilterCfg.StrictThreshold,
 		PromptFilterStrictTerminalEnabled:   promptFilterCfg.StrictTerminalEnabled,
 		PromptFilterAdvancedConfig:          promptFilterAdvancedRaw,
+		PromptFilterRecordScope:             activePromptFilter.RecordScope(),
+		PromptRequestRecordingEnabled:       activePromptFilter.RecordsRequests(),
 		PromptFilterLogMatches:              promptFilterCfg.LogMatches,
 		PromptFilterMaxTextLength:           promptFilterCfg.MaxTextLength,
 		PromptFilterSensitiveWords:          promptFilterCfg.SensitiveWords,

@@ -17,7 +17,8 @@ import { useConfirmDialog } from '../hooks/useConfirmDialog'
 import { formatBeijingTime, formatRelativeTime } from '../utils/time'
 import { getErrorMessage } from '../utils/error'
 import { getPromptFilterScoreBand, normalizePromptFilterScore } from '../lib/promptFilterScore'
-import { parseAdvancedConfigDocument, patchAdvancedConfigDocument, readAdvancedConfigPath } from '../types'
+import { diffAdvancedConfigObjects, normalizePromptRecordScope, parseAdvancedConfigDocument, patchAdvancedConfigDocument, PROMPT_RECORD_SCOPES, readAdvancedConfigPath } from '../types'
+import type { PromptRecordScope } from '../types'
 import type { AdvancedConfigObject, AdvancedConfigPatch, PromptFilterLog, PromptFilterMatch, PromptFilterRule, PromptFilterRulesResponse, PromptFilterTestResponse, PromptGuardConfig, PromptGuardLayer, PromptGuardMode, PromptGuardProfile, PromptGuardProvider, PromptIdentityUpdateMode, PromptIntelligenceAIAnalysisResponse, PromptIntelligenceAIProvider, PromptIntelligenceCandidate, PromptIntelligenceEvidenceResponse, PromptIntelligenceGatewayKey, PromptIntelligenceRun, PromptPolicyAuditHealth, PromptPolicyIncident, PromptPolicyIncidentDetailResponse, PromptReviewAPIKeyDescriptor, PromptReviewKeyTestResult, PromptReviewProfile, PromptReviewTestResponse, PromptRiskProfile, PromptRiskProfileDetailResponse, SystemSettings, PromptLogRetention, PromptRiskIncidentSubject, PromptIntelligenceDraftSuggestion } from '../types'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -52,13 +53,11 @@ type PromptFilterView = typeof PROMPT_FILTER_VIEWS[number]
 
 type PromptFilterForm = Pick<
   SystemSettings,
-  | 'prompt_filter_enabled'
   | 'prompt_filter_mode'
   | 'prompt_filter_threshold'
   | 'prompt_filter_strict_threshold'
   | 'prompt_filter_strict_terminal_enabled'
   | 'prompt_filter_advanced_config'
-  | 'prompt_filter_log_matches'
   | 'prompt_filter_max_text_length'
   | 'prompt_filter_sensitive_words'
   | 'prompt_filter_custom_patterns'
@@ -443,13 +442,11 @@ function parseAdvancedProtection(value: AdvancedConfigObject): AdvancedProtectio
 }
 
 const defaultForm: PromptFilterForm = {
-  prompt_filter_enabled: false,
   prompt_filter_mode: 'block',
   prompt_filter_threshold: 50,
   prompt_filter_strict_threshold: 90,
   prompt_filter_strict_terminal_enabled: true,
   prompt_filter_advanced_config: '{}',
-  prompt_filter_log_matches: true,
   prompt_filter_max_text_length: 81920,
   prompt_filter_sensitive_words: '',
   prompt_filter_custom_patterns: '[]',
@@ -533,13 +530,11 @@ function customRuleDraftFromRule(rule: PromptFilterRule): CustomRuleDraft {
 }
 
 const normalizePromptFilterForm = (settings?: SystemSettings | null): PromptFilterForm => ({
-  prompt_filter_enabled: Boolean(settings?.prompt_filter_enabled),
   prompt_filter_mode: settings?.prompt_filter_mode || 'block',
   prompt_filter_threshold: settings?.prompt_filter_threshold || 50,
   prompt_filter_strict_threshold: settings?.prompt_filter_strict_threshold || 90,
   prompt_filter_strict_terminal_enabled: settings?.prompt_filter_strict_terminal_enabled ?? true,
   prompt_filter_advanced_config: settings?.prompt_filter_advanced_config || '{}',
-  prompt_filter_log_matches: settings?.prompt_filter_log_matches ?? true,
   prompt_filter_max_text_length: settings?.prompt_filter_max_text_length || 81920,
   prompt_filter_sensitive_words: settings?.prompt_filter_sensitive_words || '',
   prompt_filter_custom_patterns: settings?.prompt_filter_custom_patterns || '[]',
@@ -567,10 +562,35 @@ function parseJSONList<T>(raw: string, fallback: T[] = []): T[] {
   }
 }
 
-function promptFilterSavePayload(form: PromptFilterForm): Partial<SystemSettings> {
-  const payload: Partial<SystemSettings> = { ...form }
-  // 自定义规则使用独立的并发保护写入流程；普通设置保存不得回写旧快照。
+function promptFilterSavePayload(
+  form: PromptFilterForm,
+  savedForm: PromptFilterForm,
+  savedInspectionEnabled: boolean,
+  inspectionDraft?: boolean,
+  scopeDraft?: PromptRecordScope,
+): Partial<SystemSettings> {
+  if (!(inspectionDraft ?? savedInspectionEnabled)) {
+    return inspectionDraft === false ? { prompt_filter_enabled: false } : {}
+  }
+  const payload: Partial<SystemSettings> = {}
+  for (const key of Object.keys(form) as (keyof PromptFilterForm)[]) {
+    if (form[key] !== savedForm[key]) Object.assign(payload, { [key]: form[key] })
+  }
+  if (inspectionDraft !== undefined) payload.prompt_filter_enabled = inspectionDraft
+  // Custom rules and recording scope each have their own explicit editor.
   delete payload.prompt_filter_custom_patterns
+  const advanced = payload.prompt_filter_advanced_config
+  if (advanced !== undefined || scopeDraft !== undefined) {
+    const draft = parseAdvancedConfigDocument(advanced ?? '{}').value
+    if (draft) {
+      const patch: AdvancedConfigObject = advanced === undefined ? {} : diffAdvancedConfigObjects(parseAdvancedConfigDocument(savedForm.prompt_filter_advanced_config).value ?? {}, draft)
+      delete patch.request_recording_enabled
+      delete patch.record_scope
+      if (scopeDraft !== undefined) patch.record_scope = scopeDraft
+      if (Object.keys(patch).length) payload.prompt_filter_advanced_config = JSON.stringify(patch)
+      else delete payload.prompt_filter_advanced_config
+    }
+  }
   // 展示用字段，不参与写入。
   delete payload.prompt_filter_review_api_key_configured
   delete payload.prompt_filter_review_api_key_count
@@ -650,26 +670,25 @@ export default function PromptFilter() {
     { label: '/v1/images/generations', value: '/v1/images/generations' },
   ]
 
-  const saveSettings = async (partial?: Partial<SystemSettings>) => {
-    if (advancedConfigError) {
+  const saveSettings = async (payload: Partial<SystemSettings>) => {
+    if (!Object.keys(payload).length) return true
+    if (payload.prompt_filter_advanced_config && advancedConfigError) {
       showToast(t('promptFilter.advancedConfigInvalidSave'), 'error')
-      return
+      return false
     }
     setSaving(true)
     let updated: SystemSettings
     try {
-      const payload = partial ?? promptFilterSavePayload(form)
       updated = await api.updateSettings(payload)
     } catch (err) {
       showToast(`${t('promptFilter.saveFailed')}: ${getErrorMessage(err)}`, 'error')
       setSaving(false)
-      return
+      return false
     }
 
     setForm(normalizePromptFilterForm(updated))
     setData((current) => ({ ...current, settings: updated }))
     setSettingsSaveRevision((revision) => revision + 1)
-    setSaving(false)
     const quarantines = updated.prompt_filter_pattern_quarantines ?? []
     if (quarantines.length > 0) {
       showToast(t('promptFilter.saveQuarantined', { count: quarantines.length }), 'warning')
@@ -692,6 +711,8 @@ export default function PromptFilter() {
     if (rulesResult.status === 'rejected' || logsResult.status === 'rejected') {
       showToast(t('promptFilter.saveRefreshFailed'), 'warning')
     }
+    setSaving(false)
+    return true
   }
 
   const runTest = async () => {
@@ -741,26 +762,13 @@ export default function PromptFilter() {
           title={t('promptFilter.title')}
           description={t('promptFilter.description')}
           actions={
-            activeView === 'overview' ? (
-              <>
-                <Button variant="outline" onClick={() => void reload()}>
-                  <RefreshCw className="size-3.5" />
-                  {t('common.refresh')}
-                </Button>
-                <Button onClick={() => void saveSettings()} disabled={saving || Boolean(advancedConfigError)}>
-                  <Save className="size-4" />
-                  {saving ? t('common.saving') : t('common.save')}
-                </Button>
-              </>
-            ) : (
-              <Button variant="outline" onClick={() => {
-                if (activeView === 'requests') setRequestRefresh((value) => value + 1)
-                else void reload()
-              }}>
-                <RefreshCw className="size-3.5" />
-                {t('common.refresh')}
-              </Button>
-            )
+            <Button variant="outline" onClick={() => {
+              if (activeView === 'requests') setRequestRefresh((value) => value + 1)
+              else void reload()
+            }}>
+              <RefreshCw className="size-3.5" />
+              {t('common.refresh')}
+            </Button>
           }
         />
 
@@ -800,11 +808,12 @@ export default function PromptFilter() {
               setForm(normalizePromptFilterForm(settings))
               setData((current) => ({ ...current, settings }))
             }}
-            onSave={() => void saveSettings()}
+            savedSettings={data.settings}
+            onSave={saveSettings}
           />
         ) : null}
 
-        {activeView === 'logs' ? <LogsView onPromptLogsChanged={refreshRecentLogs} /> : null}
+        {activeView === 'logs' ? <LogsView settings={data.settings} onPromptLogsChanged={refreshRecentLogs} /> : null}
 
         {activeView === 'requests' ? <PromptRequestRecords refresh={requestRefresh} /> : null}
 
@@ -1446,12 +1455,13 @@ function AdvancedProtectionEditor({
 }
 
 function FieldHint({ label, hint }: { label: string; hint?: string }) {
+  const { t } = useTranslation()
   if (!hint) return null
   return (
     <TooltipProvider delayDuration={150}>
       <Tooltip>
         <TooltipTrigger asChild>
-          <button type="button" aria-label={`${label} help`} className="shrink-0 text-muted-foreground hover:text-primary" onClick={(event) => event.preventDefault()}>
+          <button type="button" aria-label={t('promptFilter.inspection.fieldHelp', { label })} className="shrink-0 rounded-sm text-muted-foreground hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={(event) => event.preventDefault()}>
             <HelpCircle className="size-3" />
           </button>
         </TooltipTrigger>
@@ -2894,6 +2904,7 @@ function OverviewView({
   advancedConfigError,
   settingsSaveRevision,
   onSettingsChanged,
+  savedSettings,
   onSave,
 }: {
   form: PromptFilterForm
@@ -2916,7 +2927,8 @@ function OverviewView({
   advancedConfigError: string | null
   settingsSaveRevision: number
   onSettingsChanged: (settings: SystemSettings) => void
-  onSave: () => void
+  savedSettings: SystemSettings | null
+  onSave: (payload: Partial<SystemSettings>) => Promise<boolean>
 }) {
   const { t } = useTranslation()
   const { showToast } = useToast()
@@ -2949,7 +2961,34 @@ function OverviewView({
   const [reviewProfilesLoading, setReviewProfilesLoading] = useState(false)
   const [reviewProfileActionID, setReviewProfileActionID] = useState<string | null>(null)
   const { confirm, confirmDialog } = useConfirmDialog()
-  const [advancedOpen, setAdvancedOpen] = useState(false)
+  const [params, setParams] = useSearchParams()
+  const advancedOpen = params.get('advanced') === '1'
+  const savedForm = useMemo(() => normalizePromptFilterForm(savedSettings), [savedSettings])
+  const savedInspectionEnabled = savedSettings?.prompt_filter_enabled === true
+  const savedRecordScope = normalizePromptRecordScope(savedSettings?.prompt_filter_record_scope)
+  const [inspectionDraft, setInspectionDraft] = useState<boolean>()
+  const [scopeDraft, setScopeDraft] = useState<PromptRecordScope>()
+  const inspectionEnabled = inspectionDraft ?? savedInspectionEnabled
+  const recordScope = scopeDraft ?? savedRecordScope
+  useEffect(() => {
+    if (!advancedOpen) {
+      setInspectionDraft(undefined)
+      setScopeDraft(undefined)
+      setForm(savedForm)
+    }
+  }, [advancedOpen, savedForm, setForm])
+  const setAdvancedOpen = (open: boolean) => {
+    setParams((current) => {
+      const next = new URLSearchParams(current)
+      if (open) next.set('advanced', '1')
+      else next.delete('advanced')
+      return next
+    }, { replace: true })
+  }
+  const saveAdvancedSettings = async () => {
+    const payload = promptFilterSavePayload(form, savedForm, savedInspectionEnabled, inspectionDraft, scopeDraft)
+    if (await onSave(payload)) setAdvancedOpen(false)
+  }
   const [reviewSettingsOpen, setReviewSettingsOpen] = useState(false)
   const [newAPISettingsOpen, setNewAPISettingsOpen] = useState(false)
   const [expertSettingsOpen, setExpertSettingsOpen] = useState(false)
@@ -2958,7 +2997,14 @@ function OverviewView({
     () => parseAdvancedProtection(advancedDocument.value ?? {}),
     [advancedDocument.value],
   )
-  const protectionStrategy = form.prompt_filter_enabled ? form.prompt_filter_mode : 'off'
+  const savedModeLabel = modeOptions.find((item) => item.value === savedForm.prompt_filter_mode)?.label ?? t('promptFilter.unknownMode')
+  const savedGuardMode = parsePromptGuardMode(readAdvancedConfigPath(parseAdvancedConfigDocument(savedForm.prompt_filter_advanced_config).value, ['guard', 'mode']))
+  const draftGuardMode = parsePromptGuardMode(readAdvancedConfigPath(advancedDocument.value, ['guard', 'mode']))
+  const guardOverrideLabel = (mode: PromptGuardMode) => t('promptFilter.inspection.guardOverride', { mode: t(`promptFilter.guard.modes.${mode}.label`) })
+  const savedScopeLabel = t(`promptFilter.inspection.scopes.${savedRecordScope}.label`)
+  const savedStatus = savedInspectionEnabled
+    ? t('promptFilter.inspection.savedActive', { mode: savedModeLabel, scope: savedScopeLabel, context: savedGuardMode === 'inherit' ? undefined : 'base' })
+    : t('promptFilter.inspection.savedOff')
   const reviewStrategy = !form.prompt_filter_review_enabled
     ? 'off'
     : form.prompt_filter_review_fail_closed ? 'fail_closed' : 'fail_open'
@@ -2979,9 +3025,7 @@ function OverviewView({
     adaptiveReview.enabled ? t('promptFilter.enabledFeatures.adaptiveReview') : null,
   ].filter((label): label is string => Boolean(label))
   const updateProtectionStrategy = (value: string) => {
-    setForm((current) => value === 'off'
-      ? { ...current, prompt_filter_enabled: false }
-      : { ...current, prompt_filter_enabled: true, prompt_filter_mode: value })
+    setForm((current) => ({ ...current, prompt_filter_mode: value }))
   }
   const updateReviewStrategy = (value: string) => {
     setReviewTestResult(null)
@@ -3237,10 +3281,8 @@ function OverviewView({
       ])
       return {
         ...current,
-        prompt_filter_enabled: true,
         prompt_filter_mode: recommendedStrength === 'monitor' ? 'monitor' : 'block',
         prompt_filter_strict_terminal_enabled: recommendedStrength !== 'monitor',
-        prompt_filter_log_matches: true,
         prompt_filter_review_timeout_seconds: Math.min(current.prompt_filter_review_timeout_seconds || 8, 8),
         prompt_filter_advanced_config: patched.ok ? patched.serialized : current.prompt_filter_advanced_config,
       }
@@ -3252,16 +3294,10 @@ function OverviewView({
     <>
       <div className="mb-4 grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-3">
         <StatTile
-          label={t('promptFilter.status')}
-          value={(
-            <Badge variant={form.prompt_filter_enabled ? 'default' : 'outline'}>
-              {form.prompt_filter_enabled ? t('common.enabled') : t('common.disabled')}
-            </Badge>
-          )}
-        />
-        <StatTile
-          label={t('promptFilter.currentMode')}
-          value={modeOptions.find((item) => item.value === form.prompt_filter_mode)?.label ?? t('promptFilter.unknownMode')}
+          label={t('promptFilter.inspection.savedStatus')}
+          value={<Badge className="max-w-full whitespace-normal text-left" variant={savedInspectionEnabled ? 'default' : 'outline'}>{savedStatus}</Badge>}
+          sub={!savedInspectionEnabled ? t('promptFilter.inspection.savedScopePaused', { scope: savedScopeLabel })
+            : savedGuardMode !== 'inherit' ? guardOverrideLabel(savedGuardMode) : undefined}
         />
         <StatTile label={t('promptFilter.recentBlockedLogs')} value={stats.blocks} />
         <StatTile label={t('promptFilter.totalLogs')} value={totalLogs} />
@@ -3287,14 +3323,9 @@ function OverviewView({
 
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="rounded-lg border bg-background/80 p-3">
-                <div className="text-xs text-muted-foreground">{t('promptFilter.protectionStrategy')}</div>
-                <div className="mt-1 flex items-center gap-2 text-sm font-semibold">
-                  <Badge variant={form.prompt_filter_enabled ? 'default' : 'outline'}>
-                    {protectionStrategy === 'off'
-                      ? t('promptFilter.strategyOff')
-                      : modeOptions.find((item) => item.value === protectionStrategy)?.label}
-                  </Badge>
-                </div>
+                <div className="text-xs text-muted-foreground">{t('promptFilter.inspection.recordScope')}</div>
+                <div className="mt-1 text-sm font-semibold">{savedScopeLabel}</div>
+                <p className="mt-1 text-xs leading-5 text-muted-foreground">{t(`promptFilter.inspection.scopes.${savedRecordScope}.detail`)}</p>
               </div>
               <div className="rounded-lg border bg-background/80 p-3">
                 <div className="text-xs text-muted-foreground">{t('promptFilter.reviewStrategy')}</div>
@@ -3327,7 +3358,7 @@ function OverviewView({
               <div className="flex flex-wrap gap-1.5">
                 <Badge variant="outline">Responses / Chat / Messages / Images</Badge>
                 <Badge variant="outline">HTTP / SSE / WebSocket</Badge>
-                <Badge variant="outline">{t('promptFilter.coverageEveryRequest')}</Badge>
+                {savedInspectionEnabled ? <Badge variant="outline">{t('promptFilter.coverageEveryRequest')}</Badge> : null}
               </div>
               <Button variant="ghost" asChild>
                 <NavLink to="/prompt-filter/intelligence"><ClipboardCheck className="size-4" />{t('promptFilter.openLearningReview')}</NavLink>
@@ -3362,26 +3393,55 @@ function OverviewView({
         </Card>
       </div>
 
-      <Dialog open={advancedOpen} onOpenChange={setAdvancedOpen}>
+      <Dialog open={advancedOpen} onOpenChange={(open) => { if (!saving) setAdvancedOpen(open) }}>
         <DialogContent className="flex max-h-[92vh] w-[calc(100vw-2rem)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:max-w-6xl sm:p-0">
           <DialogHeader className="border-b px-5 pb-4 pt-5 pr-12 sm:px-6 sm:pt-6 sm:pr-12"><DialogTitle>{t('promptFilter.advancedTitle')}</DialogTitle><DialogDescription>{t('promptFilter.advancedDescription')}</DialogDescription></DialogHeader>
           <div className="thin-scrollbar min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4 sm:px-6">
+            <div className="rounded-xl border border-primary/20 bg-primary/[0.04] p-4">
+              <div className="flex items-start justify-between gap-4">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <label htmlFor="prompt-inspection-enabled" className="text-sm font-semibold">{t('promptFilter.inspection.enable')}</label>
+                    <FieldHint label={t('promptFilter.inspection.enable')} hint={t('promptFilter.inspection.masterHelp')} />
+                  </div>
+                  <p id="prompt-inspection-description" className="mt-1 text-sm leading-6 text-muted-foreground">{t('promptFilter.inspection.masterDescription')}</p>
+                </div>
+                <Switch
+                  id="prompt-inspection-enabled"
+                  aria-describedby="prompt-inspection-description"
+                  checked={inspectionEnabled}
+                  disabled={saving}
+                  onCheckedChange={(next) => setInspectionDraft(next === savedInspectionEnabled ? undefined : next)}
+                />
+              </div>
+              {!inspectionEnabled ? <p className="mt-2 text-xs font-medium text-foreground" role="status">{t('promptFilter.inspection.paused')}</p> : null}
+            </div>
+
+            <div className="grid gap-4 rounded-xl border p-4 sm:grid-cols-2">
+              <Field id="prompt-inspection-policy" label={t('promptFilter.inspection.strategy')} hint={t('promptFilter.inspection.strategyHelp')}>
+                <Select id="prompt-inspection-policy" value={form.prompt_filter_mode} onValueChange={updateProtectionStrategy} options={modeOptions} placeholder={t('promptFilter.unknownMode')} disabled={!inspectionEnabled || saving} />
+                <p className="text-xs leading-5 text-muted-foreground">{t('promptFilter.inspection.strategyDescription')}</p>
+                {inspectionEnabled && draftGuardMode !== 'inherit' ? <p className="text-xs font-medium">{guardOverrideLabel(draftGuardMode)}</p> : null}
+              </Field>
+              <Field id="prompt-inspection-scope" label={t('promptFilter.inspection.recordScope')} hint={t('promptFilter.inspection.scopeHelp')}>
+                <Select
+                  id="prompt-inspection-scope"
+                  value={recordScope}
+                  options={PROMPT_RECORD_SCOPES.map((scope) => ({ value: scope, label: t(`promptFilter.inspection.scopes.${scope}.label`) }))}
+                  onValueChange={(value) => setScopeDraft(value === savedRecordScope ? undefined : normalizePromptRecordScope(value))}
+                  disabled={!inspectionEnabled || saving}
+                />
+                <p className="text-xs leading-5 text-muted-foreground">{t(`promptFilter.inspection.scopes.${recordScope}.detail`)}</p>
+              </Field>
+            </div>
+
+            <div inert={!inspectionEnabled || saving} className={cn('space-y-4', !inspectionEnabled && 'opacity-50')}>
             <div className="rounded-xl border bg-muted/20 p-4">
               <div className="mb-4">
                 <h3 className="text-sm font-semibold">{t('promptFilter.dailyPolicyTitle')}</h3>
                 <p className="mt-1 text-xs leading-5 text-muted-foreground">{t('promptFilter.dailyPolicyDesc')}</p>
               </div>
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                <Field label={t('promptFilter.protectionStrategy')}>
-                  <Select
-                    value={protectionStrategy}
-                    onValueChange={updateProtectionStrategy}
-                    options={[
-                      { label: t('promptFilter.strategyOff'), value: 'off' },
-                      ...modeOptions,
-                    ]}
-                  />
-                </Field>
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 <Field label={t('promptFilter.reviewStrategy')}>
                   <Select
                     value={reviewStrategy}
@@ -3709,7 +3769,6 @@ function OverviewView({
                     <Field label={t('promptFilter.threshold')}><DraftNumberInput min={1} max={100} value={form.prompt_filter_threshold} onValueChange={(value) => setForm((current) => ({ ...current, prompt_filter_threshold: value }))} /></Field>
                     <Field label={t('promptFilter.strictThreshold')}><DraftNumberInput min={1} max={100} value={form.prompt_filter_strict_threshold} onValueChange={(value) => setForm((current) => ({ ...current, prompt_filter_strict_threshold: value }))} /></Field>
                     <Field label={t('promptFilter.strictTerminal')} hint={t('promptFilter.strictTerminalHint')}><Select value={form.prompt_filter_strict_terminal_enabled ? 'true' : 'false'} onValueChange={(value) => setForm((current) => ({ ...current, prompt_filter_strict_terminal_enabled: value === 'true' }))} options={booleanOptions} /></Field>
-                    <Field label={t('promptFilter.logMatches')}><Select value={form.prompt_filter_log_matches ? 'true' : 'false'} onValueChange={(value) => setForm((current) => ({ ...current, prompt_filter_log_matches: value === 'true' }))} options={booleanOptions} /></Field>
                     <Field label={t('promptFilter.maxTextLength')}><DraftNumberInput min={1024} max={262144} value={form.prompt_filter_max_text_length} onValueChange={(value) => setForm((current) => ({ ...current, prompt_filter_max_text_length: value }))} /></Field>
                   </div>
                   <Field label={t('promptFilter.sensitiveWords')}><Textarea rows={5} value={form.prompt_filter_sensitive_words} placeholder={t('promptFilter.sensitiveWordsPlaceholder')} onChange={(event) => setForm((current) => ({ ...current, prompt_filter_sensitive_words: event.target.value }))} /><span className="block text-xs leading-5 text-muted-foreground">{t('promptFilter.sensitiveWordsHint')}</span></Field>
@@ -3717,12 +3776,14 @@ function OverviewView({
                 </div>
               ) : null}
             </div>
+            </div>
           </div>
           <DialogFooter className="flex-wrap border-t px-5 py-4 sm:justify-between sm:px-6">
-            <div className="flex flex-wrap items-end gap-2">
+            <div inert={!inspectionEnabled || saving} className={cn('flex flex-wrap items-end gap-2', !inspectionEnabled && 'opacity-50')}>
               <div className="min-w-[210px] space-y-1.5">
                 <div className="text-xs font-semibold text-muted-foreground">{t('promptFilter.recommendedStrengthTitle')}</div>
                 <Select
+                  aria-label={t('promptFilter.recommendedStrengthTitle')}
                   value={recommendedStrength}
                   onValueChange={(value) => setRecommendedStrength(value as RecommendedProtectionStrength)}
                   options={(['monitor', 'block'] as RecommendedProtectionStrength[]).map((strength) => ({
@@ -3734,8 +3795,8 @@ function OverviewView({
               <Button variant="ghost" onClick={applyRecommendedProtection}><Shield className="size-4" />{t('promptFilter.applyRecommended')}</Button>
             </div>
             <div className="flex gap-2">
-              <Button variant="outline" onClick={() => setAdvancedOpen(false)}>{t('common.close')}</Button>
-              <Button onClick={() => { onSave(); setAdvancedOpen(false) }} disabled={saving || Boolean(advancedConfigError)}><Save className="size-4" />{saving ? t('common.saving') : t('common.save')}</Button>
+              <Button variant="outline" onClick={() => setAdvancedOpen(false)} disabled={saving}>{t('common.close')}</Button>
+              <Button onClick={() => void saveAdvancedSettings()} disabled={saving || (inspectionEnabled ? Boolean(advancedConfigError) : inspectionDraft === undefined)}><Save className="size-4" />{saving ? t('common.saving') : t('common.save')}</Button>
             </div>
           </DialogFooter>
         </DialogContent>
@@ -3851,7 +3912,7 @@ function PromptLogFilterControls({
 
 type PromptLogClearSection = 'incidents' | 'review' | 'local'
 
-function LogsView({ onPromptLogsChanged }: { onPromptLogsChanged: () => Promise<void> }) {
+function LogsView({ settings, onPromptLogsChanged }: { settings: SystemSettings | null; onPromptLogsChanged: () => Promise<void> }) {
   const { t } = useTranslation()
   const { showToast } = useToast()
   const [searchParams] = useSearchParams()
@@ -4103,6 +4164,12 @@ function LogsView({ onPromptLogsChanged }: { onPromptLogsChanged: () => Promise<
             </Button>
           </div>
         </div>
+        <div className="mb-4 rounded-lg border bg-muted/20 p-3 text-sm">
+          <p className="font-medium">{t(!settings ? 'promptFilter.inspection.statusUnavailable' : settings.prompt_filter_enabled
+            ? `promptFilter.inspection.logsNew.${normalizePromptRecordScope(settings.prompt_filter_record_scope)}`
+            : 'promptFilter.inspection.logsPaused')}</p>
+          <p className="mt-1 text-xs leading-5 text-muted-foreground">{t('promptFilter.inspection.logsHistory')}</p>
+        </div>
 
         <div className="space-y-5">
           <section className="rounded-xl border p-4">
@@ -4110,6 +4177,9 @@ function LogsView({ onPromptLogsChanged }: { onPromptLogsChanged: () => Promise<
               <div className="min-w-0">
                 <div className="text-sm font-semibold">{t('promptFilter.retention.title')}</div>
                 <p className="mt-1 text-xs text-muted-foreground">{t('promptFilter.retention.description')}</p>
+                {retention ? <p className="mt-1 text-xs font-medium">{retention.retention_days > 0
+                  ? t('promptFilter.inspection.logsRetention', { days: retention.retention_days })
+                  : t('promptFilter.inspection.logsRetentionOff')}</p> : null}
                 <p className="mt-1 text-xs text-muted-foreground">
                   {retention?.last_run_at
                     ? t('promptFilter.retention.lastRun', {
@@ -5745,15 +5815,16 @@ function SectionTitle({ title }: { title: string }) {
   return <h3 className="text-base font-semibold leading-tight text-foreground">{title}</h3>
 }
 
-function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+function Field({ id, label, hint, children }: { id?: string; label: string; hint?: string; children: ReactNode }) {
+  const Wrapper = id ? 'div' : 'label'
   return (
-    <label className="block min-w-0 space-y-2">
+    <Wrapper className="block min-w-0 space-y-2">
       <span className="flex items-center gap-1.5 text-sm font-semibold leading-none text-foreground">
-        {label}
-        {hint ? <TooltipProvider delayDuration={150}><Tooltip><TooltipTrigger asChild><button type="button" aria-label={`${label} help`} className="text-muted-foreground hover:text-primary" onClick={(event) => event.preventDefault()}><HelpCircle className="size-3.5" /></button></TooltipTrigger><TooltipContent className="max-w-[320px] whitespace-normal leading-relaxed">{hint}</TooltipContent></Tooltip></TooltipProvider> : null}
+        {id ? <label htmlFor={id}>{label}</label> : label}
+        <FieldHint label={label} hint={hint} />
       </span>
       {children}
-    </label>
+    </Wrapper>
   )
 }
 

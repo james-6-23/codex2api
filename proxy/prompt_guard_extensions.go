@@ -94,7 +94,7 @@ type promptSessionCorrelationPending struct {
 // guard policy. Heuristic short-fragment linking remains administrator opt-in
 // and shadow-only session context.
 func (h *Handler) enrichPromptGuardSession(c *gin.Context, cfg promptfilter.Config, signedBody []byte, envelope *promptfilter.RequestEnvelope) (*promptSessionCorrelationPending, error) {
-	if h == nil || h.cache == nil || c == nil || envelope == nil || !cfg.Enabled || !cfg.Advanced.Session.Enabled {
+	if h == nil || h.cache == nil || c == nil || envelope == nil || !cfg.Enabled || cfg.RecordScope() != "full" || !cfg.Advanced.Session.Enabled {
 		return nil, nil
 	}
 	sessionCfg := cfg.Advanced.Session
@@ -205,7 +205,7 @@ func envelopeDirectCurrentUserText(envelope promptfilter.RequestEnvelope) string
 // commitPromptGuardSession stores only requests that were not blocked. This
 // prevents rejected payloads from poisoning later continuation checks.
 func (h *Handler) commitPromptGuardSession(c *gin.Context, cfg promptfilter.Config, pending *promptSessionCorrelationPending, decision promptfilter.Decision) error {
-	if h == nil || h.cache == nil || pending == nil || pending.Key == "" || decision.Action == promptfilter.ActionBlock {
+	if h == nil || h.cache == nil || !cfg.Enabled || cfg.RecordScope() != "full" || pending == nil || pending.Key == "" || decision.Action == promptfilter.ActionBlock {
 		return nil
 	}
 	ctx := promptGuardRequestContext(c)
@@ -240,7 +240,7 @@ func (h *Handler) commitPromptGuardSession(c *gin.Context, cfg promptfilter.Conf
 // bounded parser service. Codex2API never fetches user-provided URLs directly,
 // which keeps SSRF and decompression-bomb handling outside the request process.
 func (h *Handler) enrichPromptGuardAttachments(ctx context.Context, cfg promptfilter.Config, envelope *promptfilter.RequestEnvelope) error {
-	if h == nil || envelope == nil || !cfg.Advanced.Attachment.Enabled {
+	if h == nil || envelope == nil || !cfg.Enabled || !cfg.Advanced.Attachment.Enabled {
 		return nil
 	}
 	attachmentCfg := cfg.Advanced.Attachment
@@ -318,7 +318,7 @@ func (h *Handler) enrichPromptGuardAttachments(ctx context.Context, cfg promptfi
 	}
 	h.clearPromptExtensionFailure(ctx, breakerKey)
 	appendPromptAttachmentText(envelope, result, attachmentCfg.MaxExtractedChars, attachmentCfg.MaxFiles)
-	if h.cache != nil && attachmentCfg.CacheTTLSeconds > 0 {
+	if h.cache != nil && cfg.RecordScope() == "full" && attachmentCfg.CacheTTLSeconds > 0 {
 		_ = h.cache.SetRuntime(ctx, promptAttachmentCacheNamespace, cacheKey, body, time.Duration(attachmentCfg.CacheTTLSeconds)*time.Second)
 	}
 	return nil

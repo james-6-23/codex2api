@@ -193,6 +193,9 @@ func (h *Handler) evaluatePromptGuard(c *gin.Context, rawBody []byte, signedBody
 }
 
 func (h *Handler) evaluatePromptGuardWithConfig(c *gin.Context, cfg promptfilter.Config, rawBody []byte, signedBody []byte, endpoint string, model string, transport promptfilter.Transport) promptGuardEvaluation {
+	if !cfg.Enabled {
+		return disabledPromptGuardEvaluation(cfg)
+	}
 	requestedModel, effectiveModel, trustedProfile, profileOverride, modeOverride, providerOverride, providerOverrideSet := h.resolvePromptGuardOverrides(c, cfg, signedBody, model)
 	envelope := promptfilter.BuildEnvelopeWithModelsAndConfig(
 		rawBody,
@@ -232,6 +235,9 @@ func (h *Handler) evaluatePromptGuardText(c *gin.Context, text string, endpoint 
 }
 
 func (h *Handler) evaluatePromptGuardTextWithConfig(c *gin.Context, cfg promptfilter.Config, text string, endpoint string, model string) promptGuardEvaluation {
+	if !cfg.Enabled {
+		return disabledPromptGuardEvaluation(cfg)
+	}
 	signedBody := ingressRequestBody(c, nil)
 	requestedModel, effectiveModel, trustedProfile, profileOverride, modeOverride, providerOverride, providerOverrideSet := h.resolvePromptGuardOverrides(c, cfg, signedBody, model)
 	envelope := promptfilter.BuildTextEnvelopeWithModelsAndConfig(
@@ -261,6 +267,10 @@ func (h *Handler) evaluatePromptGuardTextWithConfig(c *gin.Context, cfg promptfi
 	}
 	evaluation.Decision.Errors = append(evaluation.Decision.Errors, extensionErrors...)
 	return evaluation
+}
+
+func disabledPromptGuardEvaluation(cfg promptfilter.Config) promptGuardEvaluation {
+	return promptGuardEvaluation{Config: cfg, Decision: promptfilter.Decision{Action: promptfilter.ActionAllow}, Verdict: promptfilter.Verdict{Action: promptfilter.ActionAllow}}
 }
 
 func promptGuardRequestContext(c *gin.Context) context.Context {
@@ -382,7 +392,7 @@ func (h *Handler) evaluatePromptGuardEnvelope(c *gin.Context, cfg promptfilter.C
 }
 
 func (h *Handler) scheduleDeferredPromptGuardAudit(c *gin.Context, endpoint string, model string, source string, errorCode string, evaluation promptGuardEvaluation) {
-	if h == nil || h.db == nil || source != "local_filter" || !evaluation.Config.LogMatches {
+	if h == nil || h.db == nil || source != "local_filter" || !evaluation.Config.Enabled || !evaluation.Config.LogMatches {
 		return
 	}
 	audit, ok := evaluation.Decision.DeferredAudit()
@@ -396,7 +406,6 @@ func (h *Handler) scheduleDeferredPromptGuardAudit(c *gin.Context, endpoint stri
 		audit:          audit,
 		auditContext:   h.capturePromptFilterAuditContext(c),
 		envelope:       envelopeMeta,
-		currentPreview: promptfilter.RedactedPreview(evaluation.Verdict.TextPreview, 500),
 		currentChars:   evaluation.Verdict.ExtractedChars,
 		endpoint:       endpoint,
 		model:          model,
@@ -404,6 +413,9 @@ func (h *Handler) scheduleDeferredPromptGuardAudit(c *gin.Context, endpoint stri
 		errorCode:      errorCode,
 		logMatches:     evaluation.Config.LogMatches,
 		queuedAt:       time.Now(),
+	}
+	if job.auditContext.recordScope == "full" {
+		job.currentPreview = promptfilter.RedactedPreview(evaluation.Verdict.TextPreview, 500)
 	}
 	performance := evaluation.Config.Advanced.Guard.Performance
 	status, reason := defaultPromptGuardShadowDispatcher.enqueue(job, performance.ShadowWorkers, performance.ShadowQueueSize)
@@ -476,6 +488,13 @@ func runDeferredPromptGuardAudit(ctx context.Context, job promptGuardShadowAudit
 	// switch must stop stale queued evidence from being persisted.
 	if !promptGuardShadowLoggingEnabled(job) {
 		return nil
+	}
+	// A later opt-in must not expand the scope of an already queued request.
+	if job.handler.store != nil {
+		current := job.handler.store.GetPromptFilterConfigSnapshot().RecordScope()
+		if current == "events" || job.auditContext.recordScope == "full" {
+			job.auditContext.recordScope = current
+		}
 	}
 	if err := job.handler.logPromptFilterVerdictWithAuditContext(
 		ctx,

@@ -100,7 +100,7 @@ func (h *Handler) applyPromptSemanticProtection(c *gin.Context, text string, ver
 }
 
 func (h *Handler) applyPromptRisk(c *gin.Context, verdict promptfilter.Verdict, cfg promptfilter.Config) promptfilter.Verdict {
-	if h == nil || h.cache == nil || c == nil {
+	if !cfg.Enabled || h == nil || h.cache == nil || c == nil {
 		return verdict
 	}
 	risk := cfg.Advanced.Risk
@@ -210,6 +210,9 @@ func applyPromptSidecar(ctx context.Context, text string, verdict promptfilter.V
 }
 
 func (h *Handler) applyPromptSidecarWithState(ctx context.Context, text string, verdict promptfilter.Verdict, cfg promptfilter.Config, cleanRequest bool) promptfilter.Verdict {
+	if !cfg.Enabled {
+		return verdict
+	}
 	sc := promptfilter.NormalizeAdvancedConfig(cfg.Advanced).Sidecar
 	baseURL := strings.TrimSpace(sc.BaseURL)
 	if baseURL == "" {
@@ -277,7 +280,17 @@ func (h *Handler) applyPromptSidecarWithState(ctx context.Context, text string, 
 	result.Score = max(0, min(100, result.Score))
 	h.clearPromptExtensionFailure(ctx, breakerKey)
 	if h != nil && h.cache != nil && sc.CacheTTLSeconds > 0 {
-		if raw, err := json.Marshal(result); err == nil {
+		cached := result
+		if cfg.RecordScope() != "full" {
+			// The scanner can echo input in any returned string. Only action and
+			// score affect enforcement on a cache hit.
+			cached = sidecarResponse{Score: result.Score}
+			switch strings.ToLower(result.Action) {
+			case promptfilter.ActionBlock, promptfilter.ActionWarn:
+				cached.Action = strings.ToLower(result.Action)
+			}
+		}
+		if raw, err := json.Marshal(cached); err == nil {
 			_ = h.cache.SetRuntime(ctx, promptSidecarCacheNamespace, cacheKey, raw, time.Duration(sc.CacheTTLSeconds)*time.Second)
 		}
 	}

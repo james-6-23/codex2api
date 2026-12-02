@@ -1127,7 +1127,17 @@ func (h *Handler) migrateLegacyAutomaticIntelligenceRules(ctx context.Context) e
 }
 
 func (h *Handler) insertIntelligenceLog(ctx context.Context, source, action, model string, value any, errors []string) {
-	data, _ := json.Marshal(value)
-	errorText := strings.Join(errors, "; ")
-	_ = h.db.InsertPromptFilterLog(ctx, &database.PromptFilterLogInput{Source: source, Endpoint: "prompt_intelligence", Model: model, Action: action, Mode: "audit", MatchedPatterns: "[]", TextPreview: promptfilter.RedactedPreview(string(data), 500), FullText: string(data), ErrorCode: errorText})
+	// This is an administrative operation, not a request inspection. Its
+	// candidate/model payload may nevertheless contain historical prompt text.
+	input := &database.PromptFilterLogInput{Source: source, Endpoint: "prompt_intelligence", Model: model, Action: action, Mode: "audit", MatchedPatterns: "[]"}
+	if h.store != nil {
+		cfg := h.store.GetPromptFilterConfigSnapshot()
+		if cfg.Enabled && cfg.RecordScope() == "full" {
+			data, _ := json.Marshal(value)
+			input.TextPreview = promptfilter.RedactedPreview(string(data), 500)
+			input.FullText = string(data)
+			input.ErrorCode = strings.Join(errors, "; ")
+		}
+	}
+	_ = h.db.InsertPromptFilterLog(ctx, input)
 }

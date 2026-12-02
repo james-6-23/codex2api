@@ -148,6 +148,7 @@ func TestPromptPolicyIncidentProtocolMatrixKeepsExactUsageLinks(t *testing.T) {
 	defer db.Close()
 	store := auth.NewStore(nil, nil, &database.SystemSettings{
 		MaxConcurrency: 2, PromptFilterEnabled: true, PromptFilterMode: promptfilter.ModeBlock,
+		PromptFilterAdvancedConfig: `{"record_scope":"full"}`,
 		PromptFilterThreshold: 50, PromptFilterMaxTextLength: promptfilter.DefaultMaxTextLength,
 		PromptFilterCustomPatterns: "[]", PromptFilterDisabledPatterns: "[]",
 	})
@@ -267,6 +268,7 @@ func TestPromptPolicyIncidentRedactsAndBoundsSeparatedFields(t *testing.T) {
 	defer db.Close()
 	store := auth.NewStore(nil, nil, &database.SystemSettings{
 		MaxConcurrency: 2, PromptFilterEnabled: true, PromptFilterMode: promptfilter.ModeBlock,
+		PromptFilterAdvancedConfig: `{"record_scope":"full"}`,
 		PromptFilterThreshold: 50, PromptFilterMaxTextLength: promptfilter.DefaultMaxTextLength,
 		PromptFilterCustomPatterns: "[]", PromptFilterDisabledPatterns: "[]",
 	})
@@ -365,7 +367,7 @@ func TestPromptPolicyLearningEvidenceIncludesBoundedContextAndReview(t *testing.
 		t.Fatal(err)
 	}
 	defer db.Close()
-	handler := NewHandler(auth.NewStore(nil, nil, &database.SystemSettings{PromptFilterEnabled: true}), db, nil, nil)
+	handler := NewHandler(auth.NewStore(nil, nil, &database.SystemSettings{PromptFilterEnabled: true, PromptFilterAdvancedConfig: `{"record_scope":"full"}`}), db, nil, nil)
 	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
 	ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 	handler.capturePromptRuleLearningEvidence(ctx, "/v1/responses", "gpt-5.6-sol", promptGuardEvaluation{
@@ -488,6 +490,8 @@ func TestLogUpstreamCyberPolicyRecordsStreamingFailure(t *testing.T) {
 
 	store := auth.NewStore(nil, nil, &database.SystemSettings{
 		MaxConcurrency:               2,
+		PromptFilterEnabled:          true,
+		PromptFilterAdvancedConfig:   `{"record_scope":"full"}`,
 		PromptFilterMode:             promptfilter.ModeBlock,
 		PromptFilterThreshold:        50,
 		PromptFilterMaxTextLength:    promptfilter.DefaultMaxTextLength,
@@ -616,7 +620,7 @@ func TestUpstreamCyberPolicyStagesGlobalEvidenceWithoutChangingRuntimeRules(t *t
 	}
 }
 
-func TestUpstreamCyberPolicyStagesEvidenceWhenLocalFilterIsDisabled(t *testing.T) {
+func TestUpstreamCyberPolicyDoesNotStageEvidenceWhenLocalFilterIsDisabled(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	db, err := database.New("sqlite", filepath.Join(t.TempDir(), "cyber-disabled-filter.db"))
 	if err != nil {
@@ -634,24 +638,23 @@ func TestUpstreamCyberPolicyStagesEvidenceWhenLocalFilterIsDisabled(t *testing.T
 	ctx, _ := gin.CreateTestContext(recorder)
 	ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 	ctx.Request.Header.Set("X-NewAPI-Request-ID", "cyber-disabled-filter-request")
-	ctx.Set("raw_body", []byte(`{"model":"gpt-5.4","input":"分析上游安全告警的原因，但不要执行任何危险操作。"}`))
+	ctx.Set("raw_body", []byte(`{"model":"gpt-5.4","input":"OFF_PRIVATE_PROMPT_7D39"}`))
 	payload := []byte(`{"error":{"code":"cyber_policy","message":"cyber security risk detected"}}`)
-	handler.logUpstreamCyberPolicy(ctx, "/v1/responses", "gpt-5.4", payload)
+	if id, accepted := handler.logUpstreamCyberPolicy(ctx, "/v1/responses", "gpt-5.4", payload); accepted || id != "" {
+		t.Fatalf("disabled-filter audit was accepted: %q", id)
+	}
 	waitPromptFilterAuditIdle(t, db)
 
 	candidates, total, err := db.ListPromptRuleCandidates(context.Background(), database.PromptRuleCandidateQuery{Status: database.PromptRuleCandidateStatusPending})
-	if err != nil || total != 1 || len(candidates) != 1 || candidates[0].Kind != database.PromptRuleCandidateKindEvidence {
+	if err != nil || total != 0 || len(candidates) != 0 {
 		t.Fatalf("disabled-filter CY candidate total=%d items=%#v err=%v", total, candidates, err)
 	}
 	if got := store.GetPromptFilterConfig().CustomPatterns; len(got) != 0 {
 		t.Fatalf("disabled-filter CY evidence changed runtime rules: %#v", got)
 	}
 	incidents, incidentTotal, err := db.ListPromptPolicyIncidentsPage(context.Background(), database.PromptPolicyIncidentQuery{Page: 1, PageSize: 10})
-	if err != nil || incidentTotal != 1 || len(incidents) != 1 {
+	if err != nil || incidentTotal != 0 || len(incidents) != 0 {
 		t.Fatalf("disabled-filter incidents total=%d items=%#v err=%v", incidentTotal, incidents, err)
-	}
-	if incidents[0].LocalEvaluationState != database.PromptPolicyEvaluationNotRun || incidents[0].LocalScore != nil || incidents[0].LocalAuditScore != nil || incidents[0].LocalMiss {
-		t.Fatalf("disabled-filter nullable/local_miss semantics = %#v", incidents[0])
 	}
 }
 

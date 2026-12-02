@@ -123,6 +123,7 @@ type Verdict struct {
 	Reason              string   `json:"reason,omitempty"`
 	TextPreview         string   `json:"text_preview,omitempty"`
 	MatchContext        string   `json:"match_context,omitempty"`
+	auditSnippet         string // Exact detector span, never parsed from printable hit markers.
 	FullText            string   `json:"full_text,omitempty"`
 	ExtractedChars      int      `json:"extracted_chars"`
 	Reviewed            bool     `json:"reviewed,omitempty"`
@@ -135,6 +136,27 @@ type Verdict struct {
 	ReviewEndpoint      string   `json:"review_endpoint,omitempty"`
 	ReviewRequestMode   string   `json:"review_request_mode,omitempty"`
 	ReviewLatencyMS     *int64   `json:"review_latency_ms,omitempty"`
+}
+
+// ForAudit returns a persistence-only copy. Match entries are configured rule
+// identifiers and scores, never the matched text. Do not use it for enforcement.
+func (v Verdict) ForAudit(scope, configuredReviewModel string) Verdict {
+	if scope == "full" {
+		return v
+	}
+	v.FullText, v.TextPreview, v.MatchContext, v.Reason, v.ReviewReason = "", "", "", "", ""
+	if scope == "snippets" {
+		v.MatchContext = v.auditSnippet
+	}
+	v.auditSnippet = ""
+	if v.ReviewError != "" {
+		v.ReviewError = "review_failed"
+	}
+	// The review service controls the returned model name, not just the reason.
+	if v.ReviewModel != "" && v.ReviewModel != "semantic-sidecar" {
+		v.ReviewModel = configuredReviewModel
+	}
+	return v
 }
 
 type Engine struct {
@@ -747,7 +769,10 @@ func (e *Engine) inspectPreparedScanViews(evidenceText string, policyText string
 	}
 
 	matchContexts := make([]string, 0, 3)
-	recordContext := func(context string) {
+	recordContext := func(sample, context string) {
+		if verdict.auditSnippet == "" {
+			verdict.auditSnippet = sample
+		}
 		context = strings.TrimSpace(context)
 		if context == "" || len(matchContexts) >= 3 {
 			return
@@ -807,8 +832,7 @@ func (e *Engine) inspectPreparedScanViews(evidenceText string, policyText string
 						Category:   "sensitive_word",
 						SignalOnly: true,
 					}
-					_, context := regexMatchContext(scanText, loc)
-					recordContext(context)
+					recordContext(regexMatchContext(scanText, loc))
 					matchesByName[match.Name+":"+word] = match
 				}
 			}
@@ -861,8 +885,7 @@ func (e *Engine) inspectPreparedScanViews(evidenceText string, policyText string
 				continue
 			}
 			match := Match{Name: pattern.cfg.Name, Weight: pattern.cfg.Weight, Category: pattern.cfg.Category, Strict: pattern.cfg.Strict, SignalOnly: pattern.cfg.SignalOnly}
-			_, context := regexMatchContext(scanText, loc)
-			recordContext(context)
+			recordContext(regexMatchContext(scanText, loc))
 			matchesByName[match.Name] = match
 		}
 	}
@@ -3865,7 +3888,7 @@ func matchContext(text string, start int, end int) (string, string) {
 	if end > len(text) {
 		end = len(text)
 	}
-	sample := RedactedPreview(text[start:end], 120)
+	sample := ""
 	contextStart := byteOffsetBefore(text, start, 80)
 	contextEnd := byteOffsetAfter(text, end, 80)
 	rawContext := strings.TrimSpace(text[contextStart:contextEnd])
@@ -3877,6 +3900,12 @@ func matchContext(text string, start int, end int) (string, string) {
 		return sample, redactedContext
 	}
 
+	// Broad rules must not archive an entire request or a long arbitrary span.
+	// If redaction changed the surrounding context above, omit the isolated hit:
+	// the credential label needed to redact it may lie outside its own span.
+	if (start > 0 || end < len(text)) && utf8.RuneCountInString(text[start:end]) <= 120 {
+		sample = strings.Clone(strings.TrimSpace(text[start:end]))
+	}
 	before := strings.TrimSpace(text[contextStart:start])
 	hit := text[start:end]
 	after := strings.TrimSpace(text[end:contextEnd])

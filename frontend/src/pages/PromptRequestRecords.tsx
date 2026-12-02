@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { ChevronDown, ChevronRight, Download, ExternalLink, ListChecks, MessageSquareText, Send } from 'lucide-react'
 import Markdown from 'react-markdown'
@@ -11,6 +11,7 @@ import {
   promptRequestContextCoversPart, promptRequestReadInstruction, type PromptRequestTextPart,
 } from '../lib/promptRequestDisplay'
 import { downloadPromptSkill, promptSkillDownloadFileName, promptSkillMarkdown, promptSkillMarkdownIsPartial } from '../lib/promptSkillDownload'
+import { normalizePromptRecordScope } from '../types'
 import type {
   PromptRequestChanges, PromptRequestContextSection, PromptRequestConversationPage, PromptRequestDetail, PromptRequestImage,
   PromptRequestKeyRecording, PromptRequestRecord, PromptRequestResult, PromptRequestTask, PromptRequestTaskDetail, PromptRequestTaskInternalEvent,
@@ -95,17 +96,28 @@ export default function PromptRequestRecords({ refresh }: { refresh: number }) {
     setRecordingSettingsRevision((revision) => revision + 1)
   }
 
+  const recordScope = normalizePromptRecordScope(page?.record_scope)
+  const archiveStatus = typeof page?.inspection_enabled !== 'boolean'
+    ? 'promptFilter.inspection.statusUnavailable'
+    : !page.inspection_enabled ? 'promptFilter.inspection.archivePaused'
+      : recordScope === 'full' ? 'promptFilter.inspection.archiveFull' : 'promptFilter.inspection.archiveLimited'
+
   return (
     <>
       <Card>
         <CardContent className="space-y-4 pt-5">
           {page && (
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="text-sm text-muted-foreground">
-                {page.enabled
-                  ? t('promptFilter.requests.retention', { days: page.retention_days })
-                  : t('promptFilter.requests.disabled')}
-              </p>
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg border bg-muted/20 p-3">
+                <div className="space-y-1">
+                  <p className="text-sm font-medium">{t(archiveStatus)}</p>
+                  {page.record_scope ? <p className="text-xs text-muted-foreground">{t('promptFilter.inspection.configuredScope', { scope: t(`promptFilter.inspection.scopes.${recordScope}.label`) })}</p> : null}
+                  <p className="text-xs leading-5 text-muted-foreground">{t('promptFilter.inspection.archiveHistory', { days: page.retention_days })}</p>
+                </div>
+                <Button variant="outline" size="sm" asChild>
+                  <Link to="/prompt-filter/overview?advanced=1">{t('promptFilter.requests.openRecordingSettings')}</Link>
+                </Button>
+              </div>
               <div className="flex flex-wrap items-center gap-2">
                 <label htmlFor="prompt-request-retention" className="text-sm font-medium">
                   {t('promptFilter.requests.retentionLabel')}

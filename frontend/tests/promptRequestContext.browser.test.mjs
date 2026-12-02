@@ -30,12 +30,18 @@ before(async () => {
         }
         if (id !== '\0prompt-request-context-fixture') return
         return `import React from 'react'; import { createRoot } from 'react-dom/client';
-          import { MemoryRouter } from 'react-router-dom';
+          import { MemoryRouter, Route, Routes } from 'react-router-dom';
           import Records from ${JSON.stringify(path.join(root, 'src/pages/PromptRequestRecords.tsx'))};
+          import PromptFilter from ${JSON.stringify(path.join(root, 'src/pages/PromptFilter.tsx'))};
+          import { ToastProvider } from ${JSON.stringify(path.join(root, 'src/components/ToastProvider.tsx'))};
           import ${JSON.stringify(path.join(root, 'src/i18n.ts'))};
           import ${JSON.stringify(path.join(root, 'src/index.css'))};
+          const screen = window.fixtureSettings
+            ? React.createElement(ToastProvider, null, React.createElement(Routes, null,
+                React.createElement(Route, {path: '/prompt-filter/:view', element: React.createElement(PromptFilter)})))
+            : React.createElement(Records, {refresh:0});
           createRoot(document.getElementById('root')).render(React.createElement(MemoryRouter,
-            {initialEntries:[window.fixtureLocation]}, React.createElement(Records, {refresh:0}))); `
+            {initialEntries:[window.fixtureLocation]}, screen)); `
       },
     }],
     resolve: { alias: { '@': path.join(root, 'src') } },
@@ -58,7 +64,7 @@ before(async () => {
 
 after(async () => browser?.close())
 
-async function reviewFixture(context, detail, location = '/prompt-filter/requests', replay) {
+async function reviewFixture(context, detail, location = '/prompt-filter/requests', replay, { settings, recording } = {}) {
   const page = await browser.newPage()
   page.setDefaultTimeout(8000)
   context.after(() => page.close())
@@ -69,18 +75,34 @@ async function reviewFixture(context, detail, location = '/prompt-filter/request
     contentType: 'text/html', body: '<!doctype html><html><body><div id="root"></div></body></html>',
   }))
   await page.goto('http://request-review.test/')
-  await page.evaluate(({ detail, location, replay }) => {
+  await page.evaluate(({ detail, location, replay, settings, recording }) => {
     localStorage.setItem('lang', 'zh')
     window.fixtureLocation = location
     window.fixtureImageCalls = []
     window.fixtureTaskPageCalls = []
     window.fixtureTaskDetailCalls = []
     window.fixtureReplay = replay
+    window.fixtureSettings = settings
+    window.fixtureSettingsPatches = []
     window.fixtureAPI = async (name, args) => {
       const { id, created_at, endpoint, model, api_key_name, action, status, transport } = detail
       const record = { id, created_at, endpoint, model, api_key_name, action, status, transport }
+      if (name === 'getSettings') return window.fixtureSettings
+      if (name === 'getPromptFilterRules') return { builtin_patterns: [], custom_patterns: [], disabled_patterns: [] }
+      if (name === 'getPromptFilterLogs') return { logs: [], total: 0 }
+      if (name === 'updateSettings') {
+        const [patch] = args
+        window.fixtureSettingsPatches.push(patch)
+        const advanced = JSON.parse(patch.prompt_filter_advanced_config ?? '{}')
+        window.fixtureSettings = {
+          ...window.fixtureSettings, ...patch,
+          prompt_filter_advanced_config: JSON.stringify({ ...JSON.parse(window.fixtureSettings.prompt_filter_advanced_config), ...advanced }),
+          prompt_filter_record_scope: advanced.record_scope ?? window.fixtureSettings.prompt_filter_record_scope,
+        }
+        return window.fixtureSettings
+      }
       if (name === 'listPromptRequestConversations') {
-        return { groups: [{ ...record, rounds: 1 }], next_before: 0, enabled: true, retention_days: 30 }
+        return { groups: [{ ...record, rounds: 1 }], next_before: 0, inspection_enabled: true, record_scope: 'full', enabled: true, retention_days: 30, ...recording }
       }
       if (name === 'listPromptRequestRounds') return { rounds: [record], total: 1, next_before: 0 }
       if (name === 'listPromptRequestTasks' && replay?.pages[args[1]]) {
@@ -100,7 +122,7 @@ async function reviewFixture(context, detail, location = '/prompt-filter/request
       }
       throw new Error('Unexpected API: ' + name)
     }
-  }, { detail, location, replay })
+  }, { detail, location, replay, settings, recording })
   await page.addStyleTag({ content: css })
   await page.addScriptTag({ content: script })
   return page
@@ -111,6 +133,94 @@ const record = {
   model: 'fixture', api_key_name: 'fixture', action: 'allow', status: 200, transport: 'http',
   images: [],
 }
+
+test('inspection setting drafts separate the master, base policy and recording scope', async (context) => {
+  const page = await reviewFixture(context, record, '/prompt-filter/overview', undefined, { settings: {
+    prompt_filter_enabled: false, prompt_filter_mode: 'monitor', prompt_request_recording_enabled: true,
+    prompt_filter_advanced_config: '{"guard":{"mode":"enforce"},"request_recording_enabled":true}',
+  } })
+  const dialog = page.getByRole('dialog')
+  const open = () => page.getByRole('button', { name: '管理防护', exact: true }).click()
+  const master = dialog.getByRole('switch', { name: '启用 Prompt 检查', exact: true })
+  const policy = dialog.getByRole('button', { name: '检查策略', exact: true })
+  const scope = dialog.getByRole('button', { name: '记录范围', exact: true })
+  const options = page.locator('[data-select-dropdown] [role="option"]')
+  const save = async () => {
+    await dialog.getByRole('button', { name: '保存', exact: true }).click()
+    await dialog.waitFor({ state: 'hidden' })
+  }
+  await page.getByText('关闭 · 不再新增', { exact: true }).waitFor()
+  await open()
+  assert.equal(await master.getAttribute('aria-checked'), 'false')
+  assert.equal(await policy.isDisabled(), true)
+  assert.equal(await scope.isDisabled(), true)
+  assert.match(await scope.textContent(), /仅记命中事件/)
+  await dialog.getByRole('button', { name: '记录范围说明', exact: true }).focus()
+  await page.locator('[role="tooltip"]').filter({ hasText: /仅影响新记录/ }).waitFor({ state: 'attached' })
+  await master.click()
+  await policy.click()
+  await options.first().waitFor()
+  assert.deepEqual((await options.allTextContents()).map((label) => label.trim()), ['监控', '警告', '拦截'])
+  await policy.click()
+  await scope.click()
+  await options.first().waitFor()
+  assert.deepEqual((await options.allTextContents()).map((label) => label.trim()), ['仅记命中事件', '命中事件及脱敏片段', '完整请求与回复'])
+  await options.filter({ hasText: '仅记命中事件' }).click()
+  assert.equal(await page.getByText('关闭 · 不再新增', { exact: true }).count(), 1)
+  await save()
+  await page.getByText('基础策略：监控 · 仅记命中事件', { exact: true }).waitFor()
+  await page.getByText('专家全局覆盖：执行', { exact: true }).waitFor()
+
+  await open()
+  await dialog.getByRole('button', { name: '推荐防护力度', exact: true }).click()
+  await options.filter({ hasText: '仅监控' }).click()
+  await dialog.getByRole('button', { name: '应用推荐策略', exact: true }).click()
+  assert.equal(await master.getAttribute('aria-checked'), 'true')
+  assert.match(await scope.textContent(), /仅记命中事件/)
+  await scope.click()
+  await options.filter({ hasText: '命中事件及脱敏片段' }).click()
+  await save()
+  await page.getByText('基础策略：监控 · 命中事件及脱敏片段', { exact: true }).waitFor()
+
+  await open()
+  await scope.click()
+  await options.filter({ hasText: '完整请求与回复' }).click()
+  await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+  await dialog.waitFor({ state: 'hidden' })
+  await page.getByText('基础策略：监控 · 命中事件及脱敏片段', { exact: true }).waitFor()
+
+  await open()
+  assert.match(await scope.textContent(), /命中事件及脱敏片段/)
+  await scope.click()
+  await options.filter({ hasText: '完整请求与回复' }).click()
+  await master.click()
+  await save()
+  await page.getByText('关闭 · 不再新增', { exact: true }).waitFor()
+  await page.getByText('已保留的范围：命中事件及脱敏片段（未生效）', { exact: true }).waitFor()
+  const patches = await page.evaluate(() => window.fixtureSettingsPatches)
+  assert.equal(patches.length, 3)
+  assert.deepEqual(patches[0], { prompt_filter_enabled: true })
+  assert.equal(Object.hasOwn(patches[1], 'prompt_filter_enabled'), false)
+  const advanced = JSON.parse(patches[1].prompt_filter_advanced_config)
+  assert.equal(advanced.record_scope, 'snippets')
+  assert.equal(Object.hasOwn(advanced, 'guard'), false)
+  assert.equal(await page.evaluate(() => JSON.parse(window.fixtureSettings.prompt_filter_advanced_config).guard.mode), 'enforce')
+  assert.equal(Object.hasOwn(advanced, 'request_recording_enabled'), false)
+  assert.deepEqual(patches[2], { prompt_filter_enabled: false })
+})
+
+test('request history uses the inspection contract, not the old enabled flag', async (context) => {
+  for (const [inspection_enabled, record_scope, enabled, status] of [
+    [false, 'full', true, '新归档：Prompt 检查已关闭，不再归档请求与回复。'],
+    [true, 'snippets', true, '新归档：当前范围不归档完整请求与回复。命中记录请查看「触发日志」。'],
+    [true, 'full', false, '新归档：保存完整请求与回复，已排除的 API Key 不归档。'],
+  ]) {
+    const page = await reviewFixture(context, record, undefined, undefined, { recording: { inspection_enabled, record_scope, enabled, retention_days: 7 } })
+    await page.getByText(status, { exact: true }).waitFor()
+    await page.getByText(/此前归档的历史记录。当前保留期限为 7 天/).waitFor()
+    await page.getByRole('button', { name: '查看会话' }).waitFor()
+  }
+})
 
 function readArchive(buffer) {
   const end = buffer.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]))
@@ -460,7 +570,10 @@ test('places images inside the user message and opens an image-only preview', as
   await page.mouse.click(8, 8)
   await viewer.waitFor({ state: 'hidden' })
   assert.ok(await replay.isVisible())
-  assert.equal(await openPhoto.evaluate((button) => button === document.activeElement), true)
+  // The dialog can be hidden before its focus-restoration callback runs.
+  const opener = await openPhoto.elementHandle()
+  await page.waitForFunction((button) => button === document.activeElement, opener, { timeout: 8000 })
+  await opener.dispose()
 
   await openPhoto.click()
   await viewer.waitFor()

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { stripTypeScriptTypes } from 'node:module'
 import test from 'node:test'
 import { extractBalancedBody } from './sourceBoundary.mjs'
+import { diffAdvancedConfigObjects, normalizePromptRecordScope, parseAdvancedConfigDocument, PROMPT_RECORD_SCOPES } from '../types.ts'
 
 const promptFilterSource = readFileSync(new URL('../pages/PromptFilter.tsx', import.meta.url), 'utf8')
 const settingsSource = readFileSync(new URL('../pages/Settings.tsx', import.meta.url), 'utf8')
@@ -21,8 +23,45 @@ test('ordinary settings saves never submit a stale custom rule snapshot', () => 
   assert.ok(settingsSaveStart >= 0, 'missing Settings save handler')
   assert.ok(settingsSaveEnd > settingsSaveStart, 'missing Settings save handler boundary')
   const settingsSave = settingsSource.slice(settingsSaveStart, settingsSaveEnd)
-  assert.equal(settingsSave.includes('delete payload.prompt_filter_custom_patterns'), true)
+  const omitPromptSettings = new Function('payload', `${extractBalancedBody(settingsSave, 'for (const key of Object.keys(payload))')}\nreturn payload`)
+  assert.deepEqual(omitPromptSettings({
+    site_name: 'Example', prompt_filter_enabled: true, prompt_filter_mode: 'block',
+    prompt_filter_record_scope: 'full', prompt_request_recording_enabled: true,
+    prompt_filter_advanced_config: '{"record_scope":"full"}', prompt_filter_custom_patterns: '[]',
+  }), { site_name: 'Example' })
   assert.equal(settingsSave.includes('api.updateSettings(payload)'), true)
+})
+
+test('recording scope is read only as an explicit enum; legacy switches default to events', () => {
+  assert.deepEqual(PROMPT_RECORD_SCOPES, ['events', 'snippets', 'full'])
+  for (const scope of PROMPT_RECORD_SCOPES) assert.equal(normalizePromptRecordScope(scope), scope)
+  for (const value of [true, false, undefined, null, '', 'true', 'FULL', { enabled: true }]) {
+    assert.equal(normalizePromptRecordScope(value), 'events')
+  }
+})
+
+test('advanced settings write only explicit inspection changes and never replay scope from JSON', () => {
+  const builder = extractBalancedBody(promptFilterSource, 'function promptFilterSavePayload', 'Prompt Filter save payload builder')
+  const payload = new Function('diffAdvancedConfigObjects', 'parseAdvancedConfigDocument', `${stripTypeScriptTypes(builder)}\nreturn promptFilterSavePayload`)(diffAdvancedConfigObjects, parseAdvancedConfigDocument)
+  const saved = { prompt_filter_mode: 'monitor', prompt_filter_advanced_config: '{"guard":{"mode":"enforce","threshold":50},"request_recording_enabled":true,"record_scope":"full","future_setting":7}' }
+  const draft = { ...saved, prompt_filter_mode: 'warn', prompt_filter_advanced_config: '{"guard":{"mode":"enforce","threshold":60},"request_recording_enabled":true,"record_scope":"full","future_setting":8}' }
+  assert.deepEqual(payload(saved, saved, true), {})
+  assert.deepEqual(payload(draft, saved, false), {})
+  assert.deepEqual(payload(draft, saved, true, false, 'full'), { prompt_filter_enabled: false })
+  assert.deepEqual(payload(saved, saved, false, true), { prompt_filter_enabled: true })
+  assert.deepEqual(payload({ ...saved, prompt_filter_mode: 'warn' }, saved, true), { prompt_filter_mode: 'warn' })
+  assert.deepEqual(payload(draft, saved, true), { prompt_filter_mode: 'warn', prompt_filter_advanced_config: '{"guard":{"threshold":60},"future_setting":8}' })
+  for (const scope of PROMPT_RECORD_SCOPES) {
+    assert.deepEqual(payload(saved, saved, true, undefined, scope), { prompt_filter_advanced_config: JSON.stringify({ record_scope: scope }) })
+  }
+})
+
+test('strategy and presets cannot alter master, recording scope, or an expert global override', () => {
+  const preset = extractBalancedBody(promptFilterSource, 'const applyRecommendedProtection = () =>')
+  const strategy = extractBalancedBody(promptFilterSource, 'const updateProtectionStrategy =')
+  assert.doesNotMatch(`${preset}\n${strategy}`, /prompt_filter_enabled|[rR]ecord[Ss]cope|record_scope|request_recording_enabled|\['guard'/)
+  assert.doesNotMatch(strategy, /'off'/)
+  assert.doesNotMatch(settingsSource, /autoSave\w+Field\('prompt_filter_/)
 })
 
 test('explicit custom rule saves carry the raw expected snapshot', () => {

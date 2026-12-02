@@ -42,7 +42,7 @@ func (h *Handler) RecordModelRequest(c *gin.Context) {
 }
 
 func (h *Handler) promptRequestRecordingEnabled() bool {
-	return h != nil && h.db != nil && h.cfg != nil && h.cfg.PromptRequestRecording
+	return h != nil && h.db != nil && h.cfg != nil && h.store != nil && h.store.GetPromptFilterConfigSnapshot().RecordsRequests()
 }
 
 func (h *Handler) beginPromptRequest(c *gin.Context, body []byte, contentType, transport string) func(int) {
@@ -106,18 +106,22 @@ func (h *Handler) beginPromptRequest(c *gin.Context, body []byte, contentType, t
 				}
 			}()
 		}
-		response := capture.result(status, c.Request.Context().Err() != nil)
-		response.FinishedAt = &finishedAt
-		if capture.traceUsage != nil {
-			err := h.db.CompletePromptRequestTrace(ctx, id, action, status, response, finishedAt,
-				h.cfg.PromptTraceExport.Destination(), capture.traceUsage.snapshot())
-			if err == nil {
-				return
+		// Keep the admitted request and its final status, but do not add a reply
+		// or enqueue a trace unless complete recording is still enabled.
+		if h.promptRequestRecordingEnabled() {
+			response := capture.result(status, c.Request.Context().Err() != nil)
+			response.FinishedAt = &finishedAt
+			if capture.traceUsage != nil {
+				err := h.db.CompletePromptRequestTrace(ctx, id, action, status, response, finishedAt,
+					h.cfg.PromptTraceExport.Destination(), capture.traceUsage.snapshot())
+				if err == nil {
+					return
+				}
+				log.Printf("[prompt-requests] could not queue trace for request %d: %T", id, err)
 			}
-			log.Printf("[prompt-requests] could not queue trace for request %d: %T", id, err)
-		}
-		if err := h.db.SavePromptRequestResponse(ctx, id, response); err != nil {
-			log.Printf("[prompt-requests] could not persist response %d: %T", id, err)
+			if err := h.db.SavePromptRequestResponse(ctx, id, response); err != nil {
+				log.Printf("[prompt-requests] could not persist response %d: %T", id, err)
+			}
 		}
 		if err := h.db.FinishPromptRequest(ctx, id, action, status); err != nil {
 			log.Printf("[prompt-requests] could not update request %d: %T", id, err)

@@ -28,6 +28,23 @@ Do not enable `proxy_cache` for prompt endpoints. Prompt bodies may contain secr
 
 NeMo Guardrails or another classifier can be added later as an additional review service, but it should only escalate an allow/warn verdict. It must never override `terminal_strict_hit=true`. Keeping the deterministic local terminal path independent also avoids making protection depend on a network service being available.
 
+## Inspection and recording
+
+`prompt_filter_enabled` is the master switch for local Prompt inspection. The inspection strategy controls what to do with a match; the record scope controls what may be persisted. Monitoring does **not** imply permission to archive prompts. Disabling local inspection does not change ordinary forwarding or the upstream provider's safety policy.
+
+| Master | Saved record scope | New traffic |
+| --- | --- | --- |
+| Off | Any | No local inspection, new Prompt events, or request/reply archive. Keep the selected strategy and scope for later. |
+| On | `events` (default) | Event metadata, such as time, matched rule and outcome. No prompt or reply text. |
+| On | `snippets` | Event metadata and bounded, redacted match excerpts; no full request/reply archive. |
+| On | `full` | Additionally archive eligible requests (including submitted images) and replies. Existing API key exclusions and retention policies still apply. |
+
+After upgrading, an installation without an explicit `record_scope` uses `events`, even if monitoring was enabled or the old recording setting/environment variable was true. Select `full` explicitly if needed. Switching scope is not retroactive: there is no backfill, and historical records (including older text-bearing audit events) are not rewritten or deleted. Saving applies to the instance handling the settings update; this does not introduce cross-instance broadcasting.
+
+The scope governs this subsystem's storage, not upstream moderation or unrelated service logs. At `events` and `snippets`, local inspection can examine the current request in memory, but does not cache raw conversation fragments or extracted attachments for later requests. In `snippets`, the audit excerpt is taken from the detector's bounded match, not a generic prompt preview. An administrative configuration action can still have an operation audit entry; disabling traffic inspection does not erase administrative history.
+
+To set the master and scope together, send an authenticated `PUT /api/admin/settings` with `{"prompt_filter_enabled":true,"prompt_filter_advanced_config":"{\"record_scope\":\"events\"}"}`. Omit fields you are not changing. `prompt_filter_record_scope` reports the saved scope; `prompt_request_recording_enabled` reports whether full archiving is currently active, not whether inspection is running.
+
 ## Advanced protection configuration
 
 All advanced layers are disabled by default and are stored in `prompt_filter_advanced_config`:
