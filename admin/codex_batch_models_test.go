@@ -153,7 +153,7 @@ func TestCodexBatchModelsSyncUnavailablePreservesSavedListAndStreams(t *testing.
 	codexBatchJSON(t, h, map[string]any{"action": "set", "ids": ids[:1], "models": []string{"gpt-5.5"}})
 	events := codexBatchEvents(t, callCodexBatch(t, h, map[string]any{"action": "sync", "ids": ids[:1]}, true))
 	if len(events) != 3 || events[0].Type != "start" || events[1].AccountID != ids[0] || events[1].Status != "failed" ||
-		events[2].Type != "complete" || events[2].Failed != 1 || events[2].Success != 0 {
+		events[1].HTTPStatus != http.StatusConflict || events[2].Type != "complete" || events[2].Failed != 1 || events[2].Success != 0 {
 		t.Fatalf("unexpected events: %+v", events)
 	}
 	row, err := h.db.GetAccountByID(context.Background(), ids[0])
@@ -163,14 +163,10 @@ func TestCodexBatchModelsSyncUnavailablePreservesSavedListAndStreams(t *testing.
 }
 
 func TestCodexBatchModelsSyncWritesPerAccountAndRetriesFailures(t *testing.T) {
-	h, ids, _ := newPagedAccountsHandler(t)
+	// The scheduler outbox reloads accounts after model writes. Seed the
+	// tokens in the database so reloading cannot erase a memory-only fixture.
+	h, ids, _ := newPagedAccountsHandler(t, "test-active-token", "test-retry-token")
 	active, failing := ids[0], ids[1]
-	for _, id := range []int64{active, failing} {
-		acc := h.store.FindByID(id)
-		acc.Mu().Lock()
-		acc.AccessToken = fmt.Sprintf("test-%d", id)
-		acc.Mu().Unlock()
-	}
 	fixed := codexBatchJSON(t, h, map[string]any{"action": "set", "ids": ids[:2], "models": []string{"gpt-5.5"}})
 	if fixed.Success != 2 {
 		t.Fatalf("setup failed: %+v", fixed)
