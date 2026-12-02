@@ -417,7 +417,7 @@ export default function Layout({ children }: PropsWithChildren) {
         } as CSSProperties}
       >
         {/* Sidebar - desktop */}
-        <aside data-slot="admin-sidebar" className="sticky top-0 self-start h-dvh overflow-hidden border-r border-border bg-[hsl(var(--sidebar-background))] max-lg:hidden">
+        <aside data-slot="admin-sidebar" className="sticky top-0 self-start h-dvh transform-gpu overflow-hidden border-r border-border bg-[hsl(var(--sidebar-background))] max-lg:hidden">
           <div className={`flex flex-col h-full ${sidebarCollapsed ? 'px-2' : 'px-4'} pt-5 pb-4 transition-[padding] ${containerEase}`}>
             {/* Brand */}
             <div className={`pb-4 border-b border-border ${sidebarCollapsed ? 'flex justify-center' : ''}`}>

@@ -2439,7 +2439,7 @@ function SettingsSectionIndex({
       <span aria-hidden="true" className="hidden h-3.5 w-px shrink-0 bg-border/70 sm:block" />
       <div
         className={cn(
-          'flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-0.5',
+          'flex min-w-0 flex-1 items-center gap-1 overflow-x-auto px-1 py-1 -mx-1 -my-1',
           '[-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
         )}
       >
@@ -2467,7 +2467,7 @@ function SettingsSectionIndex({
                 />
               ) : null}
               <span
-                className={cn('relative z-10 shrink-0 transition-colors', active ? 'text-primary' : 'opacity-70')}
+                className={cn('relative z-10 inline-flex shrink-0 items-center transition-colors', active ? 'text-primary' : 'opacity-70')}
                 aria-hidden="true"
               >
                 {item.icon}
@@ -4308,7 +4308,7 @@ export default function Settings() {
               role="tablist"
               aria-label={t('settings.navLabel')}
               className={cn(
-                'flex min-w-0 flex-1 items-center gap-1 overflow-x-auto',
+                'flex min-w-0 flex-1 items-center gap-1 overflow-x-auto px-1 py-1 -mx-1 -my-1',
                 '[-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
               )}
             >
@@ -4348,7 +4348,7 @@ export default function Settings() {
                       ) : null}
                       <span
                         className={cn(
-                          'relative z-10 shrink-0 transition-transform duration-150 [&_svg]:size-4',
+                          'relative z-10 inline-flex shrink-0 items-center transition-transform duration-150 [&_svg]:size-4',
                           active ? 'scale-[1.03] opacity-100' : 'opacity-80 group-hover:opacity-100',
                         )}
                       >
