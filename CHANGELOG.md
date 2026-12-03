@@ -1,5 +1,24 @@
 # Changelog
 
+## v3.2.6 - 2026-12-03
+
+### Features
+
+- **Synchronous image generation and editing can use native Codex Images endpoints (#959, requested by @MagnetOscar).** Enable the option in Codex image settings to send external GPT image requests through the official OAuth account pool. JSON generation and JSON or multipart edits use the image endpoint directly, preserve the prompt and return upstream errors and request IDs. Usage records distinguish the requested image model, the model sent, an explicitly reported image model and the text driver used by the default bridge. Image Studio and queued jobs continue to use the bridge.
+- **Choose what local prompt inspection retains (#953, @saiveen1).** Administrators can configure inspection, enforcement policy and recording scope independently. The default scope keeps events. Bounded match snippets and full request-and-reply archives are explicit choices. The admin API and history page report the scope active on the serving replica. Existing records follow their retention policy.
+
+### Fixes
+
+- **OAuth credential changes resume account checks (#881, reported by @skybbk1001).** Reauthorization and same-identity imports now advance the credential generation when authentication fields change, allowing checks that were waiting for new credentials to run again.
+- **Saving scheduler settings preserves account API key restrictions (#951, @saiveen1).** An unchanged allowlist is omitted from the update, including when the key catalog is unavailable or incomplete. Explicitly clearing an allowlist requires confirmation. Batch model-sync regression fixtures also persist their test credentials across reloads (#954, @saiveen1).
+- **HTTP Responses relays preserve the identity already delivered to the client (#952, @saiveen1).** If a stream breaks after a complete lifecycle event was delivered, the final failure event carries the response ID and model already sent on that attempt. Fields the client never received stay absent.
+- **Kiro handles short rate-limit bursts and tool history (#955, @wangbingnan136).** Account-level request-rate errors allow two same-account retries before a 30-minute cooldown on the third hit within 60 seconds. Unsupported tool-call IDs are mapped consistently across calls, results and compacted history. Tool references are sent as named text that Kiro can consume.
+- **Antigravity API-key Interactions requests send the Gemini model selector (#956, reported by @AceCandy, #957 by @koeria).** The gateway omits the conflicting agent selector that caused model requests to fail upstream.
+- **OpenCode account deletion shows a confirmation dialog (#950, @mianfeikejiwl).** Both individual and bulk deletions can now proceed after the administrator confirms the selection.
+- **Settings navigation keeps selected borders and icons aligned (#958, reported by @MagnetOscar, #960 by @koeria).** Both navigation rows leave room for the selected border, and the sidebar stays in position when scrolling in Windows Chrome.
+- **The admin frontend updates React Router for upstream security fixes.** The lockfile pins both `react-router` and `react-router-dom` to 7.18.7.
+- **Publishing the latest container image triggers the configured Render deploy hook.** The Docker workflow invokes the hook after publishing the image. Deployments without a hook skip this step. The revised deployment guide documents the automatic and manual paths.
+
 ## v3.2.5 - 2026-11-30
 
 ### Features
