@@ -819,10 +819,30 @@ func (a *Account) EffectiveAccountID() string {
 	}
 	a.mu.RLock()
 	defer a.mu.RUnlock()
+	return a.effectiveAccountIDLocked()
+}
+
+func (a *Account) effectiveAccountIDLocked() string {
 	if v := openaiidentity.WorkspaceOverrideFromHeaders(a.CustomHeaders); v != "" {
 		return v
 	}
 	return strings.TrimSpace(a.AccountID)
+}
+
+// CodexOAuthCredentials snapshots the bearer token and workspace for official
+// Codex accounts. Legacy records have no upstream_type. Relay or agent identity
+// records must not supply their credentials to an official OAuth-only endpoint.
+func (a *Account) CodexOAuthCredentials() (token, workspace string) {
+	if a == nil {
+		return "", ""
+	}
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	upstream := strings.TrimSpace(a.UpstreamType)
+	if (upstream != "" && !strings.EqualFold(upstream, "codex")) || strings.EqualFold(strings.TrimSpace(a.CodexAuthMode), CodexAuthModeAgentIdentity) {
+		return "", ""
+	}
+	return strings.TrimSpace(a.AccessToken), a.effectiveAccountIDLocked()
 }
 
 // AccountIDOverridden 判断自定义请求头是否把流量导向了与 OAuth 身份不同的空间。

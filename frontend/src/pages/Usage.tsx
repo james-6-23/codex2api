@@ -78,22 +78,18 @@ function isLikelyModelVariant(sentModel: string, responseModel: string): boolean
   return sent !== '' && response !== '' && normalizeModelVariant(sent) === normalizeModelVariant(response)
 }
 
-function UpstreamResponseModelBadge({
-  log,
-  sentModel,
-}: {
-  log: UsageLog
-  sentModel: string
-}) {
+function UpstreamResponseModelBadge({ log }: { log: UsageLog }) {
+  const sentModel = log.image_driver_model || log.image_sent_model || log.effective_model || log.model
   const { t } = useTranslation()
   // 三态语义：mismatch 非真（未自报为 null/undefined）一律不显示。
-  if (log.upstream_model_mismatch !== true || !log.upstream_response_model) return null
-  const responseModel = log.upstream_response_model
+  const responseModel = log.image_driver_model ? log.upstream_response_model : log.image_reported_model || log.upstream_response_model
+  if (log.upstream_model_mismatch !== true || !responseModel) return null
+  const reportLabel = t(log.image_reported_model && !log.image_driver_model ? 'usage.imageReportedModel' : 'usage.upstreamResponseModel')
   const variant = isLikelyModelVariant(sentModel, responseModel)
   const titleLines = [
     `${t('usage.requestedModel')}: ${log.model || '-'}`,
-    `${t('usage.sentUpstreamModel')}: ${sentModel || '-'}`,
-    `${t('usage.upstreamResponseModel')}: ${responseModel}`,
+    `${t(log.image_driver_model ? 'usage.imageDriverModel' : log.image_sent_model ? 'usage.imageSentModel' : 'usage.sentUpstreamModel')}: ${sentModel || '-'}`,
+    `${reportLabel}: ${responseModel}`,
   ]
   // Fast 档 + 模型不一致的组合提示：上游若同时降档（换便宜模型 + 降档），
   // 仅看 Fast 徽章或仅看 mismatch 徽章都会漏掉组合情况。
@@ -105,7 +101,7 @@ function UpstreamResponseModelBadge({
       className="w-full break-all pl-3 text-[11px]"
       title={titleLines.join('\n')}
     >
-      <span className="mr-1 text-muted-foreground">↳ {t('usage.upstreamResponseModel')}:</span>
+      <span className="mr-1 text-muted-foreground">↳ {reportLabel}:</span>
       <span
         className={
           variant
@@ -863,6 +859,11 @@ function DistributionPanel({
 function ImageUsageBadge({ log }: { log: UsageLog }) {
   const { t } = useTranslation()
   const rows = [
+    { label: t('usage.requestedModel'), value: log.image_sent_model ? log.model : '' },
+    { label: t('usage.imageSentModel'), value: log.image_sent_model },
+    { label: t('usage.imageReportedModel'), value: log.image_reported_model || (log.image_sent_model ? t('usage.imageModelUnreported') : '') },
+    { label: t('usage.imageDriverModel'), value: log.image_driver_model },
+    { label: t('usage.upstreamResponseModel'), value: log.image_sent_model ? log.upstream_response_model : '' },
     { label: t('usage.imageTooltipCount'), value: log.image_count > 0 ? String(log.image_count) : '' },
     { label: t('usage.imageTooltipResolution'), value: imageResolution(log) },
     { label: t('usage.imageTooltipBytes'), value: formatImageBytes(log.image_bytes) },
@@ -891,7 +892,7 @@ function ImageUsageBadge({ log }: { log: UsageLog }) {
           {rows.length > 0 ? rows.map((row) => (
             <div key={row.label} className="flex min-w-44 items-center justify-between gap-4">
               <span className="text-background/70">{row.label}</span>
-              <span className="font-geist-mono tabular-nums">{row.value}</span>
+              <span className="min-w-0 break-all text-right font-geist-mono tabular-nums">{row.value}</span>
             </div>
           )) : (
             <div className="text-background/70">{t('usage.imageTooltipNoDetails')}</div>
@@ -1004,7 +1005,7 @@ function UserAgentCell({ log, mobile = false }: { log: UsageLog; mobile?: boolea
       ? t('usage.userAgentOverridden')
       : t('usage.userAgentPreserved')
 
-  if (!hasAudit && !log.request_id && !log.upstream_request_id) {
+  if (!hasAudit && !log.request_id && !log.upstream_request_id && !log.imagegen_request_id) {
     return (
       <div className="font-mono text-[11px] text-muted-foreground/45" title={t('usage.userAgentNotRecorded')}>
         UA: -
@@ -1080,6 +1081,7 @@ function UserAgentCell({ log, mobile = false }: { log: UsageLog; mobile?: boolea
           </div>
           {log.request_id ? <div className="break-all font-mono">Request ID: {log.request_id}</div> : null}
           {log.upstream_request_id ? <div className="break-all font-mono">Upstream ID: {log.upstream_request_id}</div> : null}
+          {log.imagegen_request_id ? <div className="break-all font-mono">ImageGen ID: {log.imagegen_request_id}</div> : null}
           {log.upstream_proxy_name ? <div className="break-all">Proxy: {log.upstream_proxy_name}{log.upstream_proxy_id ? ` (#${log.upstream_proxy_id})` : ''}</div> : null}
           <div className="font-semibold">{statusLabel}</div>
           {log.via_websocket ? (
@@ -2533,8 +2535,8 @@ export default function Usage() {
                             hasCompactionHistory={log.has_compaction_history}
                           />
                           <InternalRequestBadge log={log} />
-                          {showUpstreamModelMismatch && log.upstream_model_mismatch === true && log.upstream_response_model && (
-                            <UpstreamResponseModelBadge log={log} sentModel={log.effective_model || log.model} />
+                          {showUpstreamModelMismatch && log.upstream_model_mismatch === true && (
+                            <UpstreamResponseModelBadge log={log} />
                           )}
                         </div>
                         {visibleColumns.time && (
@@ -2773,8 +2775,8 @@ export default function Usage() {
                                 </span>
                               )}
                             </div>
-                            {showUpstreamModelMismatch && log.upstream_model_mismatch === true && log.upstream_response_model && (
-                              <UpstreamResponseModelBadge log={log} sentModel={log.effective_model || log.model} />
+                            {showUpstreamModelMismatch && log.upstream_model_mismatch === true && (
+                              <UpstreamResponseModelBadge log={log} />
                             )}
                           </div>
                         </TableCell>}

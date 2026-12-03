@@ -19,11 +19,11 @@ func TestUpstreamTraceAttemptIsolation(t *testing.T) {
 	account := &auth.Account{DBID: 1, UpstreamRequestIDHeader: "Vendor-Trace"}
 	first := beginUpstreamTrace(c.Request.Context(), account, "http://user:password@proxy.invalid:1080", false)
 	second := beginUpstreamTrace(c.Request.Context(), account, "", false)
-	second(&http.Response{Header: http.Header{"Vendor-Trace": {"second"}, "X-Request-Id": {"not-selected"}}})
-	first(&http.Response{Header: http.Header{"Vendor-Trace": {"late-first"}}})
+	second(&http.Response{Header: http.Header{"Vendor-Trace": {"second"}, "X-Request-Id": {"not-selected"}, "X-Codex-Imagegen-Request-Id": {"nested-second"}}})
+	first(&http.Response{Header: http.Header{"Vendor-Trace": {"late-first"}, "X-Codex-Imagegen-Request-Id": {"nested-first"}}})
 	input := &database.UsageLogInput{AccountID: 1}
 	populateUpstreamTrace(c, input)
-	if input.RequestID == "" || input.UpstreamRequestID != "second" || input.UpstreamProxyName != "direct/no_proxy" {
+	if input.RequestID == "" || input.UpstreamRequestID != "second" || input.ImagegenRequestID != "nested-second" || input.UpstreamProxyName != "direct/no_proxy" {
 		t.Fatalf("trace = %+v", input)
 	}
 	before := input.RequestID

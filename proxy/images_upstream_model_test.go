@@ -15,13 +15,13 @@ func TestApplyImageUpstreamModelObservationMappedImageModel(t *testing.T) {
 	input := &database.UsageLogInput{Model: "gpt-image-2"}
 	info := imageUsageLogInfo{Count: 1, ResponseModel: "gpt-image-2.6-sunburst"}
 
-	applyImageUpstreamModelObservation(input, info, "gpt-image-2.6-sunburst", "gpt-image-2")
+	applyImageUpstreamModelObservation(input, info, "gpt-image-2.6-sunburst", "gpt-5.6-luna")
 
 	if input.UpstreamResponseModel != "gpt-image-2.6-sunburst" {
 		t.Fatalf("upstream_response_model = %q, want gpt-image-2.6-sunburst", input.UpstreamResponseModel)
 	}
-	if input.UpstreamModelMismatch == nil || *input.UpstreamModelMismatch {
-		t.Fatalf("upstream_model_mismatch = %v, want false (实际发送与自报一致)", input.UpstreamModelMismatch)
+	if input.UpstreamModelMismatch == nil || !*input.UpstreamModelMismatch {
+		t.Fatalf("upstream_model_mismatch = %v, want true (relay reported a different outer model)", input.UpstreamModelMismatch)
 	}
 	if input.EffectiveModel != "gpt-image-2.6-sunburst" {
 		t.Fatalf("effective_model = %q, want gpt-image-2.6-sunburst", input.EffectiveModel)
@@ -35,33 +35,34 @@ func TestApplyImageUpstreamModelObservationMappedImageModel(t *testing.T) {
 // 否则统计会被 gpt-5.x 污染；审计字段仍要记录。
 func TestApplyImageUpstreamModelObservationNonImageSelfReport(t *testing.T) {
 	input := &database.UsageLogInput{Model: "gpt-image-2"}
-	mismatch := false
 	info := imageUsageLogInfo{Count: 1, ResponseModel: "gpt-5.3-codex"}
 
-	applyImageUpstreamModelObservation(input, info, "gpt-image-2", "gpt-image-2")
+	applyImageUpstreamModelObservation(input, info, "gpt-image-2", "gpt-5.3-codex")
 
 	if input.UpstreamResponseModel != "gpt-5.3-codex" {
 		t.Fatalf("upstream_response_model = %q, want gpt-5.3-codex", input.UpstreamResponseModel)
 	}
-	if input.UpstreamModelMismatch == nil || !*input.UpstreamModelMismatch {
-		t.Fatalf("upstream_model_mismatch = %v, want true", input.UpstreamModelMismatch)
+	if input.UpstreamModelMismatch == nil || *input.UpstreamModelMismatch {
+		t.Fatalf("matching Responses driver flagged as mismatch: %v", input.UpstreamModelMismatch)
 	}
 	if input.EffectiveModel != "" {
 		t.Fatalf("effective_model = %q, want empty", input.EffectiveModel)
 	}
-	_ = mismatch
+	if input.ImageSentModel != "gpt-image-2" || input.ImageDriverModel != "gpt-5.3-codex" || input.ImageReportedModel != "" {
+		t.Fatalf("incorrect image roles: %+v", input)
+	}
 }
 
 // 本地映射已记录 effective_model 时不得覆盖；上游未自报时不得改动任何字段。
 func TestApplyImageUpstreamModelObservationRespectsLocalMappingAndSilence(t *testing.T) {
 	mapped := &database.UsageLogInput{Model: "gpt-image-2", EffectiveModel: "gpt-image-2.6-sunburst"}
-	applyImageUpstreamModelObservation(mapped, imageUsageLogInfo{Count: 1, ResponseModel: "gpt-image-2.6-sunburst"}, "gpt-image-2.6-sunburst", "gpt-image-2")
+	applyImageUpstreamModelObservation(mapped, imageUsageLogInfo{Count: 1, ResponseModel: "gpt-image-2.6-sunburst"}, "gpt-image-2.6-sunburst", "gpt-5.6-luna")
 	if mapped.EffectiveModel != "gpt-image-2.6-sunburst" || mapped.UpstreamResponseModel != "gpt-image-2.6-sunburst" {
 		t.Fatalf("本地映射被覆盖: effective=%q upstream=%q", mapped.EffectiveModel, mapped.UpstreamResponseModel)
 	}
 
 	silent := &database.UsageLogInput{Model: "gpt-image-2"}
-	applyImageUpstreamModelObservation(silent, imageUsageLogInfo{Count: 1}, "gpt-image-2", "gpt-image-2")
+	applyImageUpstreamModelObservation(silent, imageUsageLogInfo{Count: 1}, "gpt-image-2", "gpt-5.6-luna")
 	if silent.UpstreamResponseModel != "" || silent.UpstreamModelMismatch != nil || silent.EffectiveModel != "" {
 		t.Fatalf("未自报时字段被改动: %+v", silent)
 	}
@@ -111,7 +112,7 @@ func TestMergeImageMetaAndUsageLogInfoCarryResponseModel(t *testing.T) {
 // effective_model。
 func TestCollectImagesResponseKeepsCreatedModelObservationWithoutCompletedModel(t *testing.T) {
 	upstream := `data: {"type":"response.created","response":{"model":"gpt-image-2.6-sunburst","tools":[{"type":"image_generation","model":"gpt-image-2"}],"created_at":1700000000}}` + "\n\n" +
-		`data: {"type":"response.completed","response":{"created_at":1700000000,"tools":[{"type":"image_generation","model":"gpt-image-2","output_format":"png","size":"1024x1024"}],"output":[{"type":"image_generation_call","result":"` + tinyPNGBase64 + `","output_format":"png"}]}}` + "\n\n"
+		`data: {"type":"response.completed","response":{"created_at":1700000000,"tools":[{"type":"image_generation","model":"gpt-image-2","output_format":"png","size":"1024x1024"}],"output":[{"type":"image_generation_call","model":"gpt-image-output-model","result":"` + tinyPNGBase64 + `","output_format":"png"}]}}` + "\n\n"
 
 	_, _, imageCount, imageLogInfo, err := collectImagesResponse(context.Background(), strings.NewReader(upstream), "b64_json", "gpt-image-2", nil, imageUpscalePlan{})
 	if err != nil {
@@ -120,16 +121,49 @@ func TestCollectImagesResponseKeepsCreatedModelObservationWithoutCompletedModel(
 	if imageCount != 1 {
 		t.Fatalf("imageCount = %d, want 1", imageCount)
 	}
+	if imageLogInfo.ReportedImageModel != "gpt-image-output-model" {
+		t.Fatalf("output item report missing: %+v", imageLogInfo)
+	}
 	if imageLogInfo.ResponseModel != "gpt-image-2.6-sunburst" {
 		t.Fatalf("imageLogInfo.ResponseModel = %q, want gpt-image-2.6-sunburst（created 自报不丢）", imageLogInfo.ResponseModel)
 	}
 
 	logInput := &database.UsageLogInput{Model: "gpt-image-2"}
-	applyImageUpstreamModelObservation(logInput, imageLogInfo, "gpt-image-2", "gpt-image-2")
+	applyImageUpstreamModelObservation(logInput, imageLogInfo, "gpt-image-2", "gpt-5.6-luna")
 	if logInput.UpstreamResponseModel != "gpt-image-2.6-sunburst" {
 		t.Fatalf("upstream_response_model = %q, want gpt-image-2.6-sunburst", logInput.UpstreamResponseModel)
 	}
 	if logInput.EffectiveModel != "gpt-image-2.6-sunburst" {
 		t.Fatalf("effective_model = %q, want gpt-image-2.6-sunburst", logInput.EffectiveModel)
+	}
+}
+
+func TestNativeImageUsageRoles(t *testing.T) {
+	for _, tc := range []struct {
+		body, reported, responseModel string
+		mismatch                      bool
+	}{
+		{body: `{"data":[{"b64_json":"img"}],"request":{"model":"gpt-image-2"}}`},
+		{body: `{"model":"gpt-5.6-luna"}`, responseModel: "gpt-5.6-luna"},
+		{body: `{"model":"gpt-image-2"}`, responseModel: "gpt-image-2"},
+		{body: `{"data":[{"image_model":"gpt-image-2"}]}`, reported: "gpt-image-2"},
+		{body: `{"data":[{"image_model":"alpha"},{"image_model":"beta"}]}`},
+		{body: `{"model":"gpt-image-2","image_model":"engine-B"}`, responseModel: "gpt-image-2", reported: "engine-B", mismatch: true},
+	} {
+		input := &database.UsageLogInput{Model: "client-alias", EffectiveModel: "gpt-image-2"}
+		applyNativeImageModelObservation(input, "gpt-image-2", []byte(tc.body))
+		if input.UpstreamResponseModel != tc.responseModel {
+			t.Fatalf("generic response model lost: %+v", input)
+		}
+		if input.ImageSentModel != "gpt-image-2" || input.ImageDriverModel != "" || input.ImageReportedModel != tc.reported || input.EffectiveModel != "gpt-image-2" {
+			t.Fatalf("incorrect roles for %s: %+v", tc.body, input)
+		}
+		if tc.reported == "" {
+			if input.UpstreamModelMismatch != nil {
+				t.Fatalf("image engine unknown, mismatch should be NULL: %+v", input)
+			}
+		} else if input.UpstreamModelMismatch == nil || *input.UpstreamModelMismatch != tc.mismatch {
+			t.Fatalf("mismatch for %s: %+v", tc.body, input)
+		}
 	}
 }

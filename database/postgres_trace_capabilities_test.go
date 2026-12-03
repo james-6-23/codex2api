@@ -28,7 +28,7 @@ func TestPostgresTraceAndCapabilities(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.InsertUsageLog(ctx, &UsageLogInput{AccountID: id, Endpoint: "/v1/responses", Model: "gpt-5.6-sol", StatusCode: 200, RequestID: "pg-request", UpstreamRequestID: "pg-upstream", UpstreamProxyID: 9, UpstreamProxyName: "snapshot"}); err != nil {
+	if err := db.InsertUsageLog(ctx, &UsageLogInput{AccountID: id, Endpoint: "/v1/responses", Model: "gpt-5.6-sol", StatusCode: 200, RequestID: "pg-request", UpstreamRequestID: "pg-upstream", ImagegenRequestID: "pg-imagegen-id", ImageSentModel: "gpt-image-2", ImageReportedModel: "gpt-image-2-test", ImageDriverModel: "pg-driver", UpstreamProxyID: 9, UpstreamProxyName: "snapshot"}); err != nil {
 		t.Fatal(err)
 	}
 	db.FlushUsageLogs()
@@ -37,7 +37,7 @@ func TestPostgresTraceAndCapabilities(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(logs) != 1 || logs[0].UpstreamRequestID != "pg-upstream" || logs[0].UpstreamProxyID != 9 || logs[0].UpstreamProxyName != "snapshot" {
+	if len(logs) != 1 || logs[0].UpstreamRequestID != "pg-upstream" || logs[0].ImagegenRequestID != "pg-imagegen-id" || logs[0].ImageSentModel != "gpt-image-2" || logs[0].ImageReportedModel != "gpt-image-2-test" || logs[0].ImageDriverModel != "pg-driver" || logs[0].UpstreamProxyID != 9 || logs[0].UpstreamProxyName != "snapshot" {
 		t.Fatalf("PostgreSQL trace did not round-trip: %+v", logs)
 	}
 	if _, err := db.ListUsageLogsByTimeRangePaged(ctx, f); err != nil {

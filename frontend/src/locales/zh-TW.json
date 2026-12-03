@@ -729,6 +729,15 @@
     "hrefClickHint": "點擊開啟跳轉位址（未設定時開啟 api-base）；Alt/Option+點擊 設定自訂連結"
   },
   "settings": {
+    "codexImagesNative": "使用 Codex 原生圖片介面",
+    "codexImagesNativeDesc": "外部同步 GPT 圖片請求只選用官方 OAuth 帳號，直接呼叫 Codex 圖片介面。工作台與非同步任務繼續使用文字驅動。",
+    "codexImagesDriver": "圖片介面與文字驅動",
+    "codexImagesDriverDesc": "預設由文字模型呼叫圖片生成工具。",
+    "codexImagesMainModel": "文字模型",
+    "codexImagesMainModelDesc": "選擇指定模型或使用部署預設值。圖片模型由工作台或 API 請求指定。",
+    "codexImagesDefault": "使用部署預設值（{{model}}）",
+    "codexImagesScope": "文字模型用於透過 Responses 橋接的工作台與 Images API 請求，也用於直接指定圖片模型的 Responses 請求。Responses 明確指定文字模型時沿用請求值。",
+    "codexImagesFallback": "橋接模式下，如果上游明確拒絕所選的文字模型，閘道會嘗試其他候選文字模型。",
     "codexModelSync": {
       "title": "自動同步帳號模型",
       "description": "匯入或重新整理時，將帳號本身的上游模型清單儲存為允許清單。手動清單優先，取得失敗或清單為空時保留原清單。",
@@ -977,6 +986,8 @@
     "claudeMaxToolSchemaBytes": "工具 Schema 上限",
     "claudeMaxToolSchemaBytesDesc": "0 表示不設閘道 Schema 上限；請求體仍受系統大小與上游限制。",
     "nav": {
+      "codexImages": "生圖設定",
+      "codexImagesDesc": "為新請求選擇圖片轉送方式與 Responses 文字驅動模型。",
       "kiro": "Kiro",
       "kiroDesc": "Kiro 上游網域、本地用量模擬與連通性測試",
       "opencode": "OpenCode",
@@ -2250,6 +2261,10 @@
     "cyberRiskSubjectEvents": "{{count}} 筆事件"
   },
   "usage": {
+    "imageSentModel": "實發圖片模型",
+    "imageReportedModel": "上游自報圖片模型",
+    "imageDriverModel": "橋接文字驅動",
+    "imageModelUnreported": "未知（上游未回報）",
     "internalScheduledActivation": "定時啟用",
     "internalScheduledActivationTooltip": "伺服器依目前帳號儲存的計畫傳送的連線測試請求",
     "usageAnalysis": "用量分析",

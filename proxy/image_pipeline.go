@@ -167,9 +167,9 @@ func (h *Handler) GenerateQueuedImage(ctx context.Context, build func() ([]byte,
 		return nil, status, fmt.Errorf("%s", msg)
 	}
 	if edit {
-		h.ImagesEdits(c)
+		h.imagesEdits(c, false)
 	} else {
-		h.ImagesGenerations(c)
+		h.imagesGenerations(c, false)
 	}
 	body := recorder.Body.Bytes()
 	if recorder.Code < 200 || recorder.Code >= 300 {

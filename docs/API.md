@@ -322,15 +322,15 @@ OpenAI Responses 中转账号默认仍用 HTTP POST `/v1/responses`。账号设�
 
 **端点:** `POST /v1/images/generations`
 
-**说明:** OpenAI Images 兼容入口。外部请求使用 `gpt-image-2`、`gpt-image-2.5-flare`、`gpt-image-2.5-sunburst`、`gpt-image-2.6-flare`、`gpt-image-2.6-sunburst` 或 `gpt-image-2.6`（支持日期快照及 `-2k` / `-4k` 档位后缀），内部按 `CLIProxyAPI/` 与 `sub2api/` 的链路转换为 Codex `/responses`：主模型默认 `gpt-5.6-luna`（优先使用「系统设置 → Codex → 生图设置」中的文本模型，未配置时沿用环境变量 `CODEX_IMAGES_MAIN_MODEL`；被上游拒绝时按 `gpt-5.5` → `gpt-5.6-terra` → `gpt-5.6-sol` → `gpt-6-astra` 顺序换驱动重试），图像模型写入 `tools[0].model`。
+**说明:** OpenAI Images 兼容入口。外部请求使用 `gpt-image-2`、`gpt-image-2.5-flare`、`gpt-image-2.5-sunburst`、`gpt-image-2.6-flare`、`gpt-image-2.6-sunburst` 或 `gpt-image-2.6`（支持日期快照及 `-2k` / `-4k` 档位后缀），默认按 `CLIProxyAPI/` 与 `sub2api/` 的链路转换为 Codex `/responses`：主模型默认 `gpt-5.6-luna`（优先使用「系统设置 → Codex → 生图设置」中的文本模型，未配置时沿用环境变量 `CODEX_IMAGES_MAIN_MODEL`；被上游拒绝时按 `gpt-5.5` → `gpt-5.6-terra` → `gpt-5.6-sol` → `gpt-6-astra` 顺序换驱动重试），图像模型写入 `tools[0].model`。
 
-Images 入口及后台生图自动构造的 Codex 请求不强制 `reasoning.effort`，由上游选择默认值，避免显式 effort 被作为图片 complexity 拒绝。`reasoning.summary`、加密 reasoning 元数据及图片工具的 `quality` 参数保持原有语义。
+桥接模式和后台生图自动构造的 Codex 请求不强制 `reasoning.effort`，由上游选择默认值，避免显式 effort 被作为图片 complexity 拒绝。`reasoning.summary`、加密 reasoning 元数据及图片工具的 `quality` 参数保持原有语义。
 
-Codex/GPT 图片生成与编辑在 `stream=false` 或省略 `stream` 时，只返回最终 JSON，不发送 HTTP `102 Processing` 或提前提交 HTTP 200；`stream=true` 仍使用原有 SSE 心跳。`DOWNSTREAM_HTTP_KEEPALIVE_INTERVAL` 不再为这两个入口的 Codex/GPT 非流式分支提供保活。客户端和反向代理仍需给完整生成时长足够的等待/空闲超时；需要异步调用时可使用下文的图片任务接口。Grok 图片分支不受此例外影响，仍保留既有 102 行为。
+桥接模式下，Codex/GPT 图片生成与编辑在 `stream=false` 或省略 `stream` 时，只返回最终 JSON，不发送 HTTP `102 Processing` 或提前提交 HTTP 200；`stream=true` 仍使用原有 SSE 心跳。`DOWNSTREAM_HTTP_KEEPALIVE_INTERVAL` 不再为这两个入口的 Codex/GPT 非流式分支提供保活。客户端和反向代理仍需给完整生成时长足够的等待/空闲超时；需要异步调用时可使用下文的图片任务接口。Grok 图片分支不受此例外影响，仍保留既有 102 行为。
 
 GPT Image 2.5 / 2.6 支持 `auto`、`low`、`medium`、`high`、`xhigh`、`max`。质量参数原样传给图片工具；工作台切回旧型号时会将 `xhigh` / `max` 调整为 `high`。省略模型仍默认使用 `gpt-image-2`。`-2k` / `-4k` 是本项目的尺寸与超分别名，发往上游前会剥掉该后缀。
 
-公共 Images 生图和编辑接口对有明确目标宽高的 `-2k` / `-4k` 输出支持 `upscale_fit`（JSON 字段或编辑表单字段）。默认 `pad` 保留完整构图并按需补透明边。传 `cover` 时居中裁剪并铺满目标画布。该参数仅用于网关后处理。
+桥接模式下，公共 Images 生图和编辑接口对有明确目标宽高的 `-2k` / `-4k` 输出支持 `upscale_fit`（JSON 字段或编辑表单字段）。默认 `pad` 保留完整构图并按需补透明边。传 `cover` 时居中裁剪并铺满目标画布。该参数仅用于网关后处理。
 
 
 直接使用 `/v1/responses` 时，文本主控放在顶层 `model`，图片模型放在 `tools[].model`；显式文本主控优先于后台生图设置及 `CODEX_IMAGES_MAIN_MODEL`。顶层 `model` 直接填图像模型时，则使用后台配置的文本主控。工具模型省略时仍补为 `gpt-image-2`。
@@ -348,6 +348,15 @@ Images 入口的 2.5/2.6 token 计费区分文本输入、图片输入与各自�
   "response_format": "b64_json"
 }
 ```
+
+#### Codex 原生图片模式
+
+管理员开启 `codex_images_native_enabled` 后，外部 GPT 图片生成和编辑使用官方 Codex OAuth 账号池。网关分别向 `/backend-api/codex/images/generations` 和 `/backend-api/codex/images/edits` 发送 HTTP POST。API Key、预算、并发限制和显式模型映射仍然生效。工作台及异步任务使用原有桥接流程。协议依据为 [Codex rust-v0.173.0 的 Images 客户端](https://github.com/openai/codex/blob/rust-v0.173.0/codex-rs/codex-api/src/endpoint/images.rs)。
+
+- 生成接受 JSON。编辑接受 JSON 的 `images[].image_url`，或 multipart 文件字段 `image` / `image[]`；上传文件按顺序转成 JSON 图片引用。原始提示词和显式的 `quality`、`size`、`output_format` 等参数发往上游。
+- 同步响应使用 `data[].b64_json`。`stream=false` 和 `response_format=b64_json` 可以省略，这两个参数由网关处理。流式、`partial_images`、`response_format=url`、遮罩、`file_id`、网关尺寸别名 `-2k` / `-4k` 和 `upscale_fit` 在此模式下会返回 HTTP 400。指定尺寸请使用基础图片模型并填写 `size`。
+- 上游最终响应保留状态码、响应体及上游返回的 `x-request-id` 和 `x-codex-imagegen-request-id`。没有符合条件的账号时返回 503；上游不支持请求时，调用方会收到错误。连接中断且处理结果不明时，网关结束此次调用，避免重复生成。
+- 用量详情分别展示请求模型、实际发送的图片模型和上游报告的图片模型。通用响应字段 `model` 单独展示；上游省略专用图片模型字段时显示“未报告”，省略 token 用量时仅记录可观察到的图片数量。桥接请求另外记录调用图片工具的文本模型。
 
 #### Grok 生图（grok-imagine 系列）
 
@@ -403,7 +412,7 @@ Images 入口的 2.5/2.6 token 计费区分文本输入、图片输入与各自�
 
 **端点:** `POST /v1/images/edits`
 
-**说明:** 支持 JSON `images[].image_url` 和 multipart `image` / `image[]` 上传。`mask.image_url` 或 multipart `mask` 可用于遮罩编辑（遮罩仅 gpt-image 系列支持）。
+**说明:** 支持 JSON `images[].image_url` 和 multipart `image` / `image[]` 上传。`mask.image_url` 或 multipart `mask` 可用于遮罩编辑（适用于 gpt-image 桥接模式）。
 
 **JSON 请求示例:**
 

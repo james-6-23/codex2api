@@ -63,7 +63,7 @@ test('tab and section labels exist in zh and en', () => {
     }
     assert.equal(typeof locale.settings?.codexClientTitle, 'string')
     assert.equal(typeof locale.settings?.codexClientDesc, 'string')
-    for (const key of ['codexImagesDriver', 'codexImagesDriverDesc', 'codexImagesMainModel', 'codexImagesMainModelDesc', 'codexImagesDefault', 'codexImagesScope', 'codexImagesFallback']) {
+    for (const key of ['codexImagesDriver', 'codexImagesDriverDesc', 'codexImagesNative', 'codexImagesNativeDesc', 'codexImagesMainModel', 'codexImagesMainModelDesc', 'codexImagesDefault', 'codexImagesScope', 'codexImagesFallback']) {
       assert.equal(typeof locale.settings?.[key], 'string', `settings.${key}`)
     }
   }

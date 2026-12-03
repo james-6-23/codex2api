@@ -2868,6 +2868,7 @@ export default function Settings() {
       codex_plan_model_allowlists: cacheNormalized.codex_plan_model_allowlists ?? {},
       codex_model_auto_sync_mode: cacheNormalized.codex_model_auto_sync_mode ?? 'off',
       codex_images_main_model: cacheNormalized.codex_images_main_model ?? '',
+      codex_images_native_enabled: cacheNormalized.codex_images_native_enabled ?? false,
       codex_telemetry_enabled: cacheNormalized.codex_telemetry_enabled ?? false,
       codex_telemetry_timing_debug: cacheNormalized.codex_telemetry_timing_debug ?? false,
       billing_tier_policy: normalizeBillingTierPolicyValue(cacheNormalized.billing_tier_policy),
@@ -3033,6 +3034,7 @@ export default function Settings() {
     client_compat_mode: 'preserve',
     codex_min_cli_version: '0.160.0',
     codex_images_main_model: '',
+    codex_images_native_enabled: false,
     codex_cli_version_sync_enabled: true,
     codex_cli_version_sync_interval_hours: 12,
     codex_user_agent_config: '{}',
@@ -5670,6 +5672,13 @@ export default function Settings() {
               <SettingsSection id="settings-codex-images" title={t('settings.nav.codexImages')} description={t('settings.nav.codexImagesDesc')} icon={<ImageIcon className="size-4" />}>
                 <SettingsCard title={t('settings.codexImagesDriver')} description={t('settings.codexImagesDriverDesc')} icon={<ImageIcon className="size-4" />}>
                   <div className="space-y-4">
+                    <SettingField label={t('settings.codexImagesNative')} description={t('settings.codexImagesNativeDesc')} layout="row">
+                      <Switch
+                        aria-label={t('settings.codexImagesNative')}
+                        checked={settingsForm.codex_images_native_enabled}
+                        onCheckedChange={(checked) => autoSaveBooleanField('codex_images_native_enabled', checked)}
+                      />
+                    </SettingField>
                     <div className={SETTINGS_FIELD_GRID}>
                       <SettingField label={t('settings.codexImagesMainModel')} description={t('settings.codexImagesMainModelDesc')}>
                         <Select

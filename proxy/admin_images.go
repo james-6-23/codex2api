@@ -47,7 +47,7 @@ func (h *Handler) GenerateImageOnceForAdmin(ctx context.Context, rawBody []byte,
 		return nil, status, fmt.Errorf("%s", msg)
 	}
 
-	h.ImagesGenerations(ginCtx)
+	h.imagesGenerations(ginCtx, false)
 
 	body := recorder.Body.Bytes()
 	if recorder.Code < 200 || recorder.Code >= 300 {
@@ -105,7 +105,7 @@ func (h *Handler) GenerateImageEditForAdmin(ctx context.Context, rawBody []byte,
 		return nil, status, fmt.Errorf("%s", msg)
 	}
 
-	h.ImagesEdits(ginCtx)
+	h.imagesEdits(ginCtx, false)
 
 	body := recorder.Body.Bytes()
 	if recorder.Code < 200 || recorder.Code >= 300 {

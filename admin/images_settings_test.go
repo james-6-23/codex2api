@@ -39,12 +39,15 @@ func TestImagesSettingsPartialUpdatePersistenceAndClear(t *testing.T) {
 	handler, db, _ := newImagesSettingsHandler(t)
 	t.Setenv("CODEX_IMAGES_MAIN_MODEL", "gpt-5.5")
 	for _, tc := range []struct {
-		patch map[string]any
-		want  string
+		patch  map[string]any
+		want   string
+		native bool
 	}{
-		{map[string]any{"codex_images_main_model": " gpt-5.6-sol "}, "gpt-5.6-sol"},
-		{map[string]any{"site_name": "image settings test"}, "gpt-5.6-sol"},
-		{map[string]any{"codex_images_main_model": ""}, ""},
+		{map[string]any{"codex_images_main_model": " gpt-5.6-sol "}, "gpt-5.6-sol", false},
+		{map[string]any{"codex_images_native_enabled": true}, "gpt-5.6-sol", true},
+		{map[string]any{"site_name": "image settings test"}, "gpt-5.6-sol", true},
+		{map[string]any{"codex_images_main_model": ""}, "", true},
+		{map[string]any{"codex_images_native_enabled": false}, "", false},
 	} {
 		response := invokeResponseCacheSettingsAdmin(t, handler, http.MethodPut, tc.patch)
 		if response.Code != http.StatusOK {
@@ -55,15 +58,19 @@ func TestImagesSettingsPartialUpdatePersistenceAndClear(t *testing.T) {
 			t.Fatalf("PUT/runtime model=%q, default=%q; want %q", got.CodexImagesMainModel, got.CodexImagesDefaultMainModel, tc.want)
 		}
 		persisted, err := db.GetSystemSettings(context.Background())
-		if err != nil || persisted == nil || persisted.CodexImagesMainModel != tc.want {
-			t.Fatalf("persisted model mismatch: %v", err)
+		if err != nil || persisted == nil || persisted.CodexImagesMainModel != tc.want || persisted.CodexImagesNativeEnabled != tc.native {
+			t.Fatalf("image settings not persisted for patch %v: %v", tc.patch, err)
+		}
+		if got.CodexImagesNativeEnabled != tc.native || proxy.CurrentRuntimeSettings().CodexImagesNativeEnabled != tc.native {
+			t.Fatalf("PUT/runtime native setting mismatch for patch %v", tc.patch)
 		}
 		// Simulate startup loading the persisted value after runtime settings were reset.
 		proxy.ApplyRuntimeSettings(proxy.DefaultRuntimeSettings())
 		proxy.ApplyRuntimeSettingsFromSystem(persisted)
 		get := invokeResponseCacheSettingsAdmin(t, handler, http.MethodGet, nil)
-		if get.Code != http.StatusOK || decodeResponseCacheSettingsResponse(t, get).CodexImagesMainModel != tc.want {
-			t.Fatalf("GET after reload failed: %d", get.Code)
+		loaded := decodeResponseCacheSettingsResponse(t, get)
+		if get.Code != http.StatusOK || loaded.CodexImagesMainModel != tc.want || loaded.CodexImagesNativeEnabled != tc.native {
+			t.Fatalf("GET after reload failed for patch %v: %d", tc.patch, get.Code)
 		}
 	}
 }
@@ -94,12 +101,15 @@ func TestImagesSettingsPersistenceFailureDoesNotApplyModel(t *testing.T) {
 	if _, err := raw.Exec(`CREATE TRIGGER reject_image_settings BEFORE INSERT ON system_settings BEGIN SELECT RAISE(ABORT, 'forced settings write failure'); END`); err != nil {
 		t.Fatal(err)
 	}
-	response := invokeResponseCacheSettingsAdmin(t, handler, http.MethodPut, map[string]any{"codex_images_main_model": "gpt-5.6-sol"})
+	response := invokeResponseCacheSettingsAdmin(t, handler, http.MethodPut, map[string]any{
+		"codex_images_main_model": "gpt-5.6-sol", "codex_images_native_enabled": true,
+	})
 	if response.Code != http.StatusInternalServerError {
 		t.Fatalf("status=%d, want 500", response.Code)
 	}
 	persisted, err := db.GetSystemSettings(context.Background())
-	if err != nil || persisted.CodexImagesMainModel != "" || proxy.CurrentRuntimeSettings().CodexImagesMainModel != "" {
-		t.Fatal("failed persistence applied the image driver")
+	current := proxy.CurrentRuntimeSettings()
+	if err != nil || persisted == nil || persisted.CodexImagesMainModel != "" || current.CodexImagesMainModel != "" || persisted.CodexImagesNativeEnabled || current.CodexImagesNativeEnabled {
+		t.Fatal("failed persistence applied image settings")
 	}
 }

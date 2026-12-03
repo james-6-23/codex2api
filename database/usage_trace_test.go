@@ -16,7 +16,7 @@ func TestUsageTraceRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	for _, input := range []*UsageLogInput{
 		{Endpoint: "/v1/responses", Model: "gpt-5.6-sol", StatusCode: 429, RequestID: "gateway-1", UpstreamRequestID: "vendor-1", UpstreamProxyID: 12, UpstreamProxyName: "old proxy label", IsRetryAttempt: true},
-		{Endpoint: "/v1/responses", Model: "gpt-5.6-sol", StatusCode: 200, RequestID: "gateway-1", UpstreamRequestID: "vendor-2", UpstreamProxyName: "direct/no_proxy"},
+		{Endpoint: "/v1/responses", Model: "gpt-5.6-sol", StatusCode: 200, RequestID: "gateway-1", UpstreamRequestID: "vendor-2", ImagegenRequestID: "nested-image", ImageSentModel: "gpt-image-2", ImageDriverModel: "driver", ImageReportedModel: "gpt-image-2-report", UpstreamProxyName: "direct/no_proxy"},
 	} {
 		if err := db.InsertUsageLog(ctx, input); err != nil {
 			t.Fatal(err)
@@ -30,8 +30,11 @@ func TestUsageTraceRoundTrip(t *testing.T) {
 	if len(logs) != 2 || logs[1].RequestID != "gateway-1" || logs[1].UpstreamRequestID != "vendor-1" || logs[1].UpstreamProxyID != 12 || logs[1].UpstreamProxyName != "old proxy label" {
 		t.Fatalf("trace fields missing: %+v", logs)
 	}
+	if len(logs) != 2 || logs[0].ImagegenRequestID != "nested-image" || logs[0].ImageSentModel != "gpt-image-2" || logs[0].ImageDriverModel != "driver" || logs[0].ImageReportedModel != "gpt-image-2-report" || logs[1].ImageSentModel != "" {
+		t.Fatalf("image roles missing or mixed across records: %+v", logs)
+	}
 	for _, filter := range []UsageLogFilter{
-		{RequestID: "gateway-1"}, {UpstreamRequestID: "vendor-2"}, {Query: "vendor-2"},
+		{RequestID: "gateway-1"}, {UpstreamRequestID: "vendor-2"}, {Query: "vendor-2"}, {Query: "nested-image"},
 	} {
 		filter.Start = time.Now().Add(-time.Hour)
 		filter.End = time.Now().Add(time.Hour)

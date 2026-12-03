@@ -29,6 +29,7 @@ func TestImagePipelineUploadsContinueWhileEarlierJobsWait(t *testing.T) {
 	})
 	settings := previousRuntime
 	settings.ContinuousRetryPolicy = database.ContinuousRetryPolicy{}
+	settings.CodexImagesNativeEnabled = true // External routing must not bypass queued output persistence.
 	ApplyRuntimeSettings(settings)
 	ConfigureImageExecutionLimit(10)
 	ConfigureImagePipeline(1)

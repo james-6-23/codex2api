@@ -2524,6 +2524,7 @@ export interface SystemSettings {
   prompt_filter_review_fail_closed: boolean
   client_compat_mode: 'preserve' | 'auto' | 'force' | string
   codex_min_cli_version: string
+  codex_images_native_enabled: boolean
   codex_images_main_model: string
   codex_images_default_main_model?: string
   codex_cli_version_sync_enabled: boolean
@@ -3825,6 +3826,10 @@ export interface UsageLog {
   effective_model: string
   daybreak_program?: string
   /** 上游响应自报的模型名（未自报/历史行为空）。 */
+  image_sent_model?: string
+  image_reported_model?: string
+  image_driver_model?: string
+  imagegen_request_id?: string
   upstream_response_model?: string
   /** 三态：undefined/null=上游未自报无法比对；true/false=自报与实发是否一致。 */
   upstream_model_mismatch?: boolean | null

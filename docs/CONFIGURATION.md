@@ -241,7 +241,9 @@ Codex 默认按客户端请求转发顶层 `request_country`。如果部署需�
 
 管理 API `PUT /api/admin/settings` 使用 `codex_images_main_model` 字段，空字符串表示「使用部署默认值」。优先级为：后台配置 → `CODEX_IMAGES_MAIN_MODEL` → 内置 `gpt-5.6-luna`。`GET /api/admin/settings` 同时返回只读的 `codex_images_default_main_model`，用于展示部署默认值。模型名称长度不超过 128 字节，不含空白或控制字符，不能填 `gpt-image-*` 图像模型。
 
-设置覆盖管理与公开生图工作台、`/v1/images/generations`、`/v1/images/edits`，以及顶层 `model` 填写图像模型的 `/v1/responses` 请求。原生 Responses 请求若显式填写文本 `model`，则继续使用该模型。图像模型由工作台或 API 请求选择；Images 链路在上游明确拒绝文本驱动时仍会按现有候选顺序重试。
+文本驱动设置覆盖管理与公开生图工作台、`/v1/images/generations`、`/v1/images/edits`，以及顶层 `model` 填写图像模型的 `/v1/responses` 请求。原生 Responses 请求若显式填写文本 `model`，则继续使用该模型。图像模型由工作台或 API 请求选择；Images 链路在上游明确拒绝文本驱动时仍会按现有候选顺序重试。
+
+同一页的「使用 Codex 原生图片接口」仅作用于外部同步 GPT 图片生成和编辑。通过管理 API 发送 `{"codex_images_native_enabled":true}` 即可开启，保存后新请求生效；设为 `false` 恢复默认桥接。原生请求只选可用的官方 OAuth 账号，直接发送到 Codex 图片端点；工作台、异步任务和 Responses 接口继续使用各自的处理流程。支持的格式见 [Codex 原生图片模式](API.md#codex-原生图片模式)。
 
 ### Codex 客户端版本
 
