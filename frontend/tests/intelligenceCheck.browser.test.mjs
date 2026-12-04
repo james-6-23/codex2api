@@ -279,8 +279,7 @@ test('account table, card and detail show their independent intelligence history
  await page.screenshot({ path: path.join(artifactDir, 'accounts-card-mobile.png'), fullPage: true })
  await page.setViewportSize({width:1280,height:900})
  await page.locator('.codex-account-card__actions').getByRole('button', { name: '查看详情', exact: true }).click()
- // Existing account detail opens the quick-config sheet above the detail sheet.
- await page.keyboard.press('Escape')
+ // Detail and quick config share one drawer; "查看详情" opens it on the overview tab.
  await page.getByRole('dialog').getByLabel('最近 20 次降智检测，由旧到新').waitFor()
  await assertActionsFollowStatus(page.getByRole('dialog'))
  await page.screenshot({ path: path.join(artifactDir, 'accounts-detail.png'), fullPage: true })
