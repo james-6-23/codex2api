@@ -271,3 +271,92 @@ func TestOpenAIResponsesImageStaysOnHTTP(t *testing.T) {
 		t.Fatalf("upgrade=%v post=%v, image generation must stay on HTTP", sawUpgrade.Load(), sawPost.Load())
 	}
 }
+
+func TestExecuteOpenAIResponsesWebsocketIsolatesCodexExcludeStreamFields(t *testing.T) {
+	resetOpenAIResponsesWebsocketPool()
+	t.Cleanup(resetOpenAIResponsesWebsocketPool)
+
+	type observation struct {
+		connID  int32
+		headers http.Header
+	}
+	observations := make(chan observation, 8)
+	var upgrades atomic.Int32
+	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			t.Errorf("upgrade: %v", err)
+			return
+		}
+		defer conn.Close()
+		connID := upgrades.Add(1)
+		handshakeHeaders := r.Header.Clone()
+		for {
+			if _, _, err := conn.ReadMessage(); err != nil {
+				return
+			}
+			observations <- observation{connID: connID, headers: handshakeHeaders}
+			_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.completed","response":{"id":"resp_ok","output":[]}}`))
+		}
+	}))
+	defer server.Close()
+
+	account := &auth.Account{
+		DBID:                       45,
+		UpstreamType:               auth.UpstreamOpenAIResponses,
+		BaseURL:                    server.URL,
+		APIKey:                     "sk-test",
+		Models:                     []string{"gpt-5.5"},
+		ResponsesUpstreamTransport: auth.OpenAIResponsesTransportWebsocket,
+		CodexPassthroughMode:       auth.CodexPassthroughModeAlways,
+	}
+
+	steps := []struct {
+		header     string
+		wantExists bool
+	}{
+		{header: "delta.sequence_number,reasoning.added.encrypted_content", wantExists: true},
+		{header: "reasoning.added.encrypted_content", wantExists: true},
+		{header: "", wantExists: false},
+		{header: "delta.sequence_number,reasoning.added.encrypted_content", wantExists: true},
+	}
+
+	connIDs := make([]int32, 0, len(steps))
+	body := []byte(`{"model":"gpt-5.5","input":"hi"}`)
+	for i, step := range steps {
+		downstream := http.Header{}
+		if step.header != "" {
+			downstream.Set(CodexExcludeStreamFieldsHeader, step.header)
+		}
+		resp, err := ExecuteOpenAIResponsesRequest(context.Background(), account, body, "", downstream)
+		if err != nil {
+			t.Fatalf("step %d request error = %v", i, err)
+		}
+		_, _ = io.ReadAll(resp.Body)
+		resp.Body.Close()
+
+		obs := <-observations
+		connIDs = append(connIDs, obs.connID)
+		_, exists := obs.headers[CodexExcludeStreamFieldsHeader]
+		if exists != step.wantExists {
+			t.Fatalf("step %d handshake %s presence = %v, want %v", i, CodexExcludeStreamFieldsHeader, exists, step.wantExists)
+		}
+		if got := obs.headers.Get(CodexExcludeStreamFieldsHeader); got != step.header {
+			t.Fatalf("step %d handshake %s = %q, want %q", i, CodexExcludeStreamFieldsHeader, got, step.header)
+		}
+	}
+
+	if connIDs[0] == connIDs[1] {
+		t.Fatal("switching x-codex-exclude-stream-fields reused old relay websocket connection")
+	}
+	if connIDs[0] == connIDs[2] || connIDs[1] == connIDs[2] {
+		t.Fatal("omitting x-codex-exclude-stream-fields reused relay websocket connection established with header")
+	}
+	if connIDs[0] != connIDs[3] {
+		t.Fatalf("switching back to matching x-codex-exclude-stream-fields did not reuse matching relay connection (connIDs=%v)", connIDs)
+	}
+	if got := upgrades.Load(); got != 3 {
+		t.Fatalf("upgrades = %d, want 3 distinct connections", got)
+	}
+}

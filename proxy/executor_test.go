@@ -2231,3 +2231,116 @@ func TestExecuteRequestHTTPForwardsCodexExcludeHeader(t *testing.T) {
 		t.Fatalf("second request unexpectedly forwarded %s: %v", CodexExcludeHeader, second[CodexExcludeHeader])
 	}
 }
+
+func TestApplyCodexRequestHeadersForwardsCodexExcludeStreamFields(t *testing.T) {
+	account := &auth.Account{DBID: 42, AccountID: "acct-42"}
+	cases := []struct {
+		name       string
+		downstream http.Header
+		account    *auth.Account
+		want       string
+		wantExists bool
+	}{
+		{
+			name:       "default stream field exclusions",
+			downstream: http.Header{CodexExcludeStreamFieldsHeader: {"delta.sequence_number,reasoning.added.encrypted_content"}},
+			account:    account,
+			want:       "delta.sequence_number,reasoning.added.encrypted_content",
+			wantExists: true,
+		},
+		{
+			name:       "single stream field exclusion",
+			downstream: http.Header{CodexExcludeStreamFieldsHeader: {"reasoning.added.encrypted_content"}},
+			account:    account,
+			want:       "reasoning.added.encrypted_content",
+			wantExists: true,
+		},
+		{
+			name:       "multiple values joined",
+			downstream: http.Header{CodexExcludeStreamFieldsHeader: {"delta.sequence_number", "reasoning.added.encrypted_content"}},
+			account:    account,
+			want:       "delta.sequence_number,reasoning.added.encrypted_content",
+			wantExists: true,
+		},
+		{
+			name:       "omitted stays omitted",
+			downstream: http.Header{},
+			account:    account,
+			want:       "",
+			wantExists: false,
+		},
+		{
+			name:       "whitespace only stays omitted",
+			downstream: http.Header{CodexExcludeStreamFieldsHeader: {"   "}},
+			account:    account,
+			want:       "",
+			wantExists: false,
+		},
+		{
+			name:       "account custom header overrides downstream",
+			downstream: http.Header{CodexExcludeStreamFieldsHeader: {"delta.sequence_number,reasoning.added.encrypted_content"}},
+			account:    &auth.Account{DBID: 42, AccountID: "acct-42", CustomHeaders: map[string]string{"x-codex-exclude-stream-fields": "reasoning.added.encrypted_content"}},
+			want:       "reasoning.added.encrypted_content",
+			wantExists: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req, err := http.NewRequest(http.MethodPost, CodexBaseURL+"/responses", nil)
+			if err != nil {
+				t.Fatalf("http.NewRequest() error = %v", err)
+			}
+			if err := applyCodexRequestHeaders(req, tc.account, "access-token", "session-1", "sk-test", nil, tc.downstream); err != nil {
+				t.Fatalf("applyCodexRequestHeaders() error = %v", err)
+			}
+			_, exists := req.Header[CodexExcludeStreamFieldsHeader]
+			if exists != tc.wantExists {
+				t.Fatalf("header presence = %v, want %v (header=%v)", exists, tc.wantExists, req.Header[CodexExcludeStreamFieldsHeader])
+			}
+			if got := req.Header.Get(CodexExcludeStreamFieldsHeader); got != tc.want {
+				t.Fatalf("%s = %q, want %q", CodexExcludeStreamFieldsHeader, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestExecuteRequestHTTPForwardsCodexExcludeStreamFieldsHeader(t *testing.T) {
+	previousResin := resinCfg.Load()
+	t.Cleanup(func() { resinCfg.Store(previousResin) })
+
+	headerCh := make(chan http.Header, 2)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		headerCh <- r.Header.Clone()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"resp_test"}`))
+	}))
+	t.Cleanup(upstream.Close)
+	SetResinConfig(&ResinConfig{BaseURL: upstream.URL, PlatformName: "test"})
+
+	body := []byte(`{"model":"gpt-5.4","input":"hello"}`)
+	account := &auth.Account{DBID: 1, AccessToken: "token"}
+
+	withExclude := http.Header{}
+	withExclude.Set("x-codex-exclude-stream-fields", "delta.sequence_number,reasoning.added.encrypted_content")
+	resp, err := ExecuteRequest(context.Background(), account, body, "", "", "sk-local", nil, withExclude, false)
+	if err != nil {
+		t.Fatalf("ExecuteRequest(with exclude-stream-fields) error = %v", err)
+	}
+	resp.Body.Close()
+
+	resp, err = ExecuteRequest(context.Background(), account, body, "", "", "sk-local", nil, http.Header{}, false)
+	if err != nil {
+		t.Fatalf("ExecuteRequest(without exclude-stream-fields) error = %v", err)
+	}
+	resp.Body.Close()
+
+	first := <-headerCh
+	if got := first.Get(CodexExcludeStreamFieldsHeader); got != "delta.sequence_number,reasoning.added.encrypted_content" {
+		t.Fatalf("first request %s = %q, want delta.sequence_number,reasoning.added.encrypted_content", CodexExcludeStreamFieldsHeader, got)
+	}
+	second := <-headerCh
+	if _, exists := second[CodexExcludeStreamFieldsHeader]; exists {
+		t.Fatalf("second request unexpectedly forwarded %s: %v", CodexExcludeStreamFieldsHeader, second[CodexExcludeStreamFieldsHeader])
+	}
+}

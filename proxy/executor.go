@@ -383,6 +383,9 @@ const (
 	codexBetaFeaturesHeader = "X-Codex-Beta-Features"
 	// CodexExcludeHeader 供客户端控制上游在 Responses 响应中省略的字段（如 tools,usage.attribution）。
 	CodexExcludeHeader = "X-Codex-Exclude"
+	// CodexExcludeStreamFieldsHeader 供客户端控制上游在 Responses 流事件中省略的字段
+	// （如 delta.sequence_number,reasoning.added.encrypted_content）。
+	CodexExcludeStreamFieldsHeader = "X-Codex-Exclude-Stream-Fields"
 	// defaultCodexBetaFeatures 是默认安装的真实 Codex 发出的会话级特性协商值。
 	defaultCodexBetaFeatures = "remote_compaction_v2"
 )
@@ -393,16 +396,15 @@ var codexAllowedForwardHeaders = []string{
 	"X-Client-Request-Id",
 	"X-Codex-Beta-Features",
 	CodexExcludeHeader,
+	CodexExcludeStreamFieldsHeader,
 	codexResponsesLiteHeader,
 }
 
-// CodexExcludeHeaderValue 读取客户端传入的 X-Codex-Exclude 头值：
-// 省略或仅空白时返回空串；单条头按原值（去首尾空白）返回；多条同名头按 RFC 9110 以逗号合并。
-func CodexExcludeHeaderValue(headers http.Header) string {
+func codexCommaJoinedHeaderValue(headers http.Header, name string) string {
 	if headers == nil {
 		return ""
 	}
-	values := headers.Values(CodexExcludeHeader)
+	values := headers.Values(name)
 	if len(values) == 0 {
 		return ""
 	}
@@ -416,6 +418,18 @@ func CodexExcludeHeaderValue(headers http.Header) string {
 		}
 	}
 	return strings.Join(parts, ",")
+}
+
+// CodexExcludeHeaderValue 读取客户端传入的 X-Codex-Exclude 头值：
+// 省略或仅空白时返回空串；单条头按原值（去首尾空白）返回；多条同名头按 RFC 9110 以逗号合并。
+func CodexExcludeHeaderValue(headers http.Header) string {
+	return codexCommaJoinedHeaderValue(headers, CodexExcludeHeader)
+}
+
+// CodexExcludeStreamFieldsHeaderValue 读取客户端传入的 X-Codex-Exclude-Stream-Fields 头值：
+// 省略或仅空白时返回空串；单条头按原值（去首尾空白）返回；多条同名头按 RFC 9110 以逗号合并。
+func CodexExcludeStreamFieldsHeaderValue(headers http.Header) string {
+	return codexCommaJoinedHeaderValue(headers, CodexExcludeStreamFieldsHeader)
 }
 
 func codexResponsesLiteRequested(requestBody []byte, headers http.Header) bool {
@@ -1274,9 +1288,12 @@ func applyCodexAllowedForwardHeaders(req *http.Request, downstreamHeaders http.H
 	}
 	for _, name := range codexAllowedForwardHeaders {
 		var value string
-		if name == CodexExcludeHeader {
+		switch name {
+		case CodexExcludeHeader:
 			value = CodexExcludeHeaderValue(downstreamHeaders)
-		} else {
+		case CodexExcludeStreamFieldsHeader:
+			value = CodexExcludeStreamFieldsHeaderValue(downstreamHeaders)
+		default:
 			value = strings.TrimSpace(downstreamHeaders.Get(name))
 		}
 		if value != "" {

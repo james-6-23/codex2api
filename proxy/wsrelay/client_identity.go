@@ -15,12 +15,13 @@ func websocketClientIdentity(headers http.Header) string {
 		headers.Get("Version"),
 		headers.Get("Originator"),
 		proxy.CodexExcludeHeaderValue(headers),
+		proxy.CodexExcludeStreamFieldsHeaderValue(headers),
 	}
 	hash := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 	return hex.EncodeToString(hash[:])
 }
 
-// 握手头固定到连接；客户端版本或 X-Codex-Exclude 变化后须使用对应连接池。
+// 握手头固定到连接；客户端版本、X-Codex-Exclude 或 X-Codex-Exclude-Stream-Fields 变化后须使用对应连接池。
 func websocketClientPoolKey(key string, headers http.Header) string {
 	if key == "" {
 		return key

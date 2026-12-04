@@ -165,10 +165,28 @@ type openAIResponsesWSSpec struct {
 	headers      http.Header
 }
 
-func (s openAIResponsesWSSpec) id() string {
+func (s openAIResponsesWSSpec) configID() string {
 	key := fmt.Sprintf("%d\n%s\n%s\n%s", s.accountID, s.baseURL, s.keyHash, s.proxyURL)
 	if s.accountBound {
 		key = "account-bound\n" + key
+	}
+	return key
+}
+
+func openAIResponsesWSExcludeScope(headers http.Header) string {
+	exclude := CodexExcludeHeaderValue(headers)
+	streamFields := CodexExcludeStreamFieldsHeaderValue(headers)
+	if exclude == "" && streamFields == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(exclude + "\x00" + streamFields))
+	return fmt.Sprintf("%x", sum[:8])
+}
+
+func (s openAIResponsesWSSpec) id() string {
+	key := s.configID()
+	if excludeScope := openAIResponsesWSExcludeScope(s.headers); excludeScope != "" {
+		key += "\nexclude:" + excludeScope
 	}
 	return key
 }
@@ -577,7 +595,7 @@ func (p *openAIResponsesWSPool) retireStale(spec openAIResponsesWSSpec) {
 	snapshot := append([]*openAIResponsesWSConn(nil), p.conns...)
 	var sockets []*websocket.Conn
 	for _, conn := range snapshot {
-		if conn.spec.accountID == spec.accountID && conn.spec.id() != spec.id() && !conn.busy && !conn.dead {
+		if conn.spec.accountID == spec.accountID && conn.spec.configID() != spec.configID() && !conn.busy && !conn.dead {
 			if socket := p.retireLocked(conn); socket != nil {
 				sockets = append(sockets, socket)
 			}
