@@ -115,13 +115,43 @@ const CC_SWITCH_APPS: Record<
   },
 };
 
+function AppleLogo({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      fillRule="evenodd"
+      className={className}
+      aria-hidden="true"
+    >
+      <path d="M11.932 6.908c.95 0 2.727-1.291 4.595-1.1.782.032 2.976.316 4.388 2.38-.113.069-2.622 1.528-2.593 4.565.034 3.617 3.166 4.828 3.221 4.85-.029.086-.506 1.723-1.658 3.416-1.002 1.463-2.039 2.919-3.675 2.95-1.606.03-2.125-.955-3.96-.955s-2.409.923-3.931.984c-1.581.06-2.78-1.58-3.79-3.037-2.065-2.98-3.64-8.422-1.527-12.087 1.051-1.824 2.93-2.98 4.969-3.009 1.549-.032 3.011 1.043 3.96 1.043zM16.552 0c.153 1.407-.411 2.817-1.251 3.833-.837 1.013-2.214 1.804-3.555 1.7-.185-1.378.495-2.814 1.27-3.712C13.883.805 15.346.05 16.553 0z" />
+    </svg>
+  );
+}
+
+function WindowsLogo({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      className={className}
+      aria-hidden="true"
+    >
+      <rect x="2" y="2" width="9.35" height="9.35" rx="1" />
+      <rect x="12.65" y="2" width="9.35" height="9.35" rx="1" />
+      <rect x="2" y="12.65" width="9.35" height="9.35" rx="1" />
+      <rect x="12.65" y="12.65" width="9.35" height="9.35" rx="1" />
+    </svg>
+  );
+}
+
 function SegmentedTabs<T extends string>({
   tabs,
   active,
   onChange,
   label,
 }: {
-  tabs: { value: T; label: string; hint?: string }[];
+  tabs: { value: T; label: string; hint?: string; icon?: ReactNode }[];
   active: T;
   onChange: (value: T) => void;
   label: string;
@@ -139,7 +169,12 @@ function SegmentedTabs<T extends string>({
             onClick={() => onChange(tab.value)}
             title={tab.hint}
           >
-            {tab.label}
+            {tab.icon ? (
+              <span className="docs-segmented-icon" aria-hidden="true">
+                {tab.icon}
+              </span>
+            ) : null}
+            <span>{tab.label}</span>
           </button>
         );
       })}
@@ -161,8 +196,18 @@ function OsTabs({
         active={active}
         onChange={onChange}
         tabs={[
-          { value: "unix", label: "macOS / Linux" },
-          { value: "windows", label: "Windows" },
+          {
+            value: "unix",
+            label: "macOS / Linux",
+            icon: <AppleLogo className="size-3.5 -translate-y-[0.5px]" />,
+          },
+          {
+            value: "windows",
+            label: "Windows",
+            icon: (
+              <WindowsLogo className="size-[13px] text-[#0078D4] dark:text-[#38AEFF]" />
+            ),
+          },
         ]}
       />
     </div>

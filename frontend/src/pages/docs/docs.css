@@ -1312,6 +1312,20 @@ a.docs-meta-chip:hover {
   box-shadow: 0 1px 3px color-mix(in oklab, var(--color-foreground) 8%, transparent);
 }
 
+.docs-segmented-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  opacity: 0.72;
+  transition: opacity 0.15s, transform 0.15s;
+}
+
+.docs-segmented button:hover .docs-segmented-icon,
+.docs-segmented button[aria-selected="true"] .docs-segmented-icon {
+  opacity: 1;
+}
+
 .docs-endpoint-pill {
   display: inline-flex;
   align-items: center;
