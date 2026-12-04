@@ -1974,6 +1974,8 @@ function AntigravityAccounts({
                 .filter(Boolean) as AccountGroup[])
             : []
         }
+        availableGroups={antigravityGroups}
+        onConfigSaved={() => void reload({ silent: true })}
         healthBuckets={detailAccount ? healthBars[String(detailAccount.id)] : undefined}
         sequence={detailNavIndex >= 0 ? (page - 1) * pageSize + detailNavIndex + 1 : undefined}
         usageSlot={detailAccount ? <AntigravityQuotaOverview account={detailAccount} /> : null}

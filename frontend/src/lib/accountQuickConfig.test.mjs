@@ -5,6 +5,8 @@ import {
   accountHasQuickConfigDetails,
   buildQuickConfigSavePayload,
   canSaveQuickConfig,
+  countModelCooldownDirtyFields,
+  countQuickConfigDirtyFields,
   formStateFromAccount,
   isQuickConfigFormCurrent,
   normalizeCodexFingerprintMode,
@@ -161,3 +163,89 @@ for (const mode of ['single_machine_multi_window']) {
     assert.equal(formStateFromAccount({ ...detailedRow, codex_fingerprint_mode: mode }).fingerprintMode, mode);
   });
 }
+
+test("non-Codex channels omit codex_fingerprint_mode and header fields from save payload", () => {
+  const form = {
+    ...formStateFromAccount({ ...detailedRow, group_ids: [1, 2] }),
+    customHeadersText: "{ignored-for-non-codex",
+    fingerprintMode: "full",
+  };
+  const result = buildQuickConfigSavePayload(form, true, {
+    includeFingerprint: false,
+    includeHeaders: false,
+  });
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.equal("codex_fingerprint_mode" in result.payload, false);
+  assert.equal("custom_headers" in result.payload, false);
+  assert.equal("upstream_request_id_header" in result.payload, false);
+  assert.equal(result.payload.base_concurrency_override, 4);
+  assert.equal(result.payload.proxy_url, "http://127.0.0.1:7890");
+});
+
+test("countQuickConfigDirtyFields tracks changes accurately and respects channel scope", () => {
+  const initial = formStateFromAccount({ ...detailedRow, group_ids: [1, 2] });
+  assert.equal(countQuickConfigDirtyFields(initial, { ...initial }), 0);
+  // Reordering group IDs without changing membership is not dirty.
+  assert.equal(
+    countQuickConfigDirtyFields(initial, { ...initial, groupIds: [2, 1] }),
+    0,
+  );
+  // Changing fingerprint & custom headers counts for Codex, ignored for non-Codex.
+  const modifiedCodexOnly = {
+    ...initial,
+    fingerprintMode: "session",
+    customHeadersText: '{"X-Test":"1"}',
+  };
+  assert.equal(
+    countQuickConfigDirtyFields(initial, modifiedCodexOnly, {
+      includeFingerprint: true,
+      includeHeaders: true,
+    }),
+    2,
+  );
+  assert.equal(
+    countQuickConfigDirtyFields(initial, modifiedCodexOnly, {
+      includeFingerprint: false,
+      includeHeaders: false,
+    }),
+    0,
+  );
+  // Changing common scheduler fields counts across all channels.
+  assert.equal(
+    countQuickConfigDirtyFields(
+      initial,
+      {
+        ...initial,
+        proxyUrl: "http://127.0.0.1:9999",
+        tags: ["shared", "vip"],
+        groupIds: [1, 3],
+      },
+      { includeFingerprint: false, includeHeaders: false },
+    ),
+    3,
+  );
+});
+
+test("countModelCooldownDirtyFields tracks mode, seconds, and adaptive backoff changes", () => {
+  const baseInherit = { mode: "inherit", seconds: 300, backoff: true };
+  assert.equal(
+    countModelCooldownDirtyFields(baseInherit, { mode: "inherit", seconds: 120, backoff: false }),
+    0,
+  );
+  assert.equal(
+    countModelCooldownDirtyFields(baseInherit, { mode: "fixed", seconds: 300, backoff: true }),
+    1,
+  );
+  const baseAdaptive = { mode: "adaptive", seconds: 300, backoff: true };
+  assert.equal(
+    countModelCooldownDirtyFields(baseAdaptive, { mode: "adaptive", seconds: 180, backoff: false }),
+    2,
+  );
+  const baseFixed = { mode: "fixed", seconds: 300, backoff: true };
+  // Backoff switch is inactive in fixed mode, so only seconds counts.
+  assert.equal(
+    countModelCooldownDirtyFields(baseFixed, { mode: "fixed", seconds: 600, backoff: false }),
+    1,
+  );
+});

@@ -65,6 +65,8 @@ function SheetContent({
   children,
   side = "right",
   showCloseButton = true,
+  showOverlay = true,
+  overlayClassName,
   onEscapeKeyDown,
   onInteractOutside,
   onPointerDownOutside,
@@ -73,10 +75,12 @@ function SheetContent({
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   side?: "right" | "left"
   showCloseButton?: boolean
+  showOverlay?: boolean
+  overlayClassName?: string
 }) {
   return (
     <SheetPortal>
-      <SheetOverlay />
+      {showOverlay ? <SheetOverlay className={overlayClassName} /> : null}
       <DialogPrimitive.Content
         data-slot="sheet-content"
         className={cn(

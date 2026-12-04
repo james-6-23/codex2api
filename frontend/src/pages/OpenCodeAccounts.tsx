@@ -1891,37 +1891,42 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
         />
       )}
 
-      {detailAccount && (
+      {detailAccount && (() => {
+        const liveDetailAccount =
+          accounts.find((item) => item.id === detailAccount.id) ?? detailAccount;
+        return (
         <AccountDetailSheet
-          account={detailAccount}
-          groups={(detailAccount.group_ids ?? []).map((id) => groupMap.get(id)).filter(Boolean) as AccountGroup[]}
-          refreshing={syncingId === detailAccount.id}
+          account={liveDetailAccount}
+          groups={(liveDetailAccount.group_ids ?? []).map((id) => groupMap.get(id)).filter(Boolean) as AccountGroup[]}
+          availableGroups={groups}
+          onConfigSaved={() => void loadAccounts()}
+          refreshing={syncingId === liveDetailAccount.id}
           onClose={() => setDetailAccount(null)}
           onEdit={() => {
-            const target = detailAccount;
+            const target = liveDetailAccount;
             setDetailAccount(null);
             void openEditModal(target);
           }}
-          onUsage={() => void handleSyncOne(detailAccount)}
+          onUsage={() => void handleSyncOne(liveDetailAccount)}
           onTest={() => {
-            setTestingAccount(detailAccount);
+            setTestingAccount(liveDetailAccount);
             setDetailAccount(null);
           }}
-          onRefresh={() => void handleSyncOne(detailAccount)}
-          onGenerateAuthJson={() => void handleExport([detailAccount.id])}
-          onToggleEnabled={() => void handleToggleEnabled(detailAccount)}
+          onRefresh={() => void handleSyncOne(liveDetailAccount)}
+          onGenerateAuthJson={() => void handleExport([liveDetailAccount.id])}
+          onToggleEnabled={() => void handleToggleEnabled(liveDetailAccount)}
           onToggleLock={() => {
             void api
-              .toggleAccountLock(detailAccount.id, !detailAccount.locked)
+              .toggleAccountLock(liveDetailAccount.id, !liveDetailAccount.locked)
               .then(() => {
-                showToast(detailAccount.locked ? "已解锁账号" : "已锁定账号", "success");
+                showToast(liveDetailAccount.locked ? "已解锁账号" : "已锁定账号", "success");
                 void loadAccounts();
               })
               .catch((err) => showToast(getErrorMessage(err), "error"));
           }}
           onResetStatus={() => {
             void api
-              .resetAccountStatus(detailAccount.id)
+              .resetAccountStatus(liveDetailAccount.id)
               .then(() => {
                 showToast("已重置账号状态", "success");
                 void loadAccounts();
@@ -1930,7 +1935,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
           }}
           onSaveModelCooldownPolicy={(data) => {
             void api
-              .updateAccountModelCooldownPolicy(detailAccount.id, data)
+              .updateAccountModelCooldownPolicy(liveDetailAccount.id, data)
               .then(() => {
                 showToast("已保存模型冷却策略", "success");
                 void loadAccounts();
@@ -1939,7 +1944,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
           }}
           onClearModelCooldown={(model) => {
             void api
-              .clearAccountModelCooldown(detailAccount.id, model)
+              .clearAccountModelCooldown(liveDetailAccount.id, model)
               .then(() => {
                 showToast(`已清除模型 ${model} 的冷却`, "success");
                 void loadAccounts();
@@ -1948,7 +1953,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
           }}
           onClearAllModelCooldowns={() => {
             void api
-              .clearAllAccountModelCooldowns(detailAccount.id)
+              .clearAllAccountModelCooldowns(liveDetailAccount.id)
               .then((res) => {
                 showToast(`已清除 ${res.cleared} 个模型冷却`, "success");
                 void loadAccounts();
@@ -1957,12 +1962,13 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
           }}
           onResetCredits={() => undefined}
           onDelete={() => {
-            const target = detailAccount;
+            const target = liveDetailAccount;
             setDetailAccount(null);
             void handleDeleteOne(target);
           }}
         />
-      )}
+        );
+      })()}
 
       <AccountProxyQuickEditor
         account={quickProxyAccount}

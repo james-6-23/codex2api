@@ -155,6 +155,17 @@ export function canSaveQuickConfig(options: {
   );
 }
 
+export interface QuickConfigFieldOptions {
+  includeFingerprint?: boolean;
+  includeHeaders?: boolean;
+}
+
+export interface ModelCooldownDraft {
+  mode: string;
+  seconds: number;
+  backoff: boolean;
+}
+
 export function accountGroupChanges(
   initial: readonly number[],
   current: number[],
@@ -166,9 +177,104 @@ export function accountGroupChanges(
     : { group_ids: current };
 }
 
+function sameStringList(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let index = 0; index < a.length; index += 1) {
+    if (a[index] !== b[index]) return false;
+  }
+  return true;
+}
+
+export function countQuickConfigDirtyFields(
+  initial: QuickConfigFormState | null,
+  current: QuickConfigFormState | null,
+  options?: QuickConfigFieldOptions,
+): number {
+  if (!initial || !current || initial.accountId !== current.accountId) {
+    return 0;
+  }
+  const includeFingerprint = options?.includeFingerprint ?? true;
+  const includeHeaders = options?.includeHeaders ?? true;
+
+  let dirty = 0;
+  if (includeFingerprint && initial.fingerprintMode !== current.fingerprintMode) {
+    dirty += 1;
+  }
+  if (
+    initial.scoreMode !== current.scoreMode ||
+    (current.scoreMode === "custom" &&
+      initial.scoreInput.trim() !== current.scoreInput.trim())
+  ) {
+    dirty += 1;
+  }
+  if (
+    initial.concurrencyMode !== current.concurrencyMode ||
+    (current.concurrencyMode === "custom" &&
+      initial.concurrencyInput.trim() !== current.concurrencyInput.trim())
+  ) {
+    dirty += 1;
+  }
+  if (
+    initial.schedulerPriorityInput.trim() !==
+    current.schedulerPriorityInput.trim()
+  ) {
+    dirty += 1;
+  }
+  if (initial.skipWarmTier !== current.skipWarmTier) {
+    dirty += 1;
+  }
+  if (initial.keepConcurrencyOnDegrade !== current.keepConcurrencyOnDegrade) {
+    dirty += 1;
+  }
+  if (initial.proxyUrl.trim() !== current.proxyUrl.trim()) {
+    dirty += 1;
+  }
+  if (includeHeaders) {
+    if (
+      initial.upstreamRequestIdHeader.trim() !==
+      current.upstreamRequestIdHeader.trim()
+    ) {
+      dirty += 1;
+    }
+    if (
+      initial.customHeadersText.trim() !== current.customHeadersText.trim()
+    ) {
+      dirty += 1;
+    }
+  }
+  if (!sameStringList(initial.tags, current.tags)) {
+    dirty += 1;
+  }
+  if ("group_ids" in accountGroupChanges(initial.groupIds, current.groupIds)) {
+    dirty += 1;
+  }
+  return dirty;
+}
+
+export function countModelCooldownDirtyFields(
+  initial: ModelCooldownDraft,
+  current: ModelCooldownDraft,
+): number {
+  if (initial.mode !== current.mode) {
+    return 1;
+  }
+  if (current.mode === "inherit" || current.mode === "off") {
+    return 0;
+  }
+  let dirty = 0;
+  if (initial.seconds !== current.seconds) {
+    dirty += 1;
+  }
+  if (current.mode === "adaptive" && initial.backoff !== current.backoff) {
+    dirty += 1;
+  }
+  return dirty;
+}
+
 export function buildQuickConfigSavePayload(
   form: QuickConfigFormState | null,
   detailsReady: boolean,
+  options?: QuickConfigFieldOptions,
 ):
   | { ok: true; payload: UpdateAccountSchedulerRequest }
   | { ok: false; error: QuickConfigSaveError } {
@@ -176,9 +282,16 @@ export function buildQuickConfigSavePayload(
     return { ok: false, error: "not_ready" };
   }
 
-  const parsedHeaders = parseCustomHeadersText(form.customHeadersText);
-  if (!parsedHeaders.ok) {
-    return { ok: false, error: "invalid_headers" };
+  const includeFingerprint = options?.includeFingerprint ?? true;
+  const includeHeaders = options?.includeHeaders ?? true;
+
+  let parsedHeadersValue: Record<string, string> | null = null;
+  if (includeHeaders) {
+    const parsedHeaders = parseCustomHeadersText(form.customHeadersText);
+    if (!parsedHeaders.ok) {
+      return { ok: false, error: "invalid_headers" };
+    }
+    parsedHeadersValue = parsedHeaders.value;
   }
 
   let parsedScoreBias: number | null = null;
@@ -208,21 +321,29 @@ export function buildQuickConfigSavePayload(
     parsedSchedulerPriority = value;
   }
 
+  const payload: UpdateAccountSchedulerRequest = {
+    score_bias_override: form.scoreMode === "custom" ? parsedScoreBias : null,
+    base_concurrency_override:
+      form.concurrencyMode === "custom" ? parsedBaseConcurrency : null,
+    scheduler_priority: parsedSchedulerPriority,
+    skip_warm_tier: form.skipWarmTier,
+    keep_concurrency_on_degrade: form.keepConcurrencyOnDegrade,
+    proxy_url: form.proxyUrl.trim() || null,
+    tags: form.tags,
+    ...accountGroupChanges(form.initialGroupIds, form.groupIds),
+  };
+
+  if (includeHeaders) {
+    payload.custom_headers = parsedHeadersValue;
+    payload.upstream_request_id_header = form.upstreamRequestIdHeader.trim();
+  }
+
+  if (includeFingerprint) {
+    payload.codex_fingerprint_mode = form.fingerprintMode;
+  }
+
   return {
     ok: true,
-    payload: {
-      score_bias_override: form.scoreMode === "custom" ? parsedScoreBias : null,
-      base_concurrency_override:
-        form.concurrencyMode === "custom" ? parsedBaseConcurrency : null,
-      scheduler_priority: parsedSchedulerPriority,
-      skip_warm_tier: form.skipWarmTier,
-      keep_concurrency_on_degrade: form.keepConcurrencyOnDegrade,
-      proxy_url: form.proxyUrl.trim() || null,
-      custom_headers: parsedHeaders.value,
-      upstream_request_id_header: form.upstreamRequestIdHeader.trim(),
-      codex_fingerprint_mode: form.fingerprintMode,
-      tags: form.tags,
-      ...accountGroupChanges(form.initialGroupIds, form.groupIds),
-    },
+    payload,
   };
 }

@@ -1804,6 +1804,11 @@ export default function KiroAccounts({ headerSlot }: { headerSlot?: ReactNode } 
         <AccountDetailSheet
           account={detailTarget}
           groups={(detailTarget.group_ids ?? []).map((id) => groupMap.get(id)).filter(Boolean) as AccountGroup[]}
+          availableGroups={groups}
+          onConfigSaved={() => {
+            void refreshOpenDetail(detailTarget.id);
+            void reloadLatest({ silent: true });
+          }}
           healthBuckets={healthBars[String(detailTarget.id)]}
           intelligenceBar={intelligenceBars[String(detailTarget.id)]}
           intelligenceError={intelligenceBarsError}

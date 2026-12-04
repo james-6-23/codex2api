@@ -1,10 +1,19 @@
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import {
   SheetContent,
   SheetHeader,
   SheetTitle,
   SheetBody,
 } from "@/components/ui/sheet";
+import { cn } from "@/lib/utils";
+
+type SheetContentEvents = Pick<
+  ComponentProps<typeof SheetContent>,
+  | "onEscapeKeyDown"
+  | "onInteractOutside"
+  | "onPointerDownOutside"
+  | "onFocusOutside"
+>;
 
 // Data and actions belong to the caller. This view can render a key-scoped
 // account without constructing a management AccountRow or loading admin data.
@@ -17,6 +26,14 @@ export function AccountDetailContent({
   titleAction,
   description,
   navigation,
+  headerExtra,
+  contentClassName,
+  showOverlay = true,
+  overlayClassName,
+  onEscapeKeyDown,
+  onInteractOutside,
+  onPointerDownOutside,
+  onFocusOutside,
   children,
 }: {
   id: number;
@@ -27,14 +44,27 @@ export function AccountDetailContent({
   titleAction?: ReactNode;
   description: ReactNode;
   navigation?: ReactNode;
+  headerExtra?: ReactNode;
+  contentClassName?: string;
+  showOverlay?: boolean;
+  overlayClassName?: string;
   children: ReactNode;
-}) {
+} & SheetContentEvents) {
   return (
     <SheetContent
       side="right"
-      className="w-[min(calc(100%-1.5rem),460px)] max-w-[min(calc(100%-1.5rem),460px)] sm:w-[min(calc(100%-2rem),460px)] sm:max-w-[min(calc(100%-2rem),460px)]"
+      showOverlay={showOverlay}
+      overlayClassName={overlayClassName}
+      onEscapeKeyDown={onEscapeKeyDown}
+      onInteractOutside={onInteractOutside}
+      onPointerDownOutside={onPointerDownOutside}
+      onFocusOutside={onFocusOutside}
+      className={cn(
+        "w-[min(calc(100%-1.5rem),460px)] max-w-[min(calc(100%-1.5rem),460px)] sm:w-[min(calc(100%-2rem),460px)] sm:max-w-[min(calc(100%-2rem),460px)]",
+        contentClassName,
+      )}
     >
-      <SheetHeader>
+      <SheetHeader className={headerExtra ? "gap-3 pb-3" : undefined}>
         <div className="flex items-start justify-between gap-3 pr-2">
           <div className="flex min-w-0 flex-1 items-start gap-3">
             {icon && (
@@ -69,6 +99,7 @@ export function AccountDetailContent({
           </div>
           {navigation}
         </div>
+        {headerExtra ? <div className="-mr-7 space-y-2.5">{headerExtra}</div> : null}
       </SheetHeader>
 
       {children}
@@ -76,8 +107,14 @@ export function AccountDetailContent({
   );
 }
 
-export function AccountDetailBody({ children }: { children: ReactNode }) {
-  return <SheetBody className="space-y-5">{children}</SheetBody>;
+export function AccountDetailBody({
+  children,
+  className,
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
+  return <SheetBody className={cn("space-y-5", className)}>{children}</SheetBody>;
 }
 
 export function AccountDetailSection({

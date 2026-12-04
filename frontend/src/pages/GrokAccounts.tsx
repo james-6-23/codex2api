@@ -3374,6 +3374,12 @@ function GrokAccounts({
             ? resolveAccountGroups(detailAccount.group_ids, allGroups)
             : []
         }
+        availableGroups={grokGroups}
+        onConfigSaved={() => {
+          if (detailAccount) {
+            void refreshAccountRow(detailAccount.id);
+          }
+        }}
         healthBuckets={
           detailAccount ? healthBars[String(detailAccount.id)] : undefined
         }

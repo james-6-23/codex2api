@@ -282,7 +282,6 @@ import Sub2APIImportModal from "../components/Sub2APIImportModal";
 import AccountQuotaDistributionChart from "../components/AccountQuotaDistributionChart";
 import AccountRateLimitRecoveryChart from "../components/AccountRateLimitRecoveryChart";
 import AccountGroupMultiSelect from "../components/AccountGroupMultiSelect";
-import AccountQuickConfigSheet from "../components/AccountQuickConfigSheet";
 import ChannelMonitorConfigDialog from "../components/ChannelMonitorConfigDialog";
 import { useImportGroupIds } from "../hooks/useImportGroupIds";
 import AccountGroupFilterSelect, {
@@ -1953,7 +1952,10 @@ export default function Accounts() {
   const [cleaningError, setCleaningError] = useState(false);
   const [testingAccount, setTestingAccount] = useState<AccountRow | null>(null);
   const [detectorAccount, setDetectorAccount] = useState<AccountRow | null>(null);
-  const [quickConfigAccount, setQuickConfigAccount] = useState<AccountRow | null>(null);
+  const [detailTabRequest, setDetailTabRequest] = useState<{
+    tab: "overview" | "config";
+    nonce: number;
+  }>({ tab: "overview", nonce: 0 });
   const [channelMonitorAccount, setChannelMonitorAccount] = useState<AccountRow | null>(null);
   const [usageAccount, setUsageAccount] = useState<AccountRow | null>(null);
   // 用量弹窗打开时停在哪个 tab。列表里点「官方结算」成本直接落到官方统计,
@@ -3464,20 +3466,27 @@ export default function Accounts() {
   }, [detailAccountId, sortedAccounts]);
   const openAccountDetail = useCallback((account: AccountRow) => {
     setDetailAccountData(account);
+    setDetailAccountId((currentId) => {
+      if (currentId == null) {
+        setDetailTabRequest((prev) => ({ tab: "overview", nonce: prev.nonce + 1 }));
+      }
+      return account.id;
+    });
+  }, []);
+  const openAccountQuickConfig = useCallback((account: AccountRow) => {
+    setDetailAccountData(account);
     setDetailAccountId(account.id);
-    setQuickConfigAccount(account);
+    setDetailTabRequest((prev) => ({ tab: "config", nonce: prev.nonce + 1 }));
   }, []);
   const closeAccountDetail = useCallback(() => {
     setDetailAccountId(null);
     setDetailAccountData(null);
-    setQuickConfigAccount(null);
   }, []);
   const goDetailPrev = useCallback(() => {
     if (detailNavIndex > 0) {
       const target = sortedAccounts[detailNavIndex - 1] ?? null;
       setDetailAccountData(target);
       setDetailAccountId(target?.id ?? null);
-      if (target) setQuickConfigAccount(target);
       return;
     }
     if (currentPage > 1) {
@@ -3490,7 +3499,6 @@ export default function Accounts() {
       const target = sortedAccounts[detailNavIndex + 1] ?? null;
       setDetailAccountData(target);
       setDetailAccountId(target?.id ?? null);
-      if (target) setQuickConfigAccount(target);
       return;
     }
     if (currentPage < totalPages) {
@@ -6339,7 +6347,7 @@ export default function Accounts() {
     toggleSelect,
     openDetail: openAccountDetail,
     openSchedulerEditor,
-    openQuickConfig: (account) => setQuickConfigAccount(account),
+    openQuickConfig: openAccountQuickConfig,
     openChannelMonitor: (account) => setChannelMonitorAccount(account),
     openQuickGroupEditor,
     openQuickProxyEditor: (account) => setQuickProxyAccount(account),
@@ -9460,6 +9468,7 @@ export default function Accounts() {
                 ? resolveAccountGroups(detailAccount.group_ids ?? [], allGroups)
                 : []
             }
+            availableGroups={codexGroups}
             healthBuckets={
               detailAccount
                 ? healthBars[String(detailAccount.id)]
@@ -9494,13 +9503,12 @@ export default function Accounts() {
                 ? authJsonExportingIds.has(detailAccount.id)
                 : false
             }
+            requestedTab={detailTabRequest.tab}
+            requestedTabNonce={detailTabRequest.nonce}
             onClose={closeAccountDetail}
             onPrev={goDetailPrev}
             onNext={goDetailNext}
-            onQuickConfig={() => {
-              if (!detailAccount) return;
-              setQuickConfigAccount(detailAccount);
-            }}
+            onConfigSaved={() => void reloadSilently()}
             onChannelMonitor={
               detailAccount?.openai_responses_api && !detailAccount.grok_api
                 ? () => setChannelMonitorAccount(detailAccount)
@@ -9558,14 +9566,6 @@ export default function Accounts() {
               if (!detailAccount) return;
               void handleDelete(detailAccount);
             }}
-          />
-
-          <AccountQuickConfigSheet
-            account={quickConfigAccount}
-            groups={allGroups}
-            show={Boolean(quickConfigAccount)}
-            onClose={() => setQuickConfigAccount(null)}
-            onSaved={() => void reloadSilently()}
           />
 
           <ChannelMonitorConfigDialog
