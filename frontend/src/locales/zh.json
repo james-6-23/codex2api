@@ -5638,6 +5638,8 @@
     "streamFlushIntervalDesc": "coalesce 模式下两次 flush 的最小间隔，单位毫秒（1~1000）。",
     "firstTokenExcludesWsAcquire": "首字时间不含取连耗时",
     "firstTokenExcludesWsAcquireDesc": "开启后，用量日志记录的首字时间扣除本次请求的 WS 连接获取耗时（排队/探活/握手）。首字采用宽松口径：上游 response.created / in_progress 之后的首个非终态响应事件，含结构帧，不代表首个可见文字或端到端延迟。取连耗时单独记录，两列相加为含取连的首响应时间。默认关闭，仅影响新写入的日志。",
+    "disableChatCompletions": "禁用 /v1/chat/completions 接口",
+    "disableChatCompletionsDesc": "开启后，默认拒绝 /v1/chat/completions（含 /chat/completions）请求并返回 403，提示客户端改用 /v1/responses。默认关闭；单个 API 密钥可在限额设置中通过「/v1/chat/completions 策略」单独允许或禁止。",
     "firstTokenTimeout": "首字超时重试",
     "firstTokenTimeoutDesc": "流式请求在指定秒数内上游没有返回任何响应事件（response.created / in_progress 之外）时，取消当前上游并按最大重试次数换号重试；0 = 关闭。推理阶段产生的结构/推理帧会被视为已开始响应，不会误触发，因此长推理不会被误中断。",
     "imageStorage": "图片存储",
@@ -6475,6 +6477,15 @@
         "allow": "默认行为:图片工具与生图模型原样放行。",
         "strip": "移除请求中的 image_generation / image_gen 工具声明(顶层、Responses Lite 内嵌以及指向图片工具的 tool_choice),把请求作为普通文本请求继续转发;shell、function、apply_patch、MCP、web search 等其他工具保留。适用于上游账号组/套餐不支持生图、但仍需承载文本和代码任务的场景。",
         "block": "触及生图能力的请求(gpt-image-* 模型、/v1/images 端点,或带 image_generation 工具/意图)一律返回 403。"
+      },
+      "chatCompletionsPolicy": "/v1/chat/completions 策略",
+      "chatCompletionsPolicyInherit": "跟随全局设置",
+      "chatCompletionsPolicyAllow": "允许",
+      "chatCompletionsPolicyBlock": "禁止(返回 403)",
+      "chatCompletionsPolicyHint": {
+        "inherit": "默认行为：跟随系统设置中的「禁用 /v1/chat/completions 接口」全局开关。",
+        "allow": "显式允许该密钥调用 /v1/chat/completions（含 /chat/completions），即使全局已禁用。",
+        "block": "禁止该密钥调用 /v1/chat/completions（含 /chat/completions），命中直接返回 403 并提示改用 /v1/responses。"
       },
       "allowLive": "允许 ChatGPT Live",
       "allowLiveHint": "允许调用 /v1/live 与 Codex realtime/calls，占用长会话并发。",

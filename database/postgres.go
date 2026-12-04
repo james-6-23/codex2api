@@ -1577,6 +1577,7 @@ func (db *DB) migrate(ctx context.Context) error {
 	ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS codex_overload_pause_minutes INT DEFAULT 30;
 	ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS codex_overload_window_minutes INT DEFAULT 5;
 	ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS overflow_auto_compact_enabled BOOLEAN DEFAULT FALSE;
+	ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS disable_chat_completions BOOLEAN DEFAULT FALSE;
 	ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS compact_via_responses_enabled BOOLEAN DEFAULT FALSE;
 	ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS codex_preflight_sse_passthrough_enabled BOOLEAN DEFAULT FALSE;
 	ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS first_token_excludes_ws_acquire BOOLEAN DEFAULT FALSE;
@@ -1917,6 +1918,11 @@ type APIKeyLimits struct {
 	//   - strip:    剥离图片工具声明后作为普通文本请求继续转发上游(不返回 403)
 	//   - block:    命中生图能力一律 403(等价旧 DisableImageGeneration=true)
 	ImageGenerationPolicy string `json:"image_generation_policy,omitempty"`
+	// ChatCompletionsPolicy 控制该 Key 对 /v1/chat/completions（含 /chat/completions）的访问策略（issue #807）：
+	//   - ""/inherit: 跟随全局系统设置 disable_chat_completions（默认）
+	//   - allow:      显式允许该 Key 访问，不受全局禁用开关影响
+	//   - block:      强制禁止该 Key 访问（返回 403）
+	ChatCompletionsPolicy string `json:"chat_completions_policy,omitempty"`
 	// AutoCompactOnOverflow 为 true 时，该 Key 的请求收到上游上下文超窗错误
 	// (context_length_exceeded)后，网关把 input 旧轮次摘要压缩并重试一次，
 	// 而不是直接把 400 透传给下游。默认关闭。
@@ -1946,6 +1952,13 @@ const (
 	ImageGenerationPolicyAllow = "allow"
 	ImageGenerationPolicyStrip = "strip"
 	ImageGenerationPolicyBlock = "block"
+)
+
+// /v1/chat/completions 端点访问策略取值。
+const (
+	ChatCompletionsPolicyInherit = ""
+	ChatCompletionsPolicyAllow   = "allow"
+	ChatCompletionsPolicyBlock   = "block"
 )
 
 // 上游渠道限定取值。
@@ -2027,6 +2040,19 @@ func (l APIKeyLimits) ResolveImageGenerationPolicy() string {
 	return ImageGenerationPolicyAllow
 }
 
+// ResolveChatCompletionsPolicy 归一 Key 的 /v1/chat/completions 访问策略：
+// 显式 allow/block 优先；空串、inherit 或未知值一律视为跟随全局（""）。
+func (l APIKeyLimits) ResolveChatCompletionsPolicy() string {
+	switch strings.ToLower(strings.TrimSpace(l.ChatCompletionsPolicy)) {
+	case ChatCompletionsPolicyAllow:
+		return ChatCompletionsPolicyAllow
+	case ChatCompletionsPolicyBlock:
+		return ChatCompletionsPolicyBlock
+	default:
+		return ChatCompletionsPolicyInherit
+	}
+}
+
 // IsZero 判断是否为空 limits(全部字段都未配置)
 func (l APIKeyLimits) IsZero() bool {
 	return len(l.ModelAllow) == 0 && len(l.ModelDeny) == 0 && len(l.PlanAllow) == 0 &&
@@ -2040,6 +2066,7 @@ func (l APIKeyLimits) IsZero() bool {
 		!l.AllowLive &&
 		!l.ExternalScheduler &&
 		l.ResolveImageGenerationPolicy() == ImageGenerationPolicyAllow &&
+		l.ResolveChatCompletionsPolicy() == ChatCompletionsPolicyInherit &&
 		l.ResolveUpstreamChannel() == UpstreamChannelAuto
 }
 
@@ -2567,6 +2594,7 @@ type SystemSettings struct {
 	CodexOverloadPauseMinutes           int  // 暂停时长（分钟），默认 30，范围 1-1440
 	CodexOverloadWindowMinutes          int  // 统计窗口（分钟），默认 5，范围 1-120
 	OverflowAutoCompactEnabled          bool // 上下文超窗时自动摘要旧轮次并重试一次（实验性，默认 false，issue #415）
+	DisableChatCompletions              bool // 全局禁用 /v1/chat/completions 端点（默认 false，Key 可通过 limits.chat_completions_policy 覆盖，issue #807）
 	CompactViaResponsesEnabled          bool // /v1/responses/compact 改写为 /responses body-signal 压缩（上游已下线专用端点，默认 false）
 	CodexPreflightSSEPassthroughEnabled bool // 前置元数据 SSE 事件立即透传下游（旧版兼容，默认 false，issue #425）
 	FirstTokenExcludesWsAcquire         bool // 落库 first_token_ms 扣除 WS 取连耗时，默认 false（原始值 = first_token_ms + ws_acquire_ms）
@@ -2849,7 +2877,8 @@ func (db *DB) GetSystemSettings(ctx context.Context) (*SystemSettings, error) {
 		       COALESCE(codex_ws_downstream_keepalive_slots, 8),
 		       COALESCE(background_quiet_hours, '[]'),
 		       COALESCE(claude_oauth_keepalive_enabled, false),
-		       codex_plan_model_allowlists, codex_model_auto_sync_mode
+		       codex_plan_model_allowlists, codex_model_auto_sync_mode,
+		       COALESCE(disable_chat_completions, false)
 			FROM system_settings WHERE id = 1
 		`).Scan(
 		&s.SiteName, &s.SiteLogo,
@@ -2940,7 +2969,7 @@ func (db *DB) GetSystemSettings(ctx context.Context) (*SystemSettings, error) {
 		&s.CodexTelemetryTimingDebug,
 		&s.AutoResetCreditsOnExhaustionEnabled,
 		&s.CodexWSDownstreamKeepaliveSlots, &s.BackgroundQuietHours, &s.ClaudeOAuthKeepaliveEnabled,
-		&codexPlanModelAllowlists, &s.CodexModelAutoSyncMode,
+		&codexPlanModelAllowlists, &s.CodexModelAutoSyncMode, &s.DisableChatCompletions,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -3235,9 +3264,9 @@ func updateSystemSettingsWithExecer(ctx context.Context, execer systemSettingsEx
 					codex_telemetry_timing_debug,
 					auto_reset_credits_on_exhaustion_enabled,
 					codex_ws_downstream_keepalive_slots, background_quiet_hours, claude_oauth_keepalive_enabled, codex_plan_model_allowlists, codex_model_auto_sync_mode,
-					codex_images_native_enabled
+					codex_images_native_enabled, disable_chat_completions
 					)
-						VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61, $62, $63, $64, $65, $66, $67, $68, $69, $70, $71, $72, $73, $74, $75, $76, $77, $78, $79, $80, $81, $82, $83, $84, $85, $86, $87, $88, $89, $90, $91, $92, $93, $94, $95, $96, $97, $98, $99, $100, $101, $102, $103, $104, $105, $106, $107, $108, $109, $110, $111, $112, $113, $114, $115, $116, $117, $118, $119, $120, $121, $122, $123, $124, $125, $126, $127, $130, $131, $132, COALESCE($133, '{}'), COALESCE(NULLIF($134, ''), 'off'), $135)
+						VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61, $62, $63, $64, $65, $66, $67, $68, $69, $70, $71, $72, $73, $74, $75, $76, $77, $78, $79, $80, $81, $82, $83, $84, $85, $86, $87, $88, $89, $90, $91, $92, $93, $94, $95, $96, $97, $98, $99, $100, $101, $102, $103, $104, $105, $106, $107, $108, $109, $110, $111, $112, $113, $114, $115, $116, $117, $118, $119, $120, $121, $122, $123, $124, $125, $126, $127, $130, $131, $132, COALESCE($133, '{}'), COALESCE(NULLIF($134, ''), 'off'), $135, $136)
 				ON CONFLICT (id) DO UPDATE SET
 				site_name               = EXCLUDED.site_name,
 				site_logo               = EXCLUDED.site_logo,
@@ -3368,7 +3397,8 @@ func updateSystemSettingsWithExecer(ctx context.Context, execer systemSettingsEx
 					background_quiet_hours = EXCLUDED.background_quiet_hours,
 					claude_oauth_keepalive_enabled = EXCLUDED.claude_oauth_keepalive_enabled,
 					codex_plan_model_allowlists = COALESCE($133, system_settings.codex_plan_model_allowlists),
-					codex_model_auto_sync_mode = COALESCE(NULLIF($134, ''), system_settings.codex_model_auto_sync_mode)
+					codex_model_auto_sync_mode = COALESCE(NULLIF($134, ''), system_settings.codex_model_auto_sync_mode),
+					disable_chat_completions = EXCLUDED.disable_chat_completions
 			`, NormalizeSiteName(s.SiteName), strings.TrimSpace(s.SiteLogo),
 		s.MaxConcurrency, s.GlobalRPM, s.TestModel, testContent, s.TestConcurrency, s.ProxyURL, s.PgMaxConns, s.RedisPoolSize,
 		s.AutoCleanUnauthorized, s.AutoCleanRateLimited, s.AdminSecret, s.AutoCleanFullUsage, s.ProxyPoolEnabled,
@@ -3426,7 +3456,7 @@ func updateSystemSettingsWithExecer(ctx context.Context, execer systemSettingsEx
 		s.CodexTelemetryTimingDebug,
 		s.AutoResetCreditsOnExhaustionEnabled,
 		s.PreservePromptFilterCustomPatterns,
-		s.PreservePromptFilterReviewAPIKey, NormalizeCodexWSDownstreamKeepaliveSlots(s.CodexWSDownstreamKeepaliveSlots), quietHours, s.ClaudeOAuthKeepaliveEnabled, codexPlanModelAllowlists, s.CodexModelAutoSyncMode, s.CodexImagesNativeEnabled)
+		s.PreservePromptFilterReviewAPIKey, NormalizeCodexWSDownstreamKeepaliveSlots(s.CodexWSDownstreamKeepaliveSlots), quietHours, s.ClaudeOAuthKeepaliveEnabled, codexPlanModelAllowlists, s.CodexModelAutoSyncMode, s.CodexImagesNativeEnabled, s.DisableChatCompletions)
 	return err
 }
 

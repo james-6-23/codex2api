@@ -4165,6 +4165,7 @@ type Store struct {
 	codexWSStatelessSlots           atomic.Int64 // 每账号空白上游 WS 槽位预算，默认 8
 	codexWSDownstreamKeepaliveSlots atomic.Int64
 	overflowAutoCompactEnabled      atomic.Bool // 上下文超窗自动摘要重试（实验性，默认关闭，issue #415）
+	disableChatCompletions          atomic.Bool // 全局禁用 /v1/chat/completions 端点（默认关闭，issue #807）
 	compactViaResponsesEnabled      atomic.Bool // /v1/responses/compact 改写为 /responses body-signal 压缩，默认关闭
 	firstTokenExcludesWsAcquire     atomic.Bool // 落库 first_token_ms 扣除 WS 取连耗时，默认关闭
 
@@ -5002,6 +5003,7 @@ func NewStore(db *database.DB, tc cache.TokenCache, settings *database.SystemSet
 	s.codexWSStatelessSlots.Store(int64(database.NormalizeCodexWSStatelessSlots(settings.CodexWSStatelessSlots)))
 	s.SetCodexWSDownstreamKeepaliveSlots(settings.CodexWSDownstreamKeepaliveSlots)
 	s.overflowAutoCompactEnabled.Store(settings.OverflowAutoCompactEnabled)
+	s.disableChatCompletions.Store(settings.DisableChatCompletions)
 	s.compactViaResponsesEnabled.Store(settings.CompactViaResponsesEnabled)
 	s.codexPreflightSSEPassthroughEnabled.Store(settings.CodexPreflightSSEPassthroughEnabled)
 	s.firstTokenExcludesWsAcquire.Store(settings.FirstTokenExcludesWsAcquire)
@@ -5359,6 +5361,22 @@ func (s *Store) OverflowAutoCompactEnabled() bool {
 		return false
 	}
 	return s.overflowAutoCompactEnabled.Load()
+}
+
+// SetDisableChatCompletions 设置是否全局禁用 /v1/chat/completions 端点。
+func (s *Store) SetDisableChatCompletions(disabled bool) {
+	if s == nil {
+		return
+	}
+	s.disableChatCompletions.Store(disabled)
+}
+
+// DisableChatCompletions 返回是否全局禁用 /v1/chat/completions 端点。
+func (s *Store) DisableChatCompletions() bool {
+	if s == nil {
+		return false
+	}
+	return s.disableChatCompletions.Load()
 }
 
 // SetCompactViaResponsesEnabled 设置是否把 /v1/responses/compact 改写为 /responses body-signal 压缩。

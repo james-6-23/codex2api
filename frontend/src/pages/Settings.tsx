@@ -2951,6 +2951,7 @@ export default function Settings() {
     codex_overload_window_minutes: 5,
     codex_continue_thinking_enabled: false,
     overflow_auto_compact_enabled: false,
+    disable_chat_completions: false,
     compact_via_responses_enabled: false,
     codex_preflight_sse_passthrough_enabled: false,
     codex_continue_max_rounds: 8,
@@ -6988,6 +6989,14 @@ export default function Settings() {
                       <Switch
                         checked={settingsForm.first_token_excludes_ws_acquire}
                         onCheckedChange={(checked) => autoSaveBooleanField('first_token_excludes_ws_acquire', checked)}
+                      />
+                    </SettingField>
+                  </div>
+                  <div className={SETTINGS_SWITCH_ROW}>
+                    <SettingField label={t('settings.disableChatCompletions')} description={t('settings.disableChatCompletionsDesc')} layout="switch" channels={ALL_UPSTREAM_CHANNELS}>
+                      <Switch
+                        checked={settingsForm.disable_chat_completions}
+                        onCheckedChange={(checked) => autoSaveBooleanField('disable_chat_completions', checked)}
                       />
                     </SettingField>
                   </div>

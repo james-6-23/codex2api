@@ -5645,6 +5645,8 @@
     "streamFlushIntervalDesc": "Minimum interval between flushes in coalesce mode, in milliseconds (1~1000).",
     "firstTokenExcludesWsAcquire": "First Token Excludes Conn Acquire",
     "firstTokenExcludesWsAcquireDesc": "When enabled, logged first-token time excludes WS connection acquisition (queueing/probing/handshake). This metric uses the first non-terminal response event after response.created / in_progress, including structural events; it is not the time to visible text or end-to-end latency. Conn Acquire is recorded separately; adding both gives acquisition-inclusive first-response time. Off by default. Only affects newly written logs.",
+    "disableChatCompletions": "Disable /v1/chat/completions",
+    "disableChatCompletionsDesc": "When enabled, /v1/chat/completions (and /chat/completions) requests are rejected with 403 by default, prompting clients to use /v1/responses instead. Off by default; individual API keys can override this via their /v1/chat/completions policy.",
     "firstTokenTimeout": "First Token Timeout",
     "firstTokenTimeoutDesc": "For streaming requests, cancel the current upstream call and retry with another account if the upstream returns no response event (other than response.created / in_progress) within N seconds; 0 = disabled. Structural and reasoning frames emitted during the thinking phase count as 'response started', so long reasoning turns are not interrupted by mistake.",
     "imageStorage": "Image Storage",
@@ -6482,6 +6484,15 @@
         "allow": "Default behavior: image tools and image models pass through unchanged.",
         "strip": "Removes the image_generation / image_gen tool declarations (top-level, Responses Lite, and matching tool_choice) and forwards the request as a plain text request. Other tools (shell, function, apply_patch, MCP, web search) are kept. Use this when the upstream group/plan does not support image generation but should still serve text and code.",
         "block": "Requests that touch image generation (gpt-image-* models, /v1/images endpoints, or an image_generation tool/intent) return 403."
+      },
+      "chatCompletionsPolicy": "/v1/chat/completions policy",
+      "chatCompletionsPolicyInherit": "Follow global setting",
+      "chatCompletionsPolicyAllow": "Allow",
+      "chatCompletionsPolicyBlock": "Block (403)",
+      "chatCompletionsPolicyHint": {
+        "inherit": "Default behavior: follows the global Disable /v1/chat/completions setting.",
+        "allow": "Explicitly allows this key to call /v1/chat/completions (and /chat/completions), even when disabled globally.",
+        "block": "Blocks this key from calling /v1/chat/completions (and /chat/completions), returning 403 and prompting clients to use /v1/responses."
       },
       "allowLive": "Allow ChatGPT Live",
       "allowLiveHint": "Allows /v1/live and Codex realtime/calls and uses long-lived concurrency.",
