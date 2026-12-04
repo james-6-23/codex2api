@@ -1,6 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { intelligenceWindow, intelligenceColor, intelligenceQuery, latestRequestGuard, intelligenceTargetConflict, intelligenceScheduleLabel } from './intelligenceCheck.ts'
+import {
+  intelligenceWindow,
+  intelligenceColor,
+  intelligenceQuery,
+  latestRequestGuard,
+  intelligenceTargetConflict,
+  intelligenceScheduleLabel,
+  formatIntelligenceDuration,
+  formatIntelligenceDurationMs,
+  previewIntelligenceAnswerMatch,
+} from './intelligenceCheck.ts'
 test('last 20 completed checks remain chronological and errors do not dilute pass rate', () => {
   const records = Array.from({ length: 23 }, (_, i) => ({ id: i, status: i % 3 === 0 ? 'normal' : i % 3 === 1 ? 'degraded' : 'error', created_at: new Date(i * 1000).toISOString() }))
   records.push({ id: 24, status: 'running' })
@@ -38,4 +48,20 @@ test('conflict actions require structured account details and never infer IDs fr
 test('a quota wait is labelled without promising a check time', () => {
   assert.equal(intelligenceScheduleLabel({ enabled: true, action: 'none', records: [], probe_phase: 'quota_wait', next_due_at: null }), '等待额度恢复')
   assert.equal(intelligenceScheduleLabel({ enabled: true, action: 'none', records: [] }), '')
+})
+test('duration helpers format seconds and milliseconds into human-readable labels', () => {
+  assert.equal(formatIntelligenceDuration(45), '45 秒')
+  assert.equal(formatIntelligenceDuration(300), '5 分钟')
+  assert.equal(formatIntelligenceDuration(1800), '30 分钟')
+  assert.equal(formatIntelligenceDuration(172800), '2 天')
+  assert.equal(formatIntelligenceDuration(0), '—')
+  assert.equal(formatIntelligenceDurationMs(850), '850 ms')
+  assert.equal(formatIntelligenceDurationMs(20000), '20 秒')
+  assert.equal(formatIntelligenceDurationMs(1500), '1.5 秒')
+})
+test('local answer match preview normalizes fenced outputs and validates regex syntax', () => {
+  assert.equal(previewIntelligenceAnswerMatch({ match_mode: 'exact', expected_answer: '21' }, '```\n２１\n```').matched, true)
+  assert.equal(previewIntelligenceAnswerMatch({ match_mode: 'contains', expected_answer: '21' }, '答案是 21 颗').matched, true)
+  assert.equal(previewIntelligenceAnswerMatch({ match_mode: 'regex', expected_answer: '^\\d+$' }, '21').matched, true)
+  assert.ok(previewIntelligenceAnswerMatch({ match_mode: 'regex', expected_answer: '[unclosed' }, '21').error)
 })

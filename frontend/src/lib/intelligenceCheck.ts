@@ -190,3 +190,102 @@ export function intelligenceScheduleLabel(bar: IntelligenceBar): string {
   const due = bar.enabled && bar.next_due_at ? ` · 下次 ${new Date(bar.next_due_at).toLocaleString()}` : '';
   return label + progress + due;
 }
+
+export const intelligenceMatchModeLabels: Record<IntelligenceQuestion["match_mode"], string> = {
+  exact: "完整匹配",
+  contains: "包含匹配",
+  regex: "正则匹配",
+};
+
+export const intelligenceJudgeModeLabels: Record<IntelligenceSettings["judge_mode"], string> = {
+  answer: "仅答案",
+  latency: "仅耗时",
+  both: "答案和耗时均满足",
+};
+
+export const intelligenceActionLabels: Record<IntelligenceAction, string> = {
+  none: "不自动处置",
+  pause: "暂停业务调度",
+  switch_group: "切换分组",
+};
+
+export function formatIntelligenceDuration(seconds?: number | null): string {
+  if (seconds === undefined || seconds === null || !Number.isFinite(seconds) || seconds <= 0) {
+    return "—";
+  }
+  const s = Math.round(seconds);
+  if (s < 60) return `${s} 秒`;
+  if (s < 3600) {
+    const mins = Math.floor(s / 60);
+    const rem = s % 60;
+    return rem ? `${mins} 分 ${rem} 秒` : `${mins} 分钟`;
+  }
+  if (s < 86400) {
+    const hours = Math.floor(s / 3600);
+    const mins = Math.floor((s % 3600) / 60);
+    return mins ? `${hours} 小时 ${mins} 分` : `${hours} 小时`;
+  }
+  const days = Math.floor(s / 86400);
+  const hours = Math.floor((s % 86400) / 3600);
+  return hours ? `${days} 天 ${hours} 小时` : `${days} 天`;
+}
+
+export function formatIntelligenceDurationMs(ms?: number | null): string {
+  if (ms === undefined || ms === null || !Number.isFinite(ms) || ms <= 0) {
+    return "—";
+  }
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  if (ms < 60_000) {
+    const sec = ms / 1000;
+    return `${Number.isInteger(sec) ? sec : sec.toFixed(1)} 秒`;
+  }
+  return formatIntelligenceDuration(Math.round(ms / 1000));
+}
+
+export function normalizeIntelligenceAnswer(raw: string): string {
+  let value = raw.normalize("NFKC").trim();
+  const fenced = value.match(/^```[^\n]*\n([\s\S]*?)\n```$/);
+  if (fenced) {
+    value = fenced[1].trim();
+  }
+  return value;
+}
+
+export function previewIntelligenceAnswerMatch(
+  question: Pick<IntelligenceQuestion, "match_mode" | "expected_answer">,
+  sampleOutput: string,
+): { matched: boolean; error?: string; normalizedOutput: string; normalizedExpected: string } {
+  const normalizedOutput = normalizeIntelligenceAnswer(sampleOutput);
+  const normalizedExpected = normalizeIntelligenceAnswer(question.expected_answer);
+  if (question.match_mode === "regex") {
+    if (!question.expected_answer) {
+      return { matched: false, error: "正则为空", normalizedOutput, normalizedExpected };
+    }
+    try {
+      const re = new RegExp(question.expected_answer);
+      return { matched: re.test(normalizedOutput), normalizedOutput, normalizedExpected };
+    } catch (e) {
+      return {
+        matched: false,
+        error: e instanceof Error ? e.message : "正则表达式语法无效",
+        normalizedOutput,
+        normalizedExpected,
+      };
+    }
+  }
+  if (!normalizedExpected) {
+    return { matched: false, error: "预期答案为空", normalizedOutput, normalizedExpected };
+  }
+  if (question.match_mode === "contains") {
+    return {
+      matched: normalizedOutput.includes(normalizedExpected),
+      normalizedOutput,
+      normalizedExpected,
+    };
+  }
+  return {
+    matched: normalizedOutput === normalizedExpected,
+    normalizedOutput,
+    normalizedExpected,
+  };
+}

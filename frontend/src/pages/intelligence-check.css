@@ -1,0 +1,803 @@
+.intelligence-page {
+  container: intelligence-check / inline-size;
+  max-width: 1440px;
+  min-width: 0;
+  margin-inline: auto;
+  padding-bottom: 108px;
+  --ic-radius: var(--website-card-radius, 16px);
+  --ic-field-radius: var(--website-field-radius, 10px);
+  --ic-surface: color-mix(in oklab, var(--color-card) 82%, var(--color-background));
+  --ic-soft: color-mix(in oklab, var(--color-primary) 7%, var(--color-card));
+  --ic-ring: color-mix(in oklab, var(--color-border) 88%, transparent);
+  --ic-line: color-mix(in oklab, var(--color-border) 74%, transparent);
+  --ic-success: hsl(var(--success));
+  --ic-warning: hsl(var(--warning));
+  --ic-info: hsl(var(--info));
+}
+
+.intelligence-page button {
+  cursor: pointer;
+}
+.intelligence-page button:disabled {
+  cursor: default;
+}
+
+/* ===== Top KPI Overview Strip ===== */
+.ic-overview-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.ic-kpi-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  padding: 15px 16px;
+  border: 1px solid var(--ic-ring);
+  border-radius: var(--ic-radius);
+  background: var(--color-card);
+  box-shadow: var(--bui-shadow-card);
+  text-align: left;
+  overflow: hidden;
+  transition:
+    border-color 0.18s var(--bui-ease-out),
+    box-shadow 0.2s var(--bui-ease-out),
+    transform 0.18s var(--bui-ease-out);
+}
+
+.ic-kpi-card:hover {
+  border-color: color-mix(in oklab, var(--color-primary) 34%, var(--color-border));
+  box-shadow: var(--bui-shadow-raised);
+  transform: translateY(-1px);
+}
+
+.ic-kpi-card[data-tone="active"] {
+  border-color: color-mix(in oklab, var(--ic-success) 34%, var(--color-border));
+  background:
+    radial-gradient(
+      ellipse 80% 95% at 100% 0%,
+      color-mix(in oklab, var(--ic-success) 10%, transparent),
+      transparent 72%
+    ),
+    var(--color-card);
+}
+
+.ic-kpi-card[data-tone="primary"] {
+  border-color: color-mix(in oklab, var(--color-primary) 26%, var(--color-border));
+  background:
+    radial-gradient(
+      ellipse 80% 95% at 100% 0%,
+      color-mix(in oklab, var(--color-primary) 9%, transparent),
+      transparent 72%
+    ),
+    var(--color-card);
+}
+
+.ic-kpi-card[data-tone="warning"] {
+  border-color: color-mix(in oklab, var(--ic-warning) 44%, var(--color-border));
+  background:
+    radial-gradient(
+      ellipse 80% 95% at 100% 0%,
+      color-mix(in oklab, var(--ic-warning) 12%, transparent),
+      transparent 72%
+    ),
+    var(--color-card);
+}
+
+.ic-kpi-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ic-kpi-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-muted-foreground);
+}
+
+.ic-kpi-icon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  border: 1px solid var(--ic-line);
+  background: var(--ic-surface);
+  color: var(--color-muted-foreground);
+}
+
+.ic-kpi-card[data-tone="active"] .ic-kpi-icon {
+  border-color: color-mix(in oklab, var(--ic-success) 26%, transparent);
+  background: color-mix(in oklab, var(--ic-success) 12%, var(--color-card));
+  color: var(--ic-success);
+}
+
+.ic-kpi-card[data-tone="primary"] .ic-kpi-icon {
+  border-color: color-mix(in oklab, var(--color-primary) 24%, transparent);
+  background: color-mix(in oklab, var(--color-primary) 11%, var(--color-card));
+  color: var(--color-primary);
+}
+
+.ic-kpi-card[data-tone="warning"] .ic-kpi-icon {
+  border-color: color-mix(in oklab, var(--ic-warning) 30%, transparent);
+  background: color-mix(in oklab, var(--ic-warning) 13%, var(--color-card));
+  color: var(--ic-warning);
+}
+
+.ic-kpi-value {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 20px;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-foreground);
+}
+
+.ic-kpi-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--color-muted-foreground);
+}
+
+/* ===== Main Two-Column Workspace ===== */
+.ic-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 24px;
+}
+
+@container intelligence-check (min-width: 960px) {
+  .ic-workspace {
+    grid-template-columns: minmax(0, 1.18fr) minmax(0, 0.82fr);
+  }
+  .ic-questions-col {
+    position: sticky;
+    top: 24px;
+  }
+}
+
+.ic-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 36px;
+}
+
+.ic-section-title-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ic-section-title {
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  color: var(--color-foreground);
+}
+
+.ic-section-caption {
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--color-muted-foreground);
+}
+
+/* ===== Section Cards ===== */
+.ic-card {
+  border-radius: var(--ic-radius);
+  border: 1px solid var(--ic-ring);
+  background: var(--color-card);
+  box-shadow: var(--bui-shadow-card);
+  overflow: hidden;
+}
+
+.ic-card-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--ic-line);
+  background: color-mix(in oklab, var(--color-muted) 26%, var(--color-card));
+}
+
+.ic-card-heading {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+
+.ic-card-icon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in oklab, var(--color-primary) 20%, var(--color-border));
+  background: color-mix(in oklab, var(--color-primary) 9%, var(--color-card));
+  color: var(--color-primary);
+}
+
+.ic-card-body {
+  padding: 18px 20px 20px;
+}
+
+/* ===== Master Switch Tiles ===== */
+.ic-toggle-deck {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.ic-toggle-tile {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 14px;
+  border-radius: calc(var(--ic-radius) - 4px);
+  border: 1px solid var(--ic-line);
+  background: var(--ic-surface);
+  transition:
+    border-color 0.18s var(--bui-ease-out),
+    background 0.18s var(--bui-ease-out);
+}
+
+.ic-toggle-tile[data-active="true"] {
+  border-color: color-mix(in oklab, var(--color-primary) 34%, var(--color-border));
+  background:
+    radial-gradient(
+      ellipse 80% 100% at 100% 0%,
+      color-mix(in oklab, var(--color-primary) 9%, transparent),
+      transparent 75%
+    ),
+    var(--color-card);
+}
+
+.ic-toggle-tile[data-active="true"][data-tone="success"] {
+  border-color: color-mix(in oklab, var(--ic-success) 38%, var(--color-border));
+  background:
+    radial-gradient(
+      ellipse 80% 100% at 100% 0%,
+      color-mix(in oklab, var(--ic-success) 10%, transparent),
+      transparent 75%
+    ),
+    var(--color-card);
+}
+
+/* ===== Unified Channel Source + Model Cards ===== */
+.ic-channel-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 11px;
+}
+
+.ic-channel-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px 13px 13px;
+  border-radius: calc(var(--ic-radius) - 4px);
+  border: 1px solid var(--ic-line);
+  background: var(--ic-surface);
+  transition:
+    border-color 0.18s var(--bui-ease-out),
+    background 0.18s var(--bui-ease-out),
+    box-shadow 0.18s var(--bui-ease-out);
+}
+
+.ic-channel-card[data-enabled="true"] {
+  border-color: color-mix(in oklab, var(--color-primary) 32%, var(--color-border));
+  background: var(--color-card);
+  box-shadow: 0 1px 4px color-mix(in oklab, var(--color-primary) 8%, transparent);
+}
+
+.ic-channel-card[data-enabled="false"] {
+  background: color-mix(in oklab, var(--color-muted) 32%, var(--color-card));
+}
+
+.ic-channel-card:focus-within {
+  border-color: color-mix(in oklab, var(--color-primary) 52%, var(--color-border));
+}
+
+.ic-channel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ic-channel-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ic-channel-logo-box {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid var(--ic-line);
+  background: var(--color-card);
+}
+
+.ic-channel-card[data-enabled="false"] .ic-channel-logo-box {
+  opacity: 0.72;
+}
+
+/* ===== Radio Strategy Cards (Judge Mode & Action Policy) ===== */
+.ic-choice-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.ic-choice-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 11px 12px;
+  border-radius: calc(var(--ic-radius) - 4px);
+  border: 1px solid var(--ic-line);
+  background: var(--ic-surface);
+  cursor: pointer;
+  transition:
+    border-color 0.16s var(--bui-ease-out),
+    background 0.16s var(--bui-ease-out),
+    box-shadow 0.16s var(--bui-ease-out);
+}
+
+.ic-choice-card:hover {
+  border-color: color-mix(in oklab, var(--color-primary) 34%, var(--color-border));
+  background: var(--color-card);
+}
+
+.ic-choice-card[data-selected="true"] {
+  border-color: color-mix(in oklab, var(--color-primary) 62%, var(--color-border));
+  background:
+    radial-gradient(
+      ellipse 90% 90% at 100% 0%,
+      color-mix(in oklab, var(--color-primary) 10%, transparent),
+      transparent 72%
+    ),
+    var(--color-card);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--color-primary) 22%, transparent);
+}
+
+.ic-choice-card:has(input:focus-visible) {
+  outline: 2px solid var(--color-ring);
+  outline-offset: 2px;
+}
+
+/* ===== Field Layout & Duration Hints ===== */
+.ic-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ic-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ic-field-label {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--color-foreground);
+}
+
+.ic-field-meta {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-muted-foreground);
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--color-muted) 72%, transparent);
+}
+
+.ic-field-hint {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--color-muted-foreground);
+}
+
+.ic-textarea {
+  width: 100%;
+  min-height: 136px;
+  resize: vertical;
+  border-radius: var(--ic-field-radius);
+  border: 1px solid var(--color-input);
+  background: transparent;
+  padding: 10px 12px;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--color-foreground);
+  outline: none;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.dark .ic-textarea {
+  background: color-mix(in oklab, var(--color-input) 30%, transparent);
+}
+.ic-textarea:focus-visible {
+  border-color: var(--color-ring);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--color-ring) 35%, transparent);
+}
+
+/* ===== Adaptive & Policy Flow Strips ===== */
+.ic-adaptive-panel {
+  border-radius: calc(var(--ic-radius) - 4px);
+  border: 1px solid var(--ic-line);
+  background: var(--ic-surface);
+  padding: 14px 15px;
+  transition: border-color 0.18s var(--bui-ease-out), background 0.18s var(--bui-ease-out);
+}
+
+.ic-adaptive-panel[data-active="true"] {
+  border-color: color-mix(in oklab, var(--color-primary) 34%, var(--color-border));
+  background:
+    radial-gradient(
+      ellipse 85% 65% at 100% 0%,
+      color-mix(in oklab, var(--color-primary) 7%, transparent),
+      transparent 75%
+    ),
+    var(--color-card);
+}
+
+.ic-flow-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--ic-line);
+  background: color-mix(in oklab, var(--color-muted) 42%, var(--color-card));
+  font-size: 12px;
+  color: var(--color-foreground);
+}
+
+.ic-flow-node {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--color-card);
+  border: 1px solid var(--ic-line);
+  font-size: 11.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ===== Collapsible Details (Modern Accordion Pattern) ===== */
+.ic-details {
+  border-radius: calc(var(--ic-radius) - 5px);
+  border: 1px solid var(--ic-line);
+  background: color-mix(in oklab, var(--color-muted) 28%, var(--color-card));
+}
+
+.ic-details > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 13px;
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--color-muted-foreground);
+  user-select: none;
+  transition: color 0.15s;
+}
+.ic-details > summary::-webkit-details-marker {
+  display: none;
+}
+.ic-details > summary:hover {
+  color: var(--color-foreground);
+}
+.ic-details > summary:focus-visible {
+  outline: 2px solid var(--color-ring);
+  outline-offset: -2px;
+  border-radius: calc(var(--ic-radius) - 5px);
+}
+.ic-details-chevron {
+  flex-shrink: 0;
+  transition: transform 0.2s var(--bui-ease-out);
+}
+.ic-details[open] .ic-details-chevron {
+  transform: rotate(90deg);
+}
+.ic-details-content {
+  padding: 0 14px 12px;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--color-muted-foreground);
+}
+
+/* ===== Question Bank Panel & Cards ===== */
+.ic-question-card {
+  position: relative;
+  border-radius: calc(var(--ic-radius) - 4px);
+  border: 1px solid var(--ic-line);
+  background: var(--ic-surface);
+  overflow: hidden;
+  transition:
+    border-color 0.18s var(--bui-ease-out),
+    background 0.18s var(--bui-ease-out),
+    box-shadow 0.2s var(--bui-ease-out);
+}
+
+.ic-question-card[data-enabled="true"] {
+  border-color: color-mix(in oklab, var(--ic-success) 32%, var(--color-border));
+  background: var(--color-card);
+  box-shadow: 0 1px 4px color-mix(in oklab, var(--ic-success) 7%, transparent);
+}
+
+.ic-question-card[data-enabled="false"] {
+  background: color-mix(in oklab, var(--color-muted) 30%, var(--color-card));
+}
+
+.ic-question-card[data-editing="true"] {
+  border-color: color-mix(in oklab, var(--color-primary) 52%, var(--color-border));
+  background: var(--color-card);
+  box-shadow:
+    0 0 0 1px color-mix(in oklab, var(--color-primary) 16%, transparent),
+    var(--bui-shadow-raised);
+}
+
+.ic-question-body {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 14px 15px 13px;
+}
+
+.ic-question-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ic-question-prompt-box {
+  padding: 10px 12px;
+  border-radius: calc(var(--ic-field-radius));
+  border: 1px solid var(--ic-line);
+  background: color-mix(in oklab, var(--color-muted) 34%, var(--color-card));
+}
+
+.ic-question-prompt-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--color-muted-foreground);
+  word-break: break-word;
+}
+
+.ic-question-specs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.ic-question-spec {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 3px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--ic-line);
+  background: color-mix(in oklab, var(--color-muted) 45%, var(--color-card));
+  font-size: 11.5px;
+  line-height: 1.3;
+  color: var(--color-muted-foreground);
+}
+
+.ic-question-spec-expected {
+  border-color: color-mix(in oklab, var(--color-primary) 24%, var(--color-border));
+  background: color-mix(in oklab, var(--color-primary) 8%, var(--color-card));
+  color: var(--color-primary);
+}
+
+.ic-question-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px 9px 14px;
+  border-top: 1px solid var(--ic-line);
+  background: color-mix(in oklab, var(--color-muted) 20%, var(--color-card));
+}
+
+.ic-question-editor {
+  border-top: 1px solid var(--ic-line);
+  background: color-mix(in oklab, var(--color-muted) 16%, var(--color-card));
+  padding: 15px 15px 16px;
+}
+
+.ic-rotation-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--ic-line);
+  background: color-mix(in oklab, var(--color-muted) 22%, var(--color-card));
+  font-size: 11.5px;
+  color: var(--color-muted-foreground);
+}
+
+.ic-preset-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--ic-line);
+  background: var(--color-card);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--color-muted-foreground);
+  transition: border-color 0.14s, color 0.14s, background 0.14s;
+}
+.ic-preset-chip:hover {
+  border-color: color-mix(in oklab, var(--color-primary) 42%, var(--color-border));
+  color: var(--color-foreground);
+}
+.ic-preset-chip[data-active="true"] {
+  border-color: color-mix(in oklab, var(--color-primary) 55%, var(--color-border));
+  background: color-mix(in oklab, var(--color-primary) 12%, var(--color-card));
+  color: var(--color-primary);
+}
+
+/* ===== Floating Unsaved Changes Bar ===== */
+.ic-save-bar {
+  position: fixed;
+  right: 0;
+  bottom: 24px;
+  left: 0;
+  z-index: 35;
+  display: grid;
+  grid-template-columns: var(--admin-layout-columns, 0px minmax(0, 1fr));
+  pointer-events: none;
+}
+
+.ic-save-bar-inner {
+  grid-column: 2;
+  justify-self: center;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: min(720px, calc(100% - 40px));
+  padding: 12px 16px;
+  border: 1px solid color-mix(in oklab, var(--ic-warning) 44%, var(--color-border));
+  border-radius: 16px;
+  background: color-mix(in oklab, var(--color-card) 94%, transparent);
+  box-shadow: var(--bui-shadow-overlay);
+  backdrop-filter: blur(18px);
+  pointer-events: auto;
+}
+
+.ic-kbd {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--ic-line);
+  background: var(--ic-surface);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--color-muted-foreground);
+}
+
+/* ===== Responsive Container Queries ===== */
+@container intelligence-check (max-width: 960px) {
+  .ic-overview-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container intelligence-check (max-width: 640px) {
+  .ic-toggle-deck,
+  .ic-channel-grid,
+  .ic-choice-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ic-card-header,
+  .ic-card-body {
+    padding-inline: 14px;
+  }
+  .ic-question-body,
+  .ic-question-editor {
+    padding-inline: 13px;
+  }
+  .ic-rotation-footer {
+    padding-inline: 14px;
+  }
+}
+
+@container intelligence-check (max-width: 440px) {
+  .ic-overview-grid {
+    gap: 9px;
+  }
+  .ic-kpi-card {
+    padding: 12px 13px;
+  }
+  .ic-kpi-value {
+    font-size: 17px;
+  }
+}
+
+@media (max-width: 1023px) {
+  .ic-save-bar {
+    bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ic-save-bar-inner {
+    grid-column: 1;
+    width: min(720px, calc(100% - 24px));
+  }
+}
+
+@media (max-width: 540px) {
+  .ic-save-bar-inner {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .intelligence-page *,
+  .intelligence-page *::before {
+    transition: none !important;
+    animation: none !important;
+  }
+}
