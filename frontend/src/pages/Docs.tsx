@@ -16,14 +16,20 @@ import {
   BookOpen,
   LifeBuoy,
   List,
+  Info,
+  ChevronRight,
+  ChevronsUpDown,
+  ArrowUpRight,
+  RotateCcw,
+  CheckCircle2,
+  SlidersHorizontal,
 } from "lucide-react";
 import { api, getAdminKey } from "../api";
-import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { useToast } from "../hooks/useToast";
-import { CodeBlock, EndpointDoc } from "./docs/EndpointDoc";
+import { CodeBlock, EndpointDoc, MethodBadge } from "./docs/EndpointDoc";
 import DocsTOC, { type DocsTOCItem } from "./docs/DocsTOC";
 import { buildQuickTools, type DocsLocale } from "./docs/quickStartTools";
 import {
@@ -64,6 +70,17 @@ const CLIENT_ICON_SRC: Record<QuickToolTab, string> = {
   "cherry-studio": getLobeIconFileUrl("cherrystudio-color.svg") ?? "",
 };
 
+const QUICK_CLIENT_TABS: readonly {
+  value: QuickToolTab;
+  label: string;
+  tag: string;
+}[] = [
+  { value: "codex-cli", label: "Codex CLI", tag: "CLI" },
+  { value: "claude-code", label: "Claude Code", tag: "CLI" },
+  { value: "cc-switch", label: "CC Switch", tag: "Desktop" },
+  { value: "cherry-studio", label: "Cherry Studio", tag: "Desktop" },
+];
+
 const CC_SWITCH_APPS: Record<
   CCSwitchApp,
   {
@@ -98,6 +115,38 @@ const CC_SWITCH_APPS: Record<
   },
 };
 
+function SegmentedTabs<T extends string>({
+  tabs,
+  active,
+  onChange,
+  label,
+}: {
+  tabs: { value: T; label: string; hint?: string }[];
+  active: T;
+  onChange: (value: T) => void;
+  label: string;
+}) {
+  return (
+    <div className="docs-segmented" role="tablist" aria-label={label}>
+      {tabs.map((tab) => {
+        const selected = active === tab.value;
+        return (
+          <button
+            key={tab.value}
+            type="button"
+            role="tab"
+            aria-selected={selected}
+            onClick={() => onChange(tab.value)}
+            title={tab.hint}
+          >
+            {tab.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function OsTabs({
   active,
   onChange,
@@ -105,49 +154,36 @@ function OsTabs({
   active: "unix" | "windows";
   onChange: (v: "unix" | "windows") => void;
 }) {
-  const { t } = useTranslation();
   return (
-    <div className="border-b border-border mb-4">
-      <nav className="-mb-px flex space-x-4">
-        <button
-          type="button"
-          aria-pressed={active === "unix"}
-          onClick={() => onChange("unix")}
-          className={`whitespace-nowrap py-2.5 px-1 border-b-2 font-medium text-sm transition-colors flex items-center gap-2 ${
-            active === "unix"
-              ? "border-primary text-primary"
-              : "border-transparent text-muted-foreground hover:text-foreground hover:border-border"
-          }`}
-        >
-          macOS / Linux
-        </button>
-        <button
-          type="button"
-          aria-pressed={active === "windows"}
-          onClick={() => onChange("windows")}
-          className={`whitespace-nowrap py-2.5 px-1 border-b-2 font-medium text-sm transition-colors flex items-center gap-2 ${
-            active === "windows"
-              ? "border-primary text-primary"
-              : "border-transparent text-muted-foreground hover:text-foreground hover:border-border"
-          }`}
-        >
-          Windows
-        </button>
-      </nav>
+    <div className="docs-subbar">
+      <SegmentedTabs
+        label="Operating system"
+        active={active}
+        onChange={onChange}
+        tabs={[
+          { value: "unix", label: "macOS / Linux" },
+          { value: "windows", label: "Windows" },
+        ]}
+      />
     </div>
   );
 }
 
-const FIELD_LABEL = "mb-1.5 block text-[11px] font-bold text-muted-foreground";
-const FIELD_INPUT =
-  "h-8 w-full rounded-lg border border-input bg-background px-2.5 text-[13px] font-medium text-foreground shadow-xs outline-none transition-[border-color,box-shadow,background-color] placeholder:text-muted-foreground hover:border-primary/30 hover:bg-accent/50 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/20";
-const CONFIG_PANEL =
-  "grid gap-3 rounded-lg border border-border bg-muted/25 p-3 shadow-[inset_0_1px_0_hsl(0_0%_100%/0.35)] dark:shadow-none";
+function DocsCallout({ children }: { children: ReactNode }) {
+  return (
+    <div className="docs-callout" role="note">
+      <span className="docs-callout-icon" aria-hidden="true">
+        <Info className="size-3.5" />
+      </span>
+      <div className="docs-callout-body">{children}</div>
+    </div>
+  );
+}
 
 function FieldBox({ label, children }: { label: string; children: ReactNode }) {
   return (
     <label className="block min-w-0">
-      <span className={FIELD_LABEL}>{label}</span>
+      <span className="docs-field-label">{label}</span>
       {children}
     </label>
   );
@@ -210,23 +246,23 @@ function ImportPreviewCard({
   };
 
   return (
-    <div className="rounded-xl border border-border bg-card/80 p-3.5 shadow-sm transition-[border-color,box-shadow] duration-200 hover:border-primary/25 hover:shadow-md">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex items-start gap-3">
-          <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary ring-1 ring-primary/15">
-            {icon}
-          </span>
+    <div className="docs-import-card">
+      <div className="docs-import-head">
+        <div className="docs-import-identity">
+          <span className="docs-import-icon">{icon}</span>
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h4 className="text-[14px] font-bold text-foreground">{title}</h4>
+            <div className="flex flex-wrap items-center gap-2">
+              <h4 className="text-[14px] font-semibold text-foreground">
+                {title}
+              </h4>
               <Badge
                 variant="outline"
-                className="h-5 px-1.5 text-[10px] font-bold"
+                className="h-5 px-1.5 font-mono text-[10px] font-semibold"
               >
                 {t("docs.quickStart.deeplinkBadge")}
               </Badge>
             </div>
-            <p className="mt-0.5 text-[12.5px] leading-relaxed text-muted-foreground">
+            <p className="mt-1 text-[12.5px] leading-relaxed text-muted-foreground">
               {description}
             </p>
           </div>
@@ -262,15 +298,21 @@ function ImportPreviewCard({
       </div>
       <button
         type="button"
+        aria-expanded={expanded}
         onClick={() => setExpanded((current) => !current)}
-        className="mt-2 inline-flex items-center gap-1 text-[12px] font-semibold text-muted-foreground hover:text-foreground"
+        className="docs-import-toggle"
       >
-        {expanded
-          ? t("docs.quickStart.collapseFullLink")
-          : t("docs.quickStart.viewFullLink")}
+        <ChevronRight
+          className={`size-3.5 transition-transform duration-200 ${expanded ? "rotate-90" : ""}`}
+        />
+        <span>
+          {expanded
+            ? t("docs.quickStart.collapseFullLink")
+            : t("docs.quickStart.viewFullLink")}
+        </span>
       </button>
       {expanded && (
-        <div className="mt-2 rounded-lg border border-border bg-muted/25 p-2.5">
+        <div className="docs-import-link-box">
           <code className="block max-h-28 overflow-auto break-all font-mono text-[12px] leading-relaxed text-foreground">
             {link}
           </code>
@@ -284,65 +326,34 @@ function ToolTabButton({
   selected,
   id,
   label,
+  tag,
   onClick,
 }: {
   selected: boolean;
   id: QuickToolTab;
   label: string;
+  tag: string;
   onClick: () => void;
 }) {
   return (
     <button
       type="button"
-      aria-pressed={selected}
+      role="tab"
+      aria-selected={selected}
       onClick={onClick}
-      className={`inline-flex h-8 items-center justify-center gap-2 rounded-lg px-3 text-[13px] font-semibold transition-[background-color,color,box-shadow] ${
-        selected
-          ? "bg-background text-foreground shadow-sm ring-1 ring-border"
-          : "text-muted-foreground hover:bg-background/60 hover:text-foreground"
-      }`}
+      className="docs-client-tab"
     >
-      <span className="inline-flex size-5 items-center justify-center">
+      <span className="docs-client-tab-icon">
         <ClientIcon id={id} size={18} />
       </span>
-      {label}
+      <span className="docs-client-tab-meta">
+        <span className="docs-client-tab-name">{label}</span>
+        <span className="docs-client-tab-tag">{tag}</span>
+      </span>
+      {selected && (
+        <span className="docs-client-tab-indicator" aria-hidden="true" />
+      )}
     </button>
-  );
-}
-
-function UnderlineTabs<T extends string>({
-  tabs,
-  active,
-  onChange,
-}: {
-  tabs: { value: T; label: string; hint?: string }[];
-  active: T;
-  onChange: (value: T) => void;
-}) {
-  return (
-    <div className="border-b border-border">
-      <nav className="-mb-px flex space-x-4">
-        {tabs.map((tab) => {
-          const selected = active === tab.value;
-          return (
-            <button
-              key={tab.value}
-              type="button"
-              aria-pressed={selected}
-              onClick={() => onChange(tab.value)}
-              className={`whitespace-nowrap border-b-2 px-1 py-2.5 text-sm font-medium transition-colors ${
-                selected
-                  ? "border-primary text-primary"
-                  : "border-transparent text-muted-foreground hover:border-border hover:text-foreground"
-              }`}
-              title={tab.hint}
-            >
-              {tab.label}
-            </button>
-          );
-        })}
-      </nav>
-    </div>
   );
 }
 
@@ -439,6 +450,7 @@ export default function Docs() {
     [i18n.language],
   );
   const [quickBaseUrl, setQuickBaseUrl] = useState(baseUrl);
+  const [copiedBaseUrl, setCopiedBaseUrl] = useState(false);
   const [codexOs, setCodexOs] = useState<"unix" | "windows">("unix");
   const [claudeOs, setClaudeOs] = useState<"unix" | "windows">("unix");
   const [firstKey, setFirstKey] = useState("");
@@ -469,10 +481,15 @@ export default function Docs() {
   const [curlModel, setCurlModel] = useState(DEFAULT_QUICK_START_MODEL);
   const [models, setModels] = useState(FALLBACK_MODELS);
   const [claudeModels, setClaudeModels] = useState<string[]>([]);
+  const [expandSignal, setExpandSignal] = useState<{
+    section: string;
+    expanded: boolean;
+    version: number;
+  }>({ section: "", expanded: false, version: 0 });
 
   useEffect(() => {
     api
-      .getAPIKeys({ view: 'lite' })
+      .getAPIKeys({ view: "lite" })
       .then((res) => {
         const keys = (res.keys ?? []).map((k) => ({
           name: k.name,
@@ -685,53 +702,66 @@ export default function Docs() {
   const sections = useMemo(
     () => [
       {
-        id: "quick-start",
+        id: "quick-start" as DocsSection,
         label: copy("快速接入", "Quick start"),
         summary: copy(
           "选好客户端，生成配置，完成第一次请求。",
           "Choose a client, generate its configuration and make your first request.",
         ),
         icon: <Sparkles className="size-4" />,
+        count: 0,
       },
       {
-        id: "development",
+        id: "development" as DocsSection,
         label: copy("开发指南", "Development"),
         summary: copy(
           "从地址与认证到 SDK、流式响应和工具调用。",
           "URLs, authentication, SDKs, streaming and tool calls.",
         ),
         icon: <Terminal className="size-4" />,
+        count: guides.filter((g) => g.section === "development").length,
       },
       {
-        id: "model-api",
+        id: "model-api" as DocsSection,
         label: copy("接口参考", "API reference"),
         summary: copy(
           "按需展开文本、图片、视频与进阶接口，查看参数和示例。",
           "Expand text, image, video and advanced endpoints for parameters and examples.",
         ),
         icon: <Wand2 className="size-4" />,
+        count: modelEndpoints.length,
       },
       {
-        id: "troubleshooting",
+        id: "troubleshooting" as DocsSection,
         label: copy("故障排查", "Troubleshooting"),
         summary: copy(
           "根据错误码找到原因，明确下一步操作。",
           "Find the cause by error code and choose the next action.",
         ),
         icon: <LifeBuoy className="size-4" />,
+        count: guides.filter((g) => g.section === "troubleshooting").length,
       },
       {
-        id: "admin-api",
+        id: "admin-api" as DocsSection,
         label: copy("管理与进阶", "Administration"),
         summary: copy(
           "理解密钥范围、额度、凭据与模型映射，查阅常用管理接口。",
           "Key scopes, budgets, credentials, model mappings and common admin endpoints.",
         ),
         icon: <Server className="size-4" />,
+        count:
+          guides.filter((g) => g.section === "admin-api").length +
+          adminEndpoints.length,
       },
     ],
-    [copy],
+    [copy, guides, modelEndpoints.length, adminEndpoints.length],
   );
+
+  const sectionLabels = useMemo(
+    () => Object.fromEntries(sections.map((s) => [s.id, s.label])),
+    [sections],
+  );
+
   const entries = useMemo<DocEntry[]>(
     () => [
       ...sections.map((s) => ({
@@ -773,7 +803,7 @@ export default function Docs() {
           e.description,
           ...(e.parameters || []).map((p) => `${p.name} ${p.description}`),
         ].join(" "),
-        method: e.method,
+        method: e.transport === "websocket" ? "WS" : e.method,
       })),
       ...adminEndpoints.map((e) => ({
         id: e.id,
@@ -811,8 +841,94 @@ export default function Docs() {
     );
     return () => cancelAnimationFrame(frame);
   }, [target.id, target.client, hash, navigationRevision]);
-  const tocItems = useMemo<DocsTOCItem[]>(
-    () => [
+
+  const activeExpandSignal = useMemo(
+    () =>
+      expandSignal.section === activeSection
+        ? { expanded: expandSignal.expanded, version: expandSignal.version }
+        : undefined,
+    [expandSignal, activeSection],
+  );
+  const isSectionExpandedAll = Boolean(
+    expandSignal.section === activeSection &&
+      expandSignal.version > 0 &&
+      expandSignal.expanded,
+  );
+  const handleToggleAllSection = () => {
+    setExpandSignal((prev) => ({
+      section: activeSection,
+      expanded: !(prev.section === activeSection && prev.version > 0 && prev.expanded),
+      version: prev.version + 1,
+    }));
+  };
+
+  const sectionGuides = useMemo(
+    () => guides.filter((g) => g.section === activeSection),
+    [guides, activeSection],
+  );
+
+  const tocItems = useMemo<DocsTOCItem[]>(() => {
+    if (activeSection === "model-api") {
+      const mediaGuides = guides.filter((g) => g.section === "model-api");
+      const categoryGroups = (
+        [
+          {
+            key: "text",
+            label: copy("文本与基础接口", "Text & essentials"),
+          },
+          {
+            key: "media",
+            label: copy("图片与视频", "Images & video"),
+          },
+          {
+            key: "advanced",
+            label: copy("进阶与兼容接口", "Advanced & compatibility"),
+          },
+        ] as const
+      ).map((group) => ({
+        id: `toc-group-${group.key}`,
+        label: group.label,
+        isGroup: true,
+        children: modelEndpoints
+          .filter((e) => e.category === group.key)
+          .map((e) => ({
+            id: e.id,
+            label: e.title,
+            method: e.transport === "websocket" ? "WS" : e.method,
+          })),
+      }));
+      return [
+        {
+          id: section.id,
+          label: section.label,
+          children: mediaGuides.map((g) => ({ id: g.id, label: g.title })),
+        },
+        ...categoryGroups,
+      ];
+    }
+
+    if (activeSection === "admin-api") {
+      const adminGuides = guides.filter((g) => g.section === "admin-api");
+      return [
+        {
+          id: section.id,
+          label: section.label,
+          children: adminGuides.map((g) => ({ id: g.id, label: g.title })),
+        },
+        {
+          id: "toc-group-admin-endpoints",
+          label: copy("常用管理接口", "Common admin endpoints"),
+          isGroup: true,
+          children: adminEndpoints.map((e) => ({
+            id: e.id,
+            label: e.title,
+            method: e.method,
+          })),
+        },
+      ];
+    }
+
+    return [
       {
         id: section.id,
         label: section.label,
@@ -824,9 +940,16 @@ export default function Docs() {
             method: e.method,
           })),
       },
-    ],
-    [entries, activeSection, section],
-  );
+    ];
+  }, [
+    entries,
+    activeSection,
+    section,
+    guides,
+    modelEndpoints,
+    adminEndpoints,
+    copy,
+  ]);
 
   const handleCopyMarkdown = async () => {
     setCopyingMd(true);
@@ -850,20 +973,18 @@ export default function Docs() {
       locale: docsLocale,
     });
     try {
-      await navigator.clipboard.writeText(md);
-      showToast(t("docs.markdownCopied"), "success");
-    } catch {
-      const ta = document.createElement("textarea");
-      ta.value = md;
-      ta.style.cssText = "position:fixed;left:-9999px";
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand("copy");
-      document.body.removeChild(ta);
+      await copyToClipboard(md);
       showToast(t("docs.markdownCopied"), "success");
     } finally {
-      setTimeout(() => setCopyingMd(false), 1200);
+      window.setTimeout(() => setCopyingMd(false), 1200);
     }
+  };
+
+  const handleCopyBaseUrl = async () => {
+    await copyToClipboard(quickBaseUrl);
+    setCopiedBaseUrl(true);
+    showToast(copy("已复制 Base URL", "Base URL copied"), "success");
+    window.setTimeout(() => setCopiedBaseUrl(false), 1500);
   };
 
   const codexConfigDir =
@@ -883,6 +1004,7 @@ export default function Docs() {
       ? `${claudeConfigDir}\\settings.json`
       : `${claudeConfigDir}/settings.json`;
   const activeKey = selectedKey || firstKey || "YOUR_API_KEY";
+  const selectedKeyObj = allKeys.find((k) => k.key === activeKey);
 
   const codexServiceTierLine =
     quickServiceTier === "default"
@@ -977,6 +1099,21 @@ set CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`;
   const handleImportLinkCopied = (name: string) => {
     showToast(t("docs.quickStart.copiedToast", { name }), "success");
   };
+
+  const activeCurlPath =
+    activeCurl === "responses"
+      ? "/v1/responses"
+      : activeCurl === "chat"
+        ? "/v1/chat/completions"
+        : "/v1/messages";
+  const totalEndpoints = modelEndpoints.length + adminEndpoints.length;
+  const serviceTierDisplay =
+    quickServiceTier === "default"
+      ? t("docs.clientConfig.fastModeDefault")
+      : quickServiceTier === "fast"
+        ? "fast"
+        : "ultrafast";
+
   return (
     <div
       className="docs-page"
@@ -989,68 +1126,134 @@ set CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`;
       }}
     >
       <header className="docs-hero">
-        <div>
-          <div className="docs-eyebrow">
-            <BookOpen className="size-3.5" />
-            CODEX2API / {copy("使用文档", "DOCUMENTATION")}
+        <div className="docs-hero-main">
+          <div className="docs-hero-copy">
+            <div className="docs-eyebrow">
+              <BookOpen className="size-3.5" />
+              CODEX2API / {copy("使用文档", "DOCUMENTATION")}
+            </div>
+            <h2>
+              {copy("从接入到用好每个接口", "Connect. Build. Go further.")}
+            </h2>
+            <p>
+              {copy(
+                "客户端配置、开发示例与接口参考，都从这里开始。自动带入当前网关地址与密钥，复制即可运行。",
+                "Client configuration, working examples and API reference, all in one place. Prefilled with your gateway URL and active key.",
+              )}
+            </p>
           </div>
-          <h2>{copy("从接入到用好每个接口", "Connect. Build. Go further.")}</h2>
-          <p>
-            {copy(
-              "客户端配置、开发示例与接口参考，都从这里开始。",
-              "Client configuration, working examples and API reference, all in one place.",
-            )}
-          </p>
+          <div className="docs-hero-actions">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void handleCopyMarkdown()}
+              disabled={copyingMd}
+              aria-label={t("docs.copyMarkdown")}
+              title={t("docs.copyMarkdown")}
+              className="h-9 gap-2 px-3.5"
+            >
+              {copyingMd ? (
+                <Check className="size-4 text-emerald-500" />
+              ) : (
+                <Copy className="size-4" />
+              )}
+              <span className="docs-export-text">{t("docs.copyMarkdown")}</span>
+            </Button>
+          </div>
         </div>
-        <div className="docs-hero-actions">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => void handleCopyMarkdown()}
-            disabled={copyingMd}
-            aria-label={t("docs.copyMarkdown")}
-            title={t("docs.copyMarkdown")}
-          >
-            {copyingMd ? (
-              <Check className="size-4" />
+        <div className="docs-hero-meta">
+          <div className="docs-hero-meta-group">
+            <button
+              type="button"
+              className="docs-meta-chip"
+              onClick={() => void handleCopyBaseUrl()}
+              title={copy("点击复制网关地址", "Copy gateway Base URL")}
+            >
+              <span className="docs-meta-label">Base URL</span>
+              <code>{quickBaseUrl}</code>
+              {copiedBaseUrl ? (
+                <Check className="size-3.5 shrink-0 text-emerald-500" />
+              ) : (
+                <Copy className="size-3 shrink-0 opacity-70" />
+              )}
+            </button>
+            {hasUsableKey ? (
+              <span className="docs-meta-chip">
+                <span className="docs-meta-dot" data-tone="ready" />
+                <span>
+                  {copy("已就绪密钥", "Active key")}:{" "}
+                  <strong className="font-semibold text-foreground">
+                    {selectedKeyObj?.name || copy("默认密钥", "Default key")}
+                  </strong>
+                </span>
+              </span>
             ) : (
-              <Copy className="size-4" />
+              <a href="/admin/api-keys" className="docs-meta-chip">
+                <span className="docs-meta-dot" data-tone="warn" />
+                <span>{t("docs.quickStart.createKeyFirst")}</span>
+                <ArrowUpRight className="size-3 shrink-0" />
+              </a>
             )}
-            <span className="docs-export-text">{t("docs.copyMarkdown")}</span>
-          </Button>
+          </div>
+          <div className="docs-meta-stats">
+            <span>Responses · Chat · Messages</span>
+            <span aria-hidden="true">·</span>
+            <span>
+              <strong>{totalEndpoints}</strong> {copy("接口", "endpoints")}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>
+              <strong>{guides.length}</strong> {copy("指南", "guides")}
+            </span>
+          </div>
         </div>
       </header>
-      <div className="docs-toolbar">
-        <nav
-          className="docs-tabs"
-          aria-label={copy("文档分类", "Documentation sections")}
-        >
-          {sections.map((s) => (
-            <a
-              key={s.id}
-              href={`#${s.id}`}
-              aria-current={activeSection === s.id ? "page" : undefined}
+
+      <div className="docs-toolbar-wrap">
+        <div className="docs-toolbar">
+          <nav
+            className="docs-tabs"
+            aria-label={copy("文档分类", "Documentation sections")}
+          >
+            {sections.map((s) => (
+              <a
+                key={s.id}
+                href={`#${s.id}`}
+                aria-current={activeSection === s.id ? "page" : undefined}
+              >
+                {s.icon}
+                <span>{s.label}</span>
+                {s.count > 0 && (
+                  <span className="docs-tab-count">{s.count}</span>
+                )}
+              </a>
+            ))}
+          </nav>
+          <div className="docs-toolbar-right">
+            <DocsSearch
+              entries={entries}
+              locale={docsLocale}
+              sectionLabels={sectionLabels}
+            />
+            <Button
+              variant="outline"
+              size="sm"
+              className="docs-mobile-toc h-9 gap-1.5 px-2.5"
+              onClick={() => setMobileToc(true)}
+              aria-label={copy("打开目录", "Open table of contents")}
             >
-              {s.icon}
-              {s.label}
-            </a>
-          ))}
-        </nav>
-        <DocsSearch entries={entries} locale={docsLocale} />
-        <Button
-          variant="outline"
-          size="sm"
-          className="docs-mobile-toc"
-          onClick={() => setMobileToc(true)}
-          aria-label={copy("打开目录", "Open table of contents")}
-        >
-          <List className="size-4" />
-        </Button>
+              <List className="size-4" />
+              <span className="text-xs">{copy("目录", "TOC")}</span>
+            </Button>
+          </div>
+        </div>
       </div>
+
       <div className="docs-layout">
         <div className="docs-content">
           <div
             id={section.id}
+            tabIndex={-1}
             className={
               activeSection === "quick-start"
                 ? "docs-start-anchor"
@@ -1059,239 +1262,295 @@ set CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`;
           >
             {activeSection !== "quick-start" && (
               <>
-                <h3>{section.label}</h3>
-                <p>{section.summary}</p>
+                <div className="docs-section-heading-main">
+                  <span className="docs-section-icon" aria-hidden="true">
+                    {section.icon}
+                  </span>
+                  <div className="min-w-0">
+                    <h3>{section.label}</h3>
+                    <p>{section.summary}</p>
+                  </div>
+                </div>
+                <div className="docs-section-actions">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    aria-expanded={isSectionExpandedAll}
+                    onClick={handleToggleAllSection}
+                    className="h-8 gap-1.5 text-xs"
+                  >
+                    <ChevronsUpDown className="size-3.5" />
+                    <span>
+                      {isSectionExpandedAll
+                        ? copy("全部收起", "Collapse all")
+                        : copy("全部展开", "Expand all")}
+                    </span>
+                  </Button>
+                </div>
               </>
             )}
           </div>
+
           {activeSection === "quick-start" && (
             <>
               <div className="docs-steps">
                 <div className="docs-step">
-                  <span>01</span>
                   <div>
-                    <strong>
+                    <div className="docs-step-top">
+                      <span className="docs-step-num">01</span>
+                    </div>
+                    <strong className="mt-2.5">
                       {copy("准备可用账号", "Prepare an account")}
                     </strong>
                     <p>
-                      <a href="/admin/accounts">
-                        {copy("账号管理", "Accounts")}
-                      </a>
-                      <span className="docs-step-detail">
-                        {" "}
-                        ·{" "}
-                        {copy(
-                          "确认账号已启用且模型可用。",
-                          "Enable an account with the model you need.",
-                        )}
-                      </span>
+                      {copy(
+                        "确认号池内存在已启用且支持目标模型的上游账号。",
+                        "Ensure at least one enabled account supports your target model.",
+                      )}
                     </p>
                   </div>
+                  <a href="/admin/accounts" className="docs-step-link">
+                    <span>{copy("前往账号管理", "Open Accounts")}</span>
+                    <ArrowUpRight className="size-3.5" />
+                  </a>
                 </div>
                 <div className="docs-step">
-                  <span>02</span>
                   <div>
-                    <strong>
+                    <div className="docs-step-top">
+                      <span className="docs-step-num">02</span>
+                      {allKeys.length > 0 && (
+                        <span className="docs-step-status">
+                          <CheckCircle2 className="size-3.5" />
+                          <span>
+                            {copy(
+                              `${allKeys.length} 个可用`,
+                              `${allKeys.length} ready`,
+                            )}
+                          </span>
+                        </span>
+                      )}
+                    </div>
+                    <strong className="mt-2.5">
                       {copy("选择客户端密钥", "Choose a client key")}
                     </strong>
                     <p>
-                      <a href="/admin/api-keys">
-                        {copy("API 密钥", "API keys")}
-                      </a>
-                      <span className="docs-step-detail">
-                        {" "}
-                        ·{" "}
-                        {copy(
-                          "为客户端创建独立访问凭据。",
-                          "Create a dedicated key for your client.",
-                        )}
-                      </span>
+                      {copy(
+                        "为客户端创建独立的下游 API Key，隔离限额与渠道权限。",
+                        "Create a dedicated API key to isolate budgets and channel scopes.",
+                      )}
                     </p>
                   </div>
+                  <a href="/admin/api-keys" className="docs-step-link">
+                    <span>{copy("管理 API 密钥", "Manage API keys")}</span>
+                    <ArrowUpRight className="size-3.5" />
+                  </a>
                 </div>
                 <div className="docs-step">
-                  <span>03</span>
                   <div>
-                    <strong>{copy("配置并验证", "Configure & verify")}</strong>
+                    <div className="docs-step-top">
+                      <span className="docs-step-num">03</span>
+                    </div>
+                    <strong className="mt-2.5">
+                      {copy("配置并验证", "Configure & verify")}
+                    </strong>
                     <p>
-                      <a href="#qs-curl">
-                        {copy("发送验证请求", "Send a test request")}
-                      </a>
-                      <span className="docs-step-detail">
-                        {" "}
-                        ·{" "}
-                        {copy(
-                          "在使用统计确认结果。",
-                          "Check the result in Usage.",
-                        )}
-                      </span>
+                      {copy(
+                        "写入客户端配置后发送最小测试请求，在使用统计确认结果。",
+                        "Apply the client config, send a test call, and verify in Usage.",
+                      )}
                     </p>
                   </div>
+                  <a href="#qs-curl" className="docs-step-link">
+                    <span>{copy("跳到 cURL 验证", "Jump to cURL")}</span>
+                    <ArrowUpRight className="size-3.5" />
+                  </a>
                 </div>
               </div>
-              <Card id="qs-tools" className="mb-4 scroll-mt-20 py-0">
-                <CardContent className="p-5">
-                  <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+
+              <section id="qs-tools" tabIndex={-1} className="docs-card">
+                <div className="docs-card-head">
+                  <div className="docs-card-identity">
+                    <span className="docs-card-icon" aria-hidden="true">
+                      <SlidersHorizontal className="size-4" />
+                    </span>
                     <div className="min-w-0">
-                      <h3 className="text-[15px] font-semibold text-foreground">
-                        {copy("生成客户端配置", "Configure your client")}
-                      </h3>
-                      <p className="mt-0.5 text-[12.5px] text-muted-foreground">
+                      <h3>{copy("生成客户端配置", "Configure your client")}</h3>
+                      <p>
                         {copy(
-                          "选择工具后，复制对应配置或一键导入。",
-                          "Choose a tool, then copy its configuration or import it.",
+                          "选择工具后，复制实时生成的配置文件或一键唤起客户端导入。",
+                          "Choose a client to copy its generated configuration or launch a one-click import.",
                         )}
                       </p>
                     </div>
-                    <div className="flex shrink-0 items-center gap-2">
-                      {allKeys.length > 0 ? (
-                        <>
-                          <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                            {t("docs.quickStart.useKey")}
-                          </span>
-                          <Select
-                            compact
-                            className="w-44"
-                            value={selectedKey}
-                            onValueChange={setSelectedKey}
-                            options={allKeys.map((k) => ({
-                              label: k.name
-                                ? `${k.name} · ${k.key.slice(0, 6)}…${k.key.slice(-4)}`
-                                : k.key,
-                              value: k.key,
-                            }))}
-                          />
-                        </>
-                      ) : (
-                        <a
-                          href="/admin/api-keys"
-                          className="inline-flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-[11px] font-bold text-amber-600 dark:text-amber-400"
-                        >
-                          {t("docs.quickStart.createKeyFirst")}
-                        </a>
-                      )}
-                    </div>
                   </div>
-                  <div className="mb-3 rounded-xl border border-border bg-muted/25 p-1">
-                    <div className="docs-client-tabs">
-                      {[
-                        { value: "codex-cli", label: "Codex CLI" },
-                        { value: "claude-code", label: "Claude Code" },
-                        { value: "cc-switch", label: "CC Switch" },
-                        { value: "cherry-studio", label: "Cherry Studio" },
-                      ].map((tab) => (
-                        <ToolTabButton
-                          key={tab.value}
-                          selected={activeToolTab === tab.value}
-                          id={tab.value as QuickToolTab}
-                          label={tab.label}
-                          onClick={() =>
-                            setActiveToolTab(tab.value as QuickToolTab)
-                          }
+                  <div className="docs-key-picker">
+                    {allKeys.length > 0 ? (
+                      <>
+                        <span className="docs-key-picker-label">
+                          {t("docs.quickStart.useKey")}
+                        </span>
+                        <Select
+                          className="w-48"
+                          value={selectedKey}
+                          onValueChange={setSelectedKey}
+                          options={allKeys.map((k) => ({
+                            label: k.name
+                              ? `${k.name} · ${k.key.slice(0, 6)}…${k.key.slice(-4)}`
+                              : k.key,
+                            value: k.key,
+                          }))}
                         />
-                      ))}
-                    </div>
+                      </>
+                    ) : (
+                      <a
+                        href="/admin/api-keys"
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 text-xs font-semibold text-amber-700 hover:bg-amber-500/15 dark:text-amber-300"
+                      >
+                        <span>{t("docs.quickStart.createKeyFirst")}</span>
+                        <ArrowUpRight className="size-3.5" />
+                      </a>
+                    )}
                   </div>
+                </div>
+                <div className="docs-card-body">
+                  <div
+                    className="docs-client-tabs"
+                    role="tablist"
+                    aria-label={copy("客户端工具", "Client tools")}
+                  >
+                    {QUICK_CLIENT_TABS.map((tab) => (
+                      <ToolTabButton
+                        key={tab.value}
+                        selected={activeToolTab === tab.value}
+                        id={tab.value}
+                        label={tab.label}
+                        tag={tab.tag}
+                        onClick={() => setActiveToolTab(tab.value)}
+                      />
+                    ))}
+                  </div>
+
                   <div className="docs-config-fields">
                     <FieldBox label={t("docs.clientConfig.endpointLabel")}>
-                      <input
-                        className={`${FIELD_INPUT} font-mono`}
-                        value={
-                          activeToolTab === "cc-switch"
-                            ? ccSwitchConfig.endpoint(quickBaseUrl)
-                            : quickBaseUrl
-                        }
-                        onChange={(event) => {
-                          const value = event.target.value;
-                          if (
-                            activeToolTab === "cc-switch" &&
-                            ccSwitchApp === "codex" &&
-                            value.endsWith("/v1")
-                          ) {
-                            setQuickBaseUrl(value.slice(0, -3));
-                          } else {
-                            setQuickBaseUrl(value);
+                      <div className="relative flex items-center">
+                        <input
+                          className="docs-field-input font-mono pr-9"
+                          value={
+                            activeToolTab === "cc-switch"
+                              ? ccSwitchConfig.endpoint(quickBaseUrl)
+                              : quickBaseUrl
                           }
-                        }}
-                      />
+                          onChange={(event) => {
+                            const value = event.target.value;
+                            if (
+                              activeToolTab === "cc-switch" &&
+                              ccSwitchApp === "codex" &&
+                              value.endsWith("/v1")
+                            ) {
+                              setQuickBaseUrl(value.slice(0, -3));
+                            } else {
+                              setQuickBaseUrl(value);
+                            }
+                          }}
+                        />
+                        {quickBaseUrl !== baseUrl && (
+                          <button
+                            type="button"
+                            onClick={() => setQuickBaseUrl(baseUrl)}
+                            title={copy("恢复当前访问地址", "Reset to origin")}
+                            aria-label={copy(
+                              "恢复当前访问地址",
+                              "Reset to origin",
+                            )}
+                            className="absolute right-1.5 inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                          >
+                            <RotateCcw className="size-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </FieldBox>
                     <FieldBox label={t("docs.clientConfig.defaultModel")}>
                       <Select
-                        compact
                         value={quickStartModel}
                         onValueChange={setQuickStartModel}
                         options={modelOptions}
                       />
                     </FieldBox>
                   </div>
+
                   {showQuickCodexOptions && (
                     <details className="docs-advanced">
                       <summary>
-                        {copy(
-                          "高级选项 · 思考强度与服务档位",
-                          "Advanced · reasoning effort & service tier",
-                        )}
+                        <span className="docs-advanced-summary-left">
+                          <ChevronRight className="docs-advanced-chevron size-3.5" />
+                          <span>
+                            {copy(
+                              "高级选项 · 思考强度与服务档位",
+                              "Advanced · reasoning effort & service tier",
+                            )}
+                          </span>
+                        </span>
+                        <span className="docs-advanced-preview">
+                          <span>{quickReasoningEffort}</span>
+                          <span>{serviceTierDisplay}</span>
+                        </span>
                       </summary>
-                      <div>
-                        {showQuickCodexOptions ? (
-                          <FieldBox
-                            label={t("docs.clientConfig.reasoningEffort")}
-                          >
-                            <Select
-                              compact
-                              value={quickReasoningEffort}
-                              onValueChange={(value) =>
-                                setQuickReasoningEffort(
-                                  value as QuickReasoningEffort,
-                                )
-                              }
-                              options={[
-                                { label: "None", value: "none" },
-                                { label: "Minimal", value: "minimal" },
-                                { label: "Low", value: "low" },
-                                { label: "Medium", value: "medium" },
-                                { label: "High", value: "high" },
-                                { label: "xhigh", value: "xhigh" },
-                                { label: "ultra", value: "ultra" },
-                              ]}
-                            />
-                          </FieldBox>
-                        ) : null}
-                        {showQuickCodexOptions ? (
-                          <FieldBox label={t("docs.clientConfig.fastMode")}>
-                            <Select
-                              compact
-                              value={quickServiceTier}
-                              onValueChange={(value) =>
-                                setQuickServiceTier(value as QuickServiceTier)
-                              }
-                              options={[
-                                {
-                                  label: t("docs.clientConfig.fastModeDefault"),
-                                  value: "default",
-                                },
-                                {
-                                  label: t("docs.clientConfig.fastModeEnabled"),
-                                  value: "fast",
-                                },
-                                { label: "Ultrafast", value: "ultrafast" },
-                              ]}
-                            />
-                          </FieldBox>
-                        ) : null}
+                      <div className="docs-advanced-grid">
+                        <FieldBox
+                          label={t("docs.clientConfig.reasoningEffort")}
+                        >
+                          <Select
+                            value={quickReasoningEffort}
+                            onValueChange={(value) =>
+                              setQuickReasoningEffort(
+                                value as QuickReasoningEffort,
+                              )
+                            }
+                            options={[
+                              { label: "None", value: "none" },
+                              { label: "Minimal", value: "minimal" },
+                              { label: "Low", value: "low" },
+                              { label: "Medium", value: "medium" },
+                              { label: "High", value: "high" },
+                              { label: "xhigh", value: "xhigh" },
+                              { label: "ultra", value: "ultra" },
+                            ]}
+                          />
+                        </FieldBox>
+                        <FieldBox label={t("docs.clientConfig.fastMode")}>
+                          <Select
+                            value={quickServiceTier}
+                            onValueChange={(value) =>
+                              setQuickServiceTier(value as QuickServiceTier)
+                            }
+                            options={[
+                              {
+                                label: t("docs.clientConfig.fastModeDefault"),
+                                value: "default",
+                              },
+                              {
+                                label: t("docs.clientConfig.fastModeEnabled"),
+                                value: "fast",
+                              },
+                              { label: "Ultrafast", value: "ultrafast" },
+                            ]}
+                          />
+                        </FieldBox>
                       </div>
                     </details>
                   )}
+
                   <div className="space-y-4">
                     {activeToolTab === "codex-cli" && (
                       <>
                         <OsTabs active={codexOs} onChange={setCodexOs} />
-                        <p className="docs-callout">
+                        <DocsCallout>
                           {t("docs.clientConfig.codexConfigHint")} ·{" "}
                           {codexOs === "windows"
                             ? t("docs.clientConfig.codexNoteWindows")
                             : t("docs.clientConfig.codexNoteUnix")}
-                        </p>
+                        </DocsCallout>
                         <CodeBlock
                           label={codexConfigPath}
                           content={codexConfigToml}
@@ -1307,10 +1566,10 @@ set CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`;
                     {activeToolTab === "claude-code" && (
                       <>
                         <OsTabs active={claudeOs} onChange={setClaudeOs} />
-                        <p className="docs-callout">
+                        <DocsCallout>
                           {t("docs.clientConfig.claudeEnvNote")}{" "}
                           {t("docs.clientConfig.claudeSettingsNote")}
-                        </p>
+                        </DocsCallout>
                         <CodeBlock
                           label={
                             claudeOs === "unix"
@@ -1333,10 +1592,15 @@ set CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`;
                     )}
                     {activeToolTab === "cc-switch" && (
                       <>
-                        <div className={`${CONFIG_PANEL} md:grid-cols-2`}>
+                        <div
+                          className={`docs-config-panel ${
+                            ccSwitchConfig.fields.length === 1
+                              ? "md:grid-cols-3"
+                              : "md:grid-cols-2"
+                          }`}
+                        >
                           <FieldBox label={t("docs.clientConfig.importTarget")}>
                             <Select
-                              compact
                               value={ccSwitchApp}
                               onValueChange={(value) =>
                                 setCcSwitchApp(value as CCSwitchApp)
@@ -1351,7 +1615,7 @@ set CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`;
                           </FieldBox>
                           <FieldBox label={t("docs.clientConfig.configName")}>
                             <input
-                              className={FIELD_INPUT}
+                              className="docs-field-input"
                               value={ccSwitchName}
                               onChange={(event) => {
                                 setCcSwitchNameEdited(true);
@@ -1368,7 +1632,6 @@ set CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`;
                             >
                               <div className="space-y-1.5">
                                 <Select
-                                  compact
                                   value={ccSwitchModels[field.key] || ""}
                                   onValueChange={(value) =>
                                     setCcSwitchModels((current) => ({
@@ -1419,17 +1682,15 @@ set CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`;
                     )}
                     {activeToolTab === "cherry-studio" && (
                       <>
-                        <div className={`${CONFIG_PANEL} md:grid-cols-2`}>
+                        <div className="docs-config-panel md:grid-cols-2">
                           <FieldBox label={t("docs.clientConfig.importTarget")}>
-                            <code
-                              className={`${FIELD_INPUT} flex items-center truncate font-mono`}
-                            >
+                            <code className="docs-field-input flex items-center truncate font-mono">
                               Cherry Studio
                             </code>
                           </FieldBox>
                           <FieldBox label={t("docs.clientConfig.providerId")}>
                             <input
-                              className={`${FIELD_INPUT} font-mono`}
+                              className="docs-field-input font-mono"
                               value={cherryProviderId}
                               onChange={(event) => {
                                 setCherryProviderEdited(true);
@@ -1460,33 +1721,36 @@ set CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`;
                       </>
                     )}
                   </div>
-                </CardContent>
-              </Card>
+                </div>
+              </section>
 
-              <Card id="qs-curl" className="mb-4 scroll-mt-20 py-0">
-                <CardContent className="p-6">
-                  <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+              <section id="qs-curl" tabIndex={-1} className="docs-card">
+                <div className="docs-card-head">
+                  <div className="docs-card-identity">
+                    <span className="docs-card-icon" aria-hidden="true">
+                      <Terminal className="size-4" />
+                    </span>
                     <div className="min-w-0">
-                      <h3 className="text-base font-semibold text-foreground mb-1">
-                        {t("docs.quickStart.curlTitle")}
-                      </h3>
-                      <p className="text-sm text-muted-foreground">
+                      <h3>{t("docs.quickStart.curlTitle")}</h3>
+                      <p>
                         {copy(
                           "使用当前选中的密钥与模型验证。Responses / Chat 返回 SSE，Messages 返回 JSON。",
                           "Verify with the selected key and model. Responses / Chat return SSE; Messages returns JSON.",
                         )}
                       </p>
                     </div>
-                    <Select
-                      compact
-                      className="w-52"
-                      value={curlModel}
-                      onValueChange={setCurlModel}
-                      options={curlModelOptions}
-                    />
                   </div>
-                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                    <UnderlineTabs
+                  <Select
+                    className="w-52 shrink-0"
+                    value={curlModel}
+                    onValueChange={setCurlModel}
+                    options={curlModelOptions}
+                  />
+                </div>
+                <div className="docs-card-body">
+                  <div className="docs-subbar">
+                    <SegmentedTabs
+                      label={copy("接口协议", "API protocol")}
                       active={activeCurl}
                       onChange={setActiveCurl}
                       tabs={[
@@ -1507,62 +1771,65 @@ set CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`;
                         },
                       ]}
                     />
-                    <code className="code-inline text-[11px]">
-                      {activeCurl === "responses"
-                        ? "/v1/responses"
-                        : activeCurl === "chat"
-                          ? "/v1/chat/completions"
-                          : "/v1/messages"}
-                    </code>
+                    <span className="docs-endpoint-pill">
+                      <MethodBadge method="POST" sm />
+                      <span>{activeCurlPath}</span>
+                    </span>
                   </div>
                   <CodeBlock
                     label="cURL"
                     content={curlExamples[activeCurl]}
                     lang="bash"
                   />
-                </CardContent>
-              </Card>
+                </div>
+              </section>
 
-              <p className="docs-callout">
+              <DocsCallout>
                 {copy(
                   "看到完整结束事件或成功 JSON 后，在使用统计确认最终模型与用量。健康检查成功仅代表服务在线。",
                   "After a terminal event or successful JSON response, verify the final model and usage in Usage. A healthy service alone does not prove generation works.",
                 )}{" "}
-                <a href="#connection-check" className="text-primary">
+                <a href="#connection-check">
                   {copy("连接排查 →", "Connection checks →")}
                 </a>
-              </p>
+              </DocsCallout>
             </>
           )}
-          {guides
-            .filter((g) => g.section === activeSection)
-            .map((guide) => (
-              <GuideArticle
-                key={`${guide.id}-${target.id === guide.id ? navigationRevision : 0}`}
-                guide={guide}
-                locale={docsLocale}
-                activeId={target.id}
-              />
-            ))}
+
+          {sectionGuides.map((guide, index) => (
+            <GuideArticle
+              key={`${guide.id}-${target.id === guide.id ? navigationRevision : 0}`}
+              guide={guide}
+              locale={docsLocale}
+              activeId={target.id}
+              defaultExpanded={
+                index === 0 &&
+                (activeSection === "development" ||
+                  activeSection === "troubleshooting" ||
+                  activeSection === "admin-api")
+              }
+              expandSignal={activeExpandSignal}
+            />
+          ))}
+
           {activeSection === "model-api" &&
-            (["text", "media", "advanced"] as const).map((category) => (
-              <section key={category}>
-                <h4 className="docs-group-title">
-                  {category === "text"
-                    ? copy("文本与基础接口", "Text & essentials")
-                    : category === "media"
-                      ? copy("图片与视频", "Images & video")
-                      : copy("进阶与兼容接口", "Advanced & compatibility")}
-                  <span>
-                    {
-                      modelEndpoints.filter((e) => e.category === category)
-                        .length
-                    }
-                  </span>
-                </h4>
-                {modelEndpoints
-                  .filter((e) => e.category === category)
-                  .map((endpoint) => (
+            (["text", "media", "advanced"] as const).map((category) => {
+              const items = modelEndpoints.filter(
+                (e) => e.category === category,
+              );
+              return (
+                <section key={category}>
+                  <h4 className="docs-group-title">
+                    <span>
+                      {category === "text"
+                        ? copy("文本与基础接口", "Text & essentials")
+                        : category === "media"
+                          ? copy("图片与视频", "Images & video")
+                          : copy("进阶与兼容接口", "Advanced & compatibility")}
+                    </span>
+                    <span className="docs-group-count">{items.length}</span>
+                  </h4>
+                  {items.map((endpoint) => (
                     <EndpointDoc
                       key={`${endpoint.id}-${target.id === endpoint.id ? navigationRevision : 0}`}
                       endpoint={endpoint}
@@ -1570,15 +1837,18 @@ set CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`;
                       apiKey={activeKey}
                       baseUrl={quickBaseUrl}
                       allKeys={allKeys}
+                      expandSignal={activeExpandSignal}
                     />
                   ))}
-              </section>
-            ))}
+                </section>
+              );
+            })}
+
           {activeSection === "admin-api" && (
-            <>
+            <section>
               <h4 className="docs-group-title">
-                {copy("常用管理接口", "Common admin endpoints")}
-                <span>{adminEndpoints.length}</span>
+                <span>{copy("常用管理接口", "Common admin endpoints")}</span>
+                <span className="docs-group-count">{adminEndpoints.length}</span>
               </h4>
               {adminEndpoints.map((endpoint) => (
                 <EndpointDoc
@@ -1587,28 +1857,36 @@ set CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`;
                   activeId={target.id}
                   apiKey={adminSeed}
                   baseUrl={quickBaseUrl}
+                  expandSignal={activeExpandSignal}
                 />
               ))}
-            </>
+            </section>
           )}
         </div>
+
         <aside className="docs-sidebar">
           <DocsTOC
             items={tocItems}
             title={copy("本页目录", "On this page")}
             activeId={target.id}
+            backToTopLabel={copy("回到顶部", "Back to top")}
+            searchHintLabel={copy("搜索", "Search")}
           />
         </aside>
       </div>
+
       <Dialog open={mobileToc} onOpenChange={setMobileToc}>
         <DialogContent className="max-h-[80dvh]" aria-describedby={undefined}>
           <DialogTitle>{copy("文档目录", "Contents")}</DialogTitle>
-          <DocsTOC
-            items={tocItems}
-            title={section.label}
-            activeId={target.id}
-            onNavigate={() => setMobileToc(false)}
-          />
+          <div className="overflow-y-auto overscroll-contain max-h-[62dvh]">
+            <DocsTOC
+              items={tocItems}
+              title={section.label}
+              activeId={target.id}
+              compact
+              onNavigate={() => setMobileToc(false)}
+            />
+          </div>
         </DialogContent>
       </Dialog>
     </div>
