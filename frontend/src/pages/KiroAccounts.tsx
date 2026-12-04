@@ -43,6 +43,7 @@ import {
   ShieldCheck,
   Sliders,
   Tag,
+  AlertTriangle,
 } from "lucide-react";
 
 import { api } from "../api";
@@ -78,7 +79,6 @@ import AccountProxyBadge from "../components/AccountProxyBadge";
 import AccountProxyQuickEditor from "../components/AccountProxyQuickEditor";
 import { buildProxyBindingContext, type ProxyBindingContext } from "../lib/accountProxyBinding";
 import ChipInput from "../components/ChipInput";
-import { ConfigCard, ConfigCategory } from "../components/AccountConfigCards";
 import { AccountGroupManagerModal, ACCOUNT_GROUP_COLORS } from "../components/AccountGroupManagerModal";
 import { Select } from "../components/ui/select";
 import ChannelLogo from "../components/ChannelLogo";
@@ -2520,6 +2520,9 @@ function KiroEditAccountModal({
   const [allowedKeys, setAllowedKeys] = useState<number[]>(() => [...(account.allowed_api_key_ids ?? [])]);
   const [allowedKeysChanged, setAllowedKeysChanged] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [activeSection, setActiveSection] = useState<
+    "dispatch" | "safety" | "network"
+  >("dispatch");
 
   const parseInteger = (value: string, min: number, max: number): number | null | undefined => {
     const s = value.trim();
@@ -2528,10 +2531,23 @@ function KiroEditAccountModal({
     return Number.isInteger(n) && n >= min && n <= max ? n : undefined;
   };
 
+  const parsedPriority = parseInteger(priority, -100, 100);
+  const parsedScore = parseInteger(scoreBias, -200, 200);
+  const parsedConcurrency = parseInteger(concurrency, 1, 1_000_000);
+  const priorityInvalid = parsedPriority === undefined;
+  const scoreInvalid = parsedScore === undefined;
+  const concurrencyInvalid = parsedConcurrency === undefined;
+  const dispatchInvalid = priorityInvalid || scoreInvalid || concurrencyInvalid;
+
+  const validationErrorMessage = scoreInvalid
+    ? t("accounts.schedulerScoreRange")
+    : concurrencyInvalid
+      ? t("accounts.schedulerConcurrencyRange")
+      : priorityInvalid
+        ? t("accounts.schedulerPriorityRange")
+        : null;
+
   const save = useCallback(async () => {
-    const parsedPriority = parseInteger(priority, -100, 100);
-    const parsedScore = parseInteger(scoreBias, -200, 200);
-    const parsedConcurrency = parseInteger(concurrency, 1, 1_000_000);
     if (parsedPriority === undefined) return showToast(t("accounts.schedulerPriorityRange"), "error");
     if (parsedScore === undefined) return showToast(t("accounts.schedulerScoreRange"), "error");
     if (parsedConcurrency === undefined) return showToast(t("accounts.schedulerConcurrencyRange"), "error");
@@ -2554,87 +2570,376 @@ function KiroEditAccountModal({
     } finally {
       setBusy(false);
     }
-  }, [account.id, allowedKeys, allowedKeysChanged, concurrency, keepConcurrency, onSaved, priority, proxyUrl, scoreBias, showToast, skipWarmTier, t, tags]);
+  }, [account.id, allowedKeys, allowedKeysChanged, keepConcurrency, onSaved, parsedConcurrency, parsedPriority, parsedScore, proxyUrl, showToast, skipWarmTier, t, tags]);
 
-  const switchAction = (label: string, checked: boolean, onChange: (next: boolean) => void) => (
-    <Switch aria-label={label} checked={checked} onCheckedChange={onChange} />
-  );
   const plan = kiroPlanBadge(account.kiro_plan, account.kiro_usage?.subscription_title || account.plan_type);
+  const sectionItems: {
+    id: "dispatch" | "safety" | "network";
+    label: string;
+    icon: typeof Gauge;
+    invalid?: boolean;
+  }[] = [
+    {
+      id: "dispatch",
+      label: t("accounts.categoryDispatch"),
+      icon: Gauge,
+      invalid: dispatchInvalid,
+    },
+    {
+      id: "safety",
+      label: t("accounts.categorySafety"),
+      icon: ShieldCheck,
+    },
+    {
+      id: "network",
+      label: t("accounts.categoryNetwork"),
+      icon: Globe,
+    },
+  ];
+
+  const liveScoreText = scoreBias.trim()
+    ? Number(scoreBias.trim()) > 0
+      ? `+${scoreBias.trim()}`
+      : scoreBias.trim()
+    : `默认 (${account.score_bias_effective ?? 0})`;
+  const liveConcurrencyText =
+    concurrency.trim() || String(account.base_concurrency_effective ?? "-");
+  const livePriorityText = priority.trim() || "0";
+  const liveGuardSummary =
+    skipWarmTier && keepConcurrency
+      ? "全开"
+      : skipWarmTier
+        ? "跳过预热"
+        : keepConcurrency
+          ? "降级保并发"
+          : "标准";
 
   return (
     <Modal
       show
       onClose={onClose}
-      title={t("kiro.editTitle")}
-      contentClassName="sm:max-w-[760px]"
+      title={
+        <div className="flex items-center gap-3">
+          <span className="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border/80 bg-card shadow-2xs">
+            <ChannelLogo channel="kiro" size={22} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-base font-semibold tracking-tight text-foreground">
+                {t("kiro.editTitle")}
+              </span>
+              <span className="inline-flex items-center rounded-md border border-border/80 bg-muted/60 px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground">
+                ID {account.id}
+              </span>
+              {plan ? (
+                <span className={cn("inline-flex items-center rounded-md px-1.5 py-0.5 text-[11px] font-medium ring-1 ring-inset", plan.tone)}>
+                  {plan.label}
+                </span>
+              ) : null}
+              <span className="inline-flex items-center rounded-md border border-border/70 bg-muted/40 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                {kiroAuthLabel(account, t)}
+              </span>
+            </div>
+            <p className="mt-0.5 truncate text-xs font-normal text-muted-foreground">
+              {accountLabel(account)}
+            </p>
+          </div>
+        </div>
+      }
+      contentClassName="sm:max-w-[840px]"
+      bodyClassName="flex flex-col overflow-hidden p-0 sm:p-0"
       footer={
-        <div className="flex justify-end gap-2">
-          <Button variant="ghost" onClick={onClose}>{t("common.cancel")}</Button>
-          <Button onClick={() => void save()} disabled={busy}>
-            {busy ? <Loader2 className="size-3.5 animate-spin" /> : null}
-            {t("common.save")}
-          </Button>
+        <div className="flex w-full items-center justify-between gap-3">
+          <div className="min-w-0 text-xs">
+            {validationErrorMessage ? (
+              <span className="inline-flex items-center gap-1.5 font-medium text-destructive">
+                <AlertTriangle className="size-3.5 shrink-0" />
+                <span className="truncate">{validationErrorMessage}</span>
+              </span>
+            ) : null}
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <Button variant="outline" onClick={onClose} disabled={busy}>
+              {t("common.cancel")}
+            </Button>
+            <Button onClick={() => void save()} disabled={busy || dispatchInvalid}>
+              {busy ? <Loader2 className="size-3.5 animate-spin" /> : null}
+              {t("common.save")}
+            </Button>
+          </div>
         </div>
       }
     >
-      <div className="space-y-6">
-        <p className="text-xs text-muted-foreground">
-          {accountLabel(account)} · {kiroAuthLabel(account, t)}
-          {plan ? ` · ${plan.label}` : ""}
-        </p>
-        <ConfigCategory icon={Gauge} title={t("accounts.categoryDispatch")}>
-          <ConfigCard icon={Gauge} iconClassName="text-blue-500" title={t("accounts.schedulerScoreLabel")} hint={t("kiro.scoreBiasHint")}>
-            <Input value={scoreBias} onChange={(e) => setScoreBias(e.target.value)} placeholder={t("accounts.schedulerScorePlaceholder")} inputMode="numeric" />
-          </ConfigCard>
-          <ConfigCard icon={Zap} iconClassName="text-amber-500" title={t("accounts.schedulerConcurrencyLabel")} hint={t("accounts.schedulerConcurrencyHint")}>
-            <Input
-              value={concurrency}
-              onChange={(e) => setConcurrency(e.target.value)}
-              placeholder={t("accounts.schedulerConcurrencyAutoValue", { value: account.base_concurrency_effective ?? "-" })}
-              inputMode="numeric"
-            />
-          </ConfigCard>
-          <ConfigCard icon={Sliders} iconClassName="text-indigo-500" title={t("accounts.schedulerPriorityTitle")} hint={t("accounts.schedulerPriorityHint")} wide>
-            <Input value={priority} onChange={(e) => setPriority(e.target.value)} placeholder={t("accounts.schedulerPriorityPlaceholder")} inputMode="numeric" />
-          </ConfigCard>
-        </ConfigCategory>
-        <ConfigCategory icon={ShieldCheck} title={t("accounts.categorySafety")}>
-          <ConfigCard
-            icon={Flame}
-            iconClassName="text-orange-500"
-            title={t("accounts.schedulerSkipWarmLabel")}
-            hint={t("accounts.schedulerSkipWarmHint")}
-            action={switchAction(t("accounts.schedulerSkipWarmLabel"), skipWarmTier, setSkipWarmTier)}
-          />
-          <ConfigCard
-            icon={Gauge}
-            iconClassName="text-sky-500"
-            title={t("accounts.schedulerKeepConcurrencyLabel")}
-            hint={t("kiro.keepConcurrencyHint")}
-            action={switchAction(t("accounts.schedulerKeepConcurrencyLabel"), keepConcurrency, setKeepConcurrency)}
-          />
-        </ConfigCategory>
-        <ConfigCategory icon={Globe} title={t("accounts.categoryNetwork")}>
-          <ConfigCard icon={KeyRound} iconClassName="text-emerald-500" title={t("accounts.allowedAPIKeysLabel")} hint={t("accounts.allowedAPIKeysHint")} wide>
-            <APIKeyMultiSelect
-              options={apiKeys}
-              value={allowedKeys}
-              disabled={apiKeys.length === 0}
-              onChange={(next) => { setAllowedKeys(next); setAllowedKeysChanged(true); }}
-              allLabel={t("accounts.allowedAPIKeysAll")}
-              selectedLabel={t("accounts.allowedAPIKeysSelected", { count: allowedKeys.length })}
-              placeholder={t("accounts.allowedAPIKeysPlaceholder")}
-              emptyLabel={t("accounts.allowedAPIKeysNoOptions")}
-              emptyHint={t("accounts.allowedAPIKeysNoOptionsHint")}
-            />
-          </ConfigCard>
-          <ConfigCard icon={Network} iconClassName="text-cyan-500" title={t("kiro.proxyField")} hint={t("kiro.proxyHint")} wide>
-            <ProxyField value={proxyUrl} onChange={setProxyUrl} proxies={proxies} label="" />
-          </ConfigCard>
-          <ConfigCard icon={Tag} iconClassName="text-pink-500" title={t("accounts.tagsLabel")} hint={t("accounts.tagsHint")} wide>
-            <ChipInput value={tags} onChange={setTags} options={tagOptions} placeholder={t("kiro.tagsPlaceholder")} maxVisible={8} />
-          </ConfigCard>
-        </ConfigCategory>
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
+        {/* 左侧分类导航 + 固定调度摘要 */}
+        <aside className="flex shrink-0 flex-col border-b border-border/70 bg-muted/20 md:w-[224px] md:border-r md:border-b-0">
+          <nav
+            aria-label="配置分类"
+            className="flex gap-1 overflow-x-auto px-4 py-2.5 md:flex-col md:overflow-visible md:p-3"
+          >
+            {sectionItems.map((item) => {
+              const Icon = item.icon;
+              const active = activeSection === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveSection(item.id)}
+                  className={`flex shrink-0 items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium transition-all ${
+                    active
+                      ? "bg-background font-semibold text-foreground shadow-2xs ring-1 ring-border/70"
+                      : "text-muted-foreground hover:bg-background/50 hover:text-foreground"
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    <Icon
+                      className={`size-3.5 shrink-0 ${
+                        active ? "text-primary" : "text-muted-foreground"
+                      }`}
+                    />
+                    <span className="whitespace-nowrap">{item.label}</span>
+                  </span>
+                  {item.invalid ? (
+                    <span
+                      className="size-2 shrink-0 rounded-full bg-destructive"
+                      title="该分区存在参数错误"
+                    />
+                  ) : null}
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="mt-auto hidden border-t border-border/70 p-3 md:block">
+            <div className="rounded-xl border border-border/70 bg-card p-3 shadow-2xs">
+              <div className="mb-2.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                <Activity className="size-3.5 text-primary" />
+                <span>当前调度参数</span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div className="rounded-lg border border-border/70 bg-muted/25 px-2.5 py-2">
+                  <div className="truncate text-[10px] font-medium text-muted-foreground">加权分</div>
+                  <div className="mt-0.5 truncate font-mono text-sm font-semibold tabular-nums text-foreground">{liveScoreText}</div>
+                </div>
+                <div className="rounded-lg border border-border/70 bg-muted/25 px-2.5 py-2">
+                  <div className="truncate text-[10px] font-medium text-muted-foreground">基础并发</div>
+                  <div className="mt-0.5 truncate font-mono text-sm font-semibold tabular-nums text-foreground">{liveConcurrencyText}</div>
+                </div>
+                <div className="rounded-lg border border-border/70 bg-muted/25 px-2.5 py-2">
+                  <div className="truncate text-[10px] font-medium text-muted-foreground">优先级</div>
+                  <div className="mt-0.5 truncate font-mono text-sm font-semibold tabular-nums text-foreground">{livePriorityText}</div>
+                </div>
+                <div className="rounded-lg border border-border/70 bg-muted/25 px-2.5 py-2">
+                  <div className="truncate text-[10px] font-medium text-muted-foreground">熔断策略</div>
+                  <div className="mt-0.5 truncate text-xs font-semibold text-foreground">{liveGuardSummary}</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </aside>
+
+        {/* 右侧表单内容 */}
+        <div className="min-h-0 flex-1 overflow-y-auto p-5 sm:p-6">
+          {activeSection === "dispatch" ? (
+            <div className="space-y-4">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <section className="flex flex-col justify-between rounded-xl border border-border/75 bg-card p-4 shadow-2xs">
+                  <div>
+                    <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                      <span className="flex size-6 items-center justify-center rounded-md bg-primary/10 text-primary">
+                        <Gauge className="size-3.5" />
+                      </span>
+                      <span>{t("accounts.schedulerScoreLabel")}</span>
+                    </div>
+                    <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+                      {t("kiro.scoreBiasHint")}
+                    </p>
+                  </div>
+                  <div className="mt-4 space-y-1.5">
+                    <Input
+                      value={scoreBias}
+                      onChange={(e) => setScoreBias(e.target.value)}
+                      placeholder={t("accounts.schedulerScorePlaceholder")}
+                      inputMode="numeric"
+                    />
+                    {scoreInvalid ? (
+                      <p className="text-[11px] text-destructive">
+                        {t("accounts.schedulerScoreRange")}
+                      </p>
+                    ) : null}
+                  </div>
+                </section>
+
+                <section className="flex flex-col justify-between rounded-xl border border-border/75 bg-card p-4 shadow-2xs">
+                  <div>
+                    <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                      <span className="flex size-6 items-center justify-center rounded-md bg-primary/10 text-primary">
+                        <Zap className="size-3.5" />
+                      </span>
+                      <span>{t("accounts.schedulerConcurrencyLabel")}</span>
+                    </div>
+                    <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+                      {t("accounts.schedulerConcurrencyHint")}
+                    </p>
+                  </div>
+                  <div className="mt-4 space-y-1.5">
+                    <Input
+                      value={concurrency}
+                      onChange={(e) => setConcurrency(e.target.value)}
+                      placeholder={t("accounts.schedulerConcurrencyAutoValue", {
+                        value: account.base_concurrency_effective ?? "-",
+                      })}
+                      inputMode="numeric"
+                    />
+                    {concurrencyInvalid ? (
+                      <p className="text-[11px] text-destructive">
+                        {t("accounts.schedulerConcurrencyRange")}
+                      </p>
+                    ) : null}
+                  </div>
+                </section>
+              </div>
+
+              <section className="rounded-xl border border-border/75 bg-card p-4 shadow-2xs">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                      <span className="flex size-6 items-center justify-center rounded-md bg-primary/10 text-primary">
+                        <Sliders className="size-3.5" />
+                      </span>
+                      <span>{t("accounts.schedulerPriorityTitle")}</span>
+                    </div>
+                    <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+                      {t("accounts.schedulerPriorityHint")}
+                    </p>
+                  </div>
+                  <div className="w-full shrink-0 sm:w-44">
+                    <Input
+                      value={priority}
+                      onChange={(e) => setPriority(e.target.value)}
+                      placeholder={t("accounts.schedulerPriorityPlaceholder")}
+                      inputMode="numeric"
+                    />
+                  </div>
+                </div>
+                {priorityInvalid ? (
+                  <p className="mt-2 text-[11px] text-destructive">
+                    {t("accounts.schedulerPriorityRange")}
+                  </p>
+                ) : null}
+              </section>
+            </div>
+          ) : null}
+
+          {activeSection === "safety" ? (
+            <section className="divide-y divide-border/60 rounded-xl border border-border/75 bg-card shadow-2xs">
+              <div className="flex items-start justify-between gap-4 p-4">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                    <span className="flex size-6 items-center justify-center rounded-md bg-primary/10 text-primary">
+                      <Flame className="size-3.5" />
+                    </span>
+                    <span>{t("accounts.schedulerSkipWarmLabel")}</span>
+                  </div>
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    {t("accounts.schedulerSkipWarmHint")}
+                  </p>
+                </div>
+                <Switch
+                  aria-label={t("accounts.schedulerSkipWarmLabel")}
+                  checked={skipWarmTier}
+                  onCheckedChange={setSkipWarmTier}
+                />
+              </div>
+
+              <div className="flex items-start justify-between gap-4 p-4">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                    <span className="flex size-6 items-center justify-center rounded-md bg-primary/10 text-primary">
+                      <Gauge className="size-3.5" />
+                    </span>
+                    <span>{t("accounts.schedulerKeepConcurrencyLabel")}</span>
+                  </div>
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    {t("kiro.keepConcurrencyHint")}
+                  </p>
+                </div>
+                <Switch
+                  aria-label={t("accounts.schedulerKeepConcurrencyLabel")}
+                  checked={keepConcurrency}
+                  onCheckedChange={setKeepConcurrency}
+                />
+              </div>
+            </section>
+          ) : null}
+
+          {activeSection === "network" ? (
+            <div className="space-y-4">
+              <section className="rounded-xl border border-border/75 bg-card p-4 shadow-2xs">
+                <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                  <span className="flex size-6 items-center justify-center rounded-md bg-primary/10 text-primary">
+                    <KeyRound className="size-3.5" />
+                  </span>
+                  <span>{t("accounts.allowedAPIKeysLabel")}</span>
+                </div>
+                <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+                  {t("accounts.allowedAPIKeysHint")}
+                </p>
+                <div className="mt-3">
+                  <APIKeyMultiSelect
+                    options={apiKeys}
+                    value={allowedKeys}
+                    disabled={apiKeys.length === 0}
+                    onChange={(next) => {
+                      setAllowedKeys(next);
+                      setAllowedKeysChanged(true);
+                    }}
+                    allLabel={t("accounts.allowedAPIKeysAll")}
+                    selectedLabel={t("accounts.allowedAPIKeysSelected", {
+                      count: allowedKeys.length,
+                    })}
+                    placeholder={t("accounts.allowedAPIKeysPlaceholder")}
+                    emptyLabel={t("accounts.allowedAPIKeysNoOptions")}
+                    emptyHint={t("accounts.allowedAPIKeysNoOptionsHint")}
+                  />
+                </div>
+              </section>
+
+              <section className="space-y-2.5 rounded-xl border border-border/75 bg-card p-4 shadow-2xs">
+                <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                  <span className="flex size-6 items-center justify-center rounded-md bg-primary/10 text-primary">
+                    <Network className="size-3.5" />
+                  </span>
+                  <span>{t("kiro.proxyField")}</span>
+                </div>
+                <ProxyField value={proxyUrl} onChange={setProxyUrl} proxies={proxies} label="" />
+                <p className="text-[11px] leading-relaxed text-muted-foreground">
+                  {t("kiro.proxyHint")}
+                </p>
+              </section>
+
+              <section className="rounded-xl border border-border/75 bg-card p-4 shadow-2xs">
+                <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                  <span className="flex size-6 items-center justify-center rounded-md bg-primary/10 text-primary">
+                    <Tag className="size-3.5" />
+                  </span>
+                  <span>{t("accounts.tagsLabel")}</span>
+                </div>
+                <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+                  {t("accounts.tagsHint")}
+                </p>
+                <ChipInput
+                  className="mt-3"
+                  value={tags}
+                  onChange={setTags}
+                  options={tagOptions}
+                  placeholder={t("kiro.tagsPlaceholder")}
+                  maxVisible={8}
+                />
+              </section>
+            </div>
+          ) : null}
+        </div>
       </div>
     </Modal>
   );

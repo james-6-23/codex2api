@@ -38,6 +38,13 @@ import {
   Hourglass,
   Wallet,
   Clock,
+  AlertTriangle,
+  Fingerprint,
+  Gauge,
+  Globe,
+  KeyRound,
+  ShieldAlert,
+  Tag,
 } from "lucide-react";
 
 import { api } from "../api";
@@ -3062,6 +3069,9 @@ function EditAccountModal({
     Boolean(account.timezone && !findClaudeTimezoneOption(account.timezone)),
   );
   const [busy, setBusy] = useState(false);
+  const [activeSection, setActiveSection] = useState<
+    "identity" | "scheduling" | "network"
+  >("identity");
 
   const parseNum = (v: string): number | null => {
     const s = v.trim();
@@ -3069,6 +3079,18 @@ function EditAccountModal({
     const n = Number(s);
     return Number.isFinite(n) ? n : null;
   };
+
+  const customHeadersInvalid = useMemo(() => {
+    if (!isAPIKeyAccount || !customHeadersLoaded) return false;
+    return !parseCustomHeadersText(customHeadersText).ok;
+  }, [isAPIKeyAccount, customHeadersLoaded, customHeadersText]);
+
+  const pause5hInvalid =
+    !isAPIKeyAccount && isAutoPauseThresholdPercentInvalid(pause5h);
+  const pause7dInvalid =
+    !isAPIKeyAccount && isAutoPauseThresholdPercentInvalid(pause7d);
+  const autoPauseInvalid = pause5hInvalid || pause7dInvalid;
+  const hasValidationError = customHeadersInvalid || autoPauseInvalid;
 
   const save = useCallback(async () => {
     // API Key 账号:自定义头必须是字符串到字符串的 JSON 对象;空文本 = 清空。
@@ -3118,11 +3140,19 @@ function EditAccountModal({
     }
   }, [account.id, isAPIKeyAccount, customHeadersText, customHeadersLoaded, proxyUrl, proxies, confirm, tags, priority, scoreBias, concurrency, pause5h, pause7d, fpMode, clientPlatform, versionPolicy, clientVersion, timezone, onSaved, showToast, t]);
 
-  const field = (label: string, node: ReactNode, hint?: string) => (
-    <div className="space-y-1">
-      <span className="text-xs font-semibold text-muted-foreground">{label}</span>
+  const field = (label: string, node: ReactNode, hint?: string, invalid?: boolean) => (
+    <div className="space-y-1.5">
+      <span className="block text-xs font-semibold text-foreground">{label}</span>
       {node}
-      {hint ? <p className="text-[10px] leading-tight text-muted-foreground/70">{hint}</p> : null}
+      {hint ? (
+        <p
+          className={`text-[11px] leading-relaxed ${
+            invalid ? "text-destructive" : "text-muted-foreground"
+          }`}
+        >
+          {hint}
+        </p>
+      ) : null}
     </div>
   );
 
@@ -3135,183 +3165,452 @@ function EditAccountModal({
     { value: CLAUDE_TIMEZONE_CUSTOM, label: t("claude.timezoneCustom") },
   ];
 
+  const planBadge = claudePlanBadge(account.plan_type || "claude");
+  const sectionItems: {
+    id: "identity" | "scheduling" | "network";
+    label: string;
+    icon: typeof Gauge;
+    invalid?: boolean;
+  }[] = [
+    {
+      id: "identity",
+      label: t("claude.editSectionIdentity"),
+      icon: isAPIKeyAccount ? KeyRound : Fingerprint,
+      invalid: customHeadersInvalid,
+    },
+    {
+      id: "scheduling",
+      label: t("claude.editSectionScheduling"),
+      icon: Gauge,
+      invalid: autoPauseInvalid,
+    },
+    {
+      id: "network",
+      label: `${t("claude.proxyLabel")} · ${t("claude.tagsLabel")}`,
+      icon: Globe,
+    },
+  ];
+
+  const liveConcurrency = concurrency.trim() || String(account.base_concurrency_effective ?? "默认");
+  const livePriority = priority.trim() || "0";
+  const liveScoreBias = scoreBias.trim()
+    ? Number(scoreBias.trim()) > 0
+      ? `+${scoreBias.trim()}`
+      : scoreBias.trim()
+    : "0";
+  const livePauseSummary = isAPIKeyAccount
+    ? "API Key"
+    : `${pause5h.trim() ? `${pause5h.trim()}%` : "默认"} / ${pause7d.trim() ? `${pause7d.trim()}%` : "默认"}`;
+
   return (
     <Modal
       show
       onClose={onClose}
-      title={t("claude.editTitle")}
+      contentClassName="sm:max-w-[840px]"
+      bodyClassName="flex flex-col overflow-hidden p-0 sm:p-0"
+      title={
+        <div className="flex items-center gap-3">
+          <span className="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border/80 bg-card shadow-2xs">
+            <ChannelLogo channel="claude" size={22} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-base font-semibold tracking-tight text-foreground">
+                {t("claude.editTitle")}
+              </span>
+              <span className="inline-flex items-center rounded-md border border-border/80 bg-muted/60 px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground">
+                ID {account.id}
+              </span>
+              <span className={planBadge.cls}>{planBadge.label}</span>
+              <span className="inline-flex items-center rounded-md border border-border/70 bg-muted/40 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                {isAPIKeyAccount ? t("claude.authKindAPIKey") : t("claude.authOAuth")}
+              </span>
+            </div>
+            <p className="mt-0.5 truncate text-xs font-normal text-muted-foreground">
+              {account.email || account.name || `#${account.id}`}
+            </p>
+          </div>
+        </div>
+      }
       footer={
-        <div className="flex justify-end gap-2">
-          <Button variant="ghost" onClick={onClose}>
-            {t("common.cancel")}
-          </Button>
-          <Button onClick={() => void save()} disabled={busy}>
-            {t("claude.save")}
-          </Button>
+        <div className="flex w-full items-center justify-between gap-3">
+          <div className="min-w-0 text-xs">
+            {customHeadersInvalid ? (
+              <span className="inline-flex items-center gap-1.5 font-medium text-destructive">
+                <AlertTriangle className="size-3.5 shrink-0" />
+                <span className="truncate">{t("claude.customHeadersInvalid")}</span>
+              </span>
+            ) : autoPauseInvalid ? (
+              <span className="inline-flex items-center gap-1.5 font-medium text-destructive">
+                <AlertTriangle className="size-3.5 shrink-0" />
+                <span className="truncate">{t("accounts.autoPauseThresholdRange")}</span>
+              </span>
+            ) : null}
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <Button variant="outline" onClick={onClose} disabled={busy}>
+              {t("common.cancel")}
+            </Button>
+            <Button onClick={() => void save()} disabled={busy || hasValidationError}>
+              {busy ? <Loader2 className="size-3.5 animate-spin" /> : null}
+              {t("claude.save")}
+            </Button>
+          </div>
         </div>
       }
     >
-      <div className="max-h-[70vh] space-y-4 overflow-y-auto pr-1">
-        <p className="text-xs text-muted-foreground">{account.email || account.name || `#${account.id}`}</p>
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
+        {/* 左侧分类导航 + 固定调度摘要 */}
+        <aside className="flex shrink-0 flex-col border-b border-border/70 bg-muted/20 md:w-[224px] md:border-r md:border-b-0">
+          <nav
+            aria-label="配置分类"
+            className="flex gap-1 overflow-x-auto px-4 py-2.5 md:flex-col md:overflow-visible md:p-3"
+          >
+            {sectionItems.map((item) => {
+              const Icon = item.icon;
+              const active = activeSection === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveSection(item.id)}
+                  className={`flex shrink-0 items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium transition-all ${
+                    active
+                      ? "bg-background font-semibold text-foreground shadow-2xs ring-1 ring-border/70"
+                      : "text-muted-foreground hover:bg-background/50 hover:text-foreground"
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    <Icon
+                      className={`size-3.5 shrink-0 ${
+                        active ? "text-primary" : "text-muted-foreground"
+                      }`}
+                    />
+                    <span className="whitespace-nowrap">{item.label}</span>
+                  </span>
+                  {item.invalid ? (
+                    <span
+                      className="size-2 shrink-0 rounded-full bg-destructive"
+                      title="该分区存在参数错误"
+                    />
+                  ) : null}
+                </button>
+              );
+            })}
+          </nav>
 
-        {/* 身份/网络 */}
-        <div className="space-y-3 rounded-lg border border-border/60 p-3">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-            {t("claude.editSectionIdentity")}
+          <div className="mt-auto hidden border-t border-border/70 p-3 md:block">
+            <div className="rounded-xl border border-border/70 bg-card p-3 shadow-2xs">
+              <div className="mb-2.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                <Activity className="size-3.5 text-primary" />
+                <span>当前调度参数</span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div className="rounded-lg border border-border/70 bg-muted/25 px-2.5 py-2">
+                  <div className="truncate text-[10px] font-medium text-muted-foreground">并发上限</div>
+                  <div className="mt-0.5 truncate font-mono text-sm font-semibold tabular-nums text-foreground">{liveConcurrency}</div>
+                </div>
+                <div className="rounded-lg border border-border/70 bg-muted/25 px-2.5 py-2">
+                  <div className="truncate text-[10px] font-medium text-muted-foreground">调度优先级</div>
+                  <div className="mt-0.5 truncate font-mono text-sm font-semibold tabular-nums text-foreground">{livePriority}</div>
+                </div>
+                <div className="rounded-lg border border-border/70 bg-muted/25 px-2.5 py-2">
+                  <div className="truncate text-[10px] font-medium text-muted-foreground">加权分</div>
+                  <div className="mt-0.5 truncate font-mono text-sm font-semibold tabular-nums text-foreground">{liveScoreBias}</div>
+                </div>
+                <div className="rounded-lg border border-border/70 bg-muted/25 px-2.5 py-2">
+                  <div className="truncate text-[10px] font-medium text-muted-foreground">{isAPIKeyAccount ? "鉴权模式" : "5h / 7d 暂停"}</div>
+                  <div className="mt-0.5 truncate font-mono text-xs font-semibold tabular-nums text-foreground">{livePauseSummary}</div>
+                </div>
+              </div>
+            </div>
           </div>
-          {field(
-            t("claude.proxyLabel"),
-            <ProxyField value={proxyUrl} onChange={setProxyUrl} proxies={proxies} label="" />,
-            t("claude.proxyHint"),
-          )}
-          {isAPIKeyAccount ? <>
-          {field(
-            t("claude.apiKeyIdentityLabel"),
-            <Select
-              value={fpMode}
-              onValueChange={(value) => setFpMode(value as "" | "preserve" | "force")}
-              options={[
-                { value: "", label: t("claude.apiKeyIdentityOff") },
-                { value: "preserve", label: t("claude.apiKeyIdentityPreserve") },
-                { value: "force", label: t("claude.apiKeyIdentityForce") },
-              ]}
-            />,
-            t("claude.apiKeyIdentityHint"),
-          )}
-          {field(
-            t("claude.customHeadersLabel"),
-            <textarea
-              value={customHeadersText}
-              onChange={(e) => setCustomHeadersText(e.target.value)}
-              placeholder={'{"X-App": "cli", "X-Gateway-Tenant": "team-a"}'}
-              rows={4}
-              spellCheck={false}
-              disabled={!customHeadersLoaded}
-              className="w-full rounded-md border border-input bg-background p-2 font-mono text-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/20 disabled:opacity-60"
-            />,
-            t("claude.apiKeyCustomHeadersHint"),
-          )}
-          </> : null}
-          {!isAPIKeyAccount ? <>
-          {field(
-            t("claude.fingerprintModeLabel"),
-            <Select
-              value={fpMode}
-              onValueChange={(value) => setFpMode(value as "" | "preserve" | "force")}
-              options={[
-                { value: "", label: t("claude.fpFollowGlobal") },
-                { value: "preserve", label: t("claude.fpPreserve") },
-                { value: "force", label: t("claude.fpForce") },
-              ]}
-            />,
-            t("claude.fingerprintModeHint"),
-          )}
-          {field(
-            t("claude.clientPlatformLabel"),
-            <Select
-              value={clientPlatform}
-              onValueChange={(value) => setClientPlatform(value as "" | "any" | "claude_code_cli_only")}
-              options={[
-                { value: "", label: t("claude.clientPlatformAny") },
-                { value: "any", label: t("claude.clientPlatformUnrestricted") },
-                { value: "claude_code_cli_only", label: t("claude.clientPlatformCLIOnly") },
-              ]}
-            />,
-            t("claude.clientPlatformHint"),
-          )}
-          {field(
-            t("claude.versionPolicyLabel"),
-            <div className="space-y-1.5">
-              <Select
-                value={versionPolicy}
-                onValueChange={(value) => setVersionPolicy(value as "" | "passthrough" | "fixed" | "minimum")}
-                options={[
-                  { value: "", label: t("claude.versionPolicyPassthrough") },
-                  { value: "passthrough", label: t("claude.versionPolicyPassthroughExplicit") },
-                  { value: "fixed", label: t("claude.versionPolicyFixed") },
-                  { value: "minimum", label: t("claude.versionPolicyMinimum") },
-                ]}
-              />
-              {versionPolicy === "fixed" || versionPolicy === "minimum" ? (
-                <Input value={clientVersion} onChange={(e) => setClientVersion(e.target.value)} placeholder="2.1.251" />
+        </aside>
+
+        {/* 右侧表单内容 */}
+        <div className="min-h-0 flex-1 overflow-y-auto p-5 sm:p-6">
+          {activeSection === "identity" ? (
+            <div className="space-y-4">
+              {isAPIKeyAccount ? (
+                <>
+                  <section className="space-y-3 rounded-xl border border-border/75 bg-card p-4 shadow-2xs">
+                    <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                      <span className="flex size-6 items-center justify-center rounded-md bg-primary/10 text-primary">
+                        <Fingerprint className="size-3.5" />
+                      </span>
+                      <span>{t("claude.apiKeyIdentityLabel")}</span>
+                    </div>
+                    {field(
+                      t("claude.apiKeyIdentityLabel"),
+                      <Select
+                        value={fpMode}
+                        onValueChange={(value) => setFpMode(value as "" | "preserve" | "force")}
+                        options={[
+                          { value: "", label: t("claude.apiKeyIdentityOff") },
+                          { value: "preserve", label: t("claude.apiKeyIdentityPreserve") },
+                          { value: "force", label: t("claude.apiKeyIdentityForce") },
+                        ]}
+                      />,
+                      t("claude.apiKeyIdentityHint"),
+                    )}
+                  </section>
+
+                  <section className="space-y-3 rounded-xl border border-border/75 bg-card p-4 shadow-2xs">
+                    <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                      <span className="flex size-6 items-center justify-center rounded-md bg-primary/10 text-primary">
+                        <KeyRound className="size-3.5" />
+                      </span>
+                      <span>{t("claude.customHeadersLabel")}</span>
+                    </div>
+                    {field(
+                      t("claude.customHeadersLabel"),
+                      <textarea
+                        value={customHeadersText}
+                        onChange={(e) => setCustomHeadersText(e.target.value)}
+                        placeholder={'{"X-App": "cli", "X-Gateway-Tenant": "team-a"}'}
+                        rows={5}
+                        spellCheck={false}
+                        disabled={!customHeadersLoaded}
+                        className="w-full rounded-lg border border-input bg-background px-3 py-2 font-mono text-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/20 disabled:opacity-60"
+                      />,
+                      customHeadersInvalid
+                        ? t("claude.customHeadersInvalid")
+                        : t("claude.apiKeyCustomHeadersHint"),
+                      customHeadersInvalid,
+                    )}
+                  </section>
+                </>
+              ) : (
+                <>
+                  <section className="space-y-3.5 rounded-xl border border-border/75 bg-card p-4 shadow-2xs">
+                    <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                      <span className="flex size-6 items-center justify-center rounded-md bg-primary/10 text-primary">
+                        <Fingerprint className="size-3.5" />
+                      </span>
+                      <span>客户端指纹与平台策略</span>
+                    </div>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      {field(
+                        t("claude.fingerprintModeLabel"),
+                        <Select
+                          value={fpMode}
+                          onValueChange={(value) => setFpMode(value as "" | "preserve" | "force")}
+                          options={[
+                            { value: "", label: t("claude.fpFollowGlobal") },
+                            { value: "preserve", label: t("claude.fpPreserve") },
+                            { value: "force", label: t("claude.fpForce") },
+                          ]}
+                        />,
+                        t("claude.fingerprintModeHint"),
+                      )}
+                      {field(
+                        t("claude.clientPlatformLabel"),
+                        <Select
+                          value={clientPlatform}
+                          onValueChange={(value) => setClientPlatform(value as "" | "any" | "claude_code_cli_only")}
+                          options={[
+                            { value: "", label: t("claude.clientPlatformAny") },
+                            { value: "any", label: t("claude.clientPlatformUnrestricted") },
+                            { value: "claude_code_cli_only", label: t("claude.clientPlatformCLIOnly") },
+                          ]}
+                        />,
+                        t("claude.clientPlatformHint"),
+                      )}
+                    </div>
+                  </section>
+
+                  <section className="space-y-3.5 rounded-xl border border-border/75 bg-card p-4 shadow-2xs">
+                    <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                      <span className="flex size-6 items-center justify-center rounded-md bg-primary/10 text-primary">
+                        <SlidersHorizontal className="size-3.5" />
+                      </span>
+                      <span>客户端版本与时区</span>
+                    </div>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      {field(
+                        t("claude.versionPolicyLabel"),
+                        <div className="space-y-2">
+                          <Select
+                            value={versionPolicy}
+                            onValueChange={(value) => setVersionPolicy(value as "" | "passthrough" | "fixed" | "minimum")}
+                            options={[
+                              { value: "", label: t("claude.versionPolicyPassthrough") },
+                              { value: "passthrough", label: t("claude.versionPolicyPassthroughExplicit") },
+                              { value: "fixed", label: t("claude.versionPolicyFixed") },
+                              { value: "minimum", label: t("claude.versionPolicyMinimum") },
+                            ]}
+                          />
+                          {versionPolicy === "fixed" || versionPolicy === "minimum" ? (
+                            <Input
+                              value={clientVersion}
+                              onChange={(e) => setClientVersion(e.target.value)}
+                              placeholder="2.1.251"
+                              className="font-mono text-xs"
+                            />
+                          ) : null}
+                        </div>,
+                        t("claude.clientVersionHint"),
+                      )}
+                      {field(
+                        t("claude.timezoneLabelEdit"),
+                        <div className="space-y-2">
+                          <Select
+                            value={timezoneChoice}
+                            onValueChange={(value) => {
+                              if (value === CLAUDE_TIMEZONE_CUSTOM) {
+                                setTimezoneCustom(true);
+                                if (findClaudeTimezoneOption(timezone)) setTimezone("");
+                                return;
+                              }
+                              setTimezoneCustom(false);
+                              setTimezone(value);
+                            }}
+                            options={timezoneOptions}
+                          />
+                          {timezoneCustom ? (
+                            <Input
+                              value={timezone}
+                              onChange={(e) => setTimezone(e.target.value)}
+                              placeholder="Asia/Shanghai"
+                              className="font-mono text-xs"
+                            />
+                          ) : null}
+                          {timezone ? (
+                            <p className="font-mono text-[11px] text-primary">
+                              {claudeTimezoneLabel(timezone)}
+                            </p>
+                          ) : null}
+                        </div>,
+                        t("claude.timezoneHint"),
+                      )}
+                    </div>
+                  </section>
+                </>
+              )}
+            </div>
+          ) : null}
+
+          {activeSection === "scheduling" ? (
+            <div className="space-y-4">
+              <section className="space-y-3.5 rounded-xl border border-border/75 bg-card p-4 shadow-2xs">
+                <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                  <span className="flex size-6 items-center justify-center rounded-md bg-primary/10 text-primary">
+                    <Gauge className="size-3.5" />
+                  </span>
+                  <span>{t("claude.editSectionScheduling")}</span>
+                </div>
+                <div className="grid gap-4 sm:grid-cols-3">
+                  {field(
+                    t("claude.concurrencyLabel"),
+                    <Input
+                      value={concurrency}
+                      onChange={(e) => setConcurrency(e.target.value)}
+                      placeholder={t("claude.followGlobalPlaceholder")}
+                      inputMode="numeric"
+                    />,
+                    t("claude.concurrencyHint"),
+                  )}
+                  {field(
+                    t("claude.priorityLabel"),
+                    <Input
+                      value={priority}
+                      onChange={(e) => setPriority(e.target.value)}
+                      placeholder="0"
+                      inputMode="numeric"
+                    />,
+                    "数值越大越优先，留空默认 0",
+                  )}
+                  {field(
+                    t("claude.scoreBiasLabel"),
+                    <Input
+                      value={scoreBias}
+                      onChange={(e) => setScoreBias(e.target.value)}
+                      placeholder="0"
+                      inputMode="numeric"
+                    />,
+                    t("claude.scoreBiasHint"),
+                  )}
+                </div>
+              </section>
+
+              {account.claude_auth_kind !== "api_key" ? (
+                <section className="space-y-3.5 rounded-xl border border-border/75 bg-card p-4 shadow-2xs">
+                  <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                    <span className="flex size-6 items-center justify-center rounded-md bg-primary/10 text-primary">
+                      <ShieldAlert className="size-3.5" />
+                    </span>
+                    <span>{t("claude.editSectionAutoPause")}</span>
+                  </div>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div className="rounded-xl border border-border/70 bg-muted/15 p-3.5">
+                      {field(
+                        t("claude.autoPause5hLabel"),
+                        <Input
+                          value={pause5h}
+                          onChange={(e) => setPause5h(e.target.value)}
+                          placeholder="90"
+                          inputMode="decimal"
+                        />,
+                        pause5hInvalid
+                          ? t("accounts.autoPauseThresholdRange")
+                          : "填写 0~100 百分比，留空跟随全局设置",
+                        pause5hInvalid,
+                      )}
+                    </div>
+                    <div className="rounded-xl border border-border/70 bg-muted/15 p-3.5">
+                      {field(
+                        t("claude.autoPause7dLabel"),
+                        <Input
+                          value={pause7d}
+                          onChange={(e) => setPause7d(e.target.value)}
+                          placeholder="90"
+                          inputMode="decimal"
+                        />,
+                        pause7dInvalid
+                          ? t("accounts.autoPauseThresholdRange")
+                          : "填写 0~100 百分比，留空跟随全局设置",
+                        pause7dInvalid,
+                      )}
+                    </div>
+                  </div>
+                </section>
               ) : null}
-            </div>,
-            t("claude.clientVersionHint"),
-          )}
-          {field(
-            t("claude.timezoneLabelEdit"),
-            <div className="space-y-1.5">
-              <Select
-                value={timezoneChoice}
-                onValueChange={(value) => {
-                  if (value === CLAUDE_TIMEZONE_CUSTOM) {
-                    setTimezoneCustom(true);
-                    if (findClaudeTimezoneOption(timezone)) setTimezone("");
-                    return;
-                  }
-                  setTimezoneCustom(false);
-                  setTimezone(value);
-                }}
-                options={timezoneOptions}
-              />
-              {timezoneCustom ? (
-                <Input value={timezone} onChange={(e) => setTimezone(e.target.value)} placeholder="Asia/Shanghai" />
-              ) : null}
-              {timezone ? <p className="text-[10px] text-muted-foreground">{claudeTimezoneLabel(timezone)}</p> : null}
-            </div>,
-            t("claude.timezoneHint"),
-          )}
-          </> : null}
+            </div>
+          ) : null}
+
+          {activeSection === "network" ? (
+            <div className="space-y-4">
+              <section className="space-y-3 rounded-xl border border-border/75 bg-card p-4 shadow-2xs">
+                <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                  <span className="flex size-6 items-center justify-center rounded-md bg-primary/10 text-primary">
+                    <Globe className="size-3.5" />
+                  </span>
+                  <span>{t("claude.proxyLabel")}</span>
+                </div>
+                <ProxyField value={proxyUrl} onChange={setProxyUrl} proxies={proxies} label="" />
+                <p className="text-[11px] leading-relaxed text-muted-foreground">
+                  {t("claude.proxyHint")}
+                </p>
+              </section>
+
+              <section className="space-y-3 rounded-xl border border-border/75 bg-card p-4 shadow-2xs">
+                <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                  <span className="flex size-6 items-center justify-center rounded-md bg-primary/10 text-primary">
+                    <Tag className="size-3.5" />
+                  </span>
+                  <span>{t("claude.tagsLabel")}</span>
+                </div>
+                <ChipInput
+                  value={tags}
+                  onChange={setTags}
+                  options={tagOptions}
+                  placeholder={t("claude.tagsPlaceholder")}
+                  maxVisible={8}
+                />
+              </section>
+            </div>
+          ) : null}
         </div>
-
-        {/* 调度 */}
-        <div className="space-y-3 rounded-lg border border-border/60 p-3">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-            {t("claude.editSectionScheduling")}
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            {field(
-              t("claude.concurrencyLabel"),
-              <Input value={concurrency} onChange={(e) => setConcurrency(e.target.value)} placeholder={t("claude.followGlobalPlaceholder")} inputMode="numeric" />,
-              t("claude.concurrencyHint"),
-            )}
-            {field(
-              t("claude.priorityLabel"),
-              <Input value={priority} onChange={(e) => setPriority(e.target.value)} placeholder="0" inputMode="numeric" />,
-            )}
-            {field(
-              t("claude.scoreBiasLabel"),
-              <Input value={scoreBias} onChange={(e) => setScoreBias(e.target.value)} placeholder="0" inputMode="numeric" />,
-              t("claude.scoreBiasHint"),
-            )}
-          </div>
-        </div>
-
-        {account.claude_auth_kind !== "api_key" ? <>
-        {/* 自动暂停 */}
-        <div className="space-y-3 rounded-lg border border-border/60 p-3">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-            {t("claude.editSectionAutoPause")}
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            {field(t("claude.autoPause5hLabel"), <Input value={pause5h} onChange={(e) => setPause5h(e.target.value)} placeholder="90" inputMode="decimal" />)}
-            {field(t("claude.autoPause7dLabel"), <Input value={pause7d} onChange={(e) => setPause7d(e.target.value)} placeholder="90" inputMode="decimal" />)}
-          </div>
-        </div>
-
-        </> : null}
-
-        {/* 标签 */}
-        {field(
-          t("claude.tagsLabel"),
-          <ChipInput
-            value={tags}
-            onChange={setTags}
-            options={tagOptions}
-            placeholder={t("claude.tagsPlaceholder")}
-            maxVisible={8}
-          />,
-        )}
       </div>
       {confirmDialog}
     </Modal>
@@ -3434,91 +3733,121 @@ function ClaudeModelsModal({
     }
   }, [account.id, baseUpdatedAt, models, onSaved, saving, showToast, syncing, t]);
 
+  const planBadge = claudePlanBadge(account.plan_type || "claude");
+
   return (
     <Modal
       show
       onClose={() => { if (!saving && !syncing) onClose(); }}
-      title={t("claude.modelsWhitelistTitle")}
-      contentClassName="sm:max-w-[620px]"
+      title={
+        <div className="flex items-center gap-3">
+          <span className="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border/80 bg-card shadow-2xs">
+            <ChannelLogo channel="claude" size={22} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-base font-semibold tracking-tight text-foreground">
+                {t("claude.modelsWhitelistTitle")}
+              </span>
+              <span className="inline-flex items-center rounded-md border border-border/80 bg-muted/60 px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground">
+                ID {account.id}
+              </span>
+              <span className={planBadge.cls}>{planBadge.label}</span>
+            </div>
+            <p className="mt-0.5 truncate text-xs font-normal text-muted-foreground">
+              {account.email || account.name || `#${account.id}`}
+            </p>
+          </div>
+        </div>
+      }
+      contentClassName="sm:max-w-[660px]"
+      bodyClassName="bg-muted/15 p-5 sm:p-6"
       footer={
-        <div className="flex w-full justify-end gap-2">
-          <Button type="button" variant="ghost" onClick={onClose} disabled={saving || syncing}>{t("common.cancel")}</Button>
-          <Button type="button" onClick={() => void save()} disabled={saving || syncing}>
-            {saving ? t("common.saving") : models.length === 0 ? t("claude.modelsWhitelistClearSave") : t("common.save")}
-          </Button>
+        <div className="flex w-full items-center justify-between gap-3">
+          <span className="min-w-0 truncate text-xs text-muted-foreground">
+            {models.length === 0 ? t("claude.modelsWhitelistAll") : t("claude.modelsWhitelistCount", { count: models.length })}
+          </span>
+          <div className="flex shrink-0 items-center gap-2">
+            <Button type="button" variant="outline" onClick={onClose} disabled={saving || syncing}>{t("common.cancel")}</Button>
+            <Button type="button" onClick={() => void save()} disabled={saving || syncing}>
+              {saving ? <Loader2 className="size-3.5 animate-spin" /> : null}
+              {saving ? t("common.saving") : models.length === 0 ? t("claude.modelsWhitelistClearSave") : t("common.save")}
+            </Button>
+          </div>
         </div>
       }
     >
       <div className="space-y-4">
-        <div className="rounded-lg border border-orange-200/70 bg-orange-50/50 p-3 text-xs dark:border-orange-900/60 dark:bg-orange-950/20">
-          <div className="font-semibold text-foreground">{account.email || account.name || `#${account.id}`}</div>
-          <p className="mt-1 leading-relaxed text-muted-foreground">{t("claude.modelsWhitelistDescription")}</p>
-          <p className="mt-1 font-mono text-[10px] text-muted-foreground/70">{t("claude.modelsWhitelistVersionHint")}</p>
+        <div className="rounded-xl border border-orange-200/70 bg-orange-50/50 p-3.5 text-xs dark:border-orange-900/60 dark:bg-orange-950/20">
+          <p className="leading-relaxed text-muted-foreground">{t("claude.modelsWhitelistDescription")}</p>
+          <p className="mt-1 font-mono text-[11px] text-muted-foreground/80">{t("claude.modelsWhitelistVersionHint")}</p>
         </div>
 
         {conflict ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-200">
             <span className="break-words">{conflict}</span>
             <Button type="button" variant="outline" size="sm" onClick={() => void reloadLatest()} disabled={saving || syncing}>{t("claude.modelsWhitelistReload")}</Button>
           </div>
         ) : null}
 
-        <div className="flex flex-wrap gap-2">
-          <Input
-            className="min-w-[220px] flex-1"
-            value={input}
-            onChange={(event) => setInput(event.target.value)}
-            onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addModels(); } }}
-            placeholder={t("claude.modelsWhitelistPlaceholder")}
-            disabled={saving || syncing}
-          />
-          <Button type="button" variant="outline" onClick={addModels} disabled={!input.trim() || saving || syncing}>
-            <Plus className="size-3.5" />
-            {t("claude.modelsWhitelistAdd")}
-          </Button>
-          <Button type="button" variant="outline" onClick={() => void syncUpstream()} disabled={saving || syncing}>
-            <RefreshCw className={cn("size-3.5", syncing && "animate-spin")} />
-            {syncing ? t("claude.modelsWhitelistSyncing") : t("claude.modelsWhitelistSync")}
-          </Button>
-        </div>
-        {inputError ? <p className="break-words text-xs text-rose-600 dark:text-rose-300">{inputError}</p> : null}
-
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-            <span>{models.length === 0 ? t("claude.modelsWhitelistAll") : t("claude.modelsWhitelistCount", { count: models.length })}</span>
-            {models.length > 0 ? <button type="button" className="hover:text-foreground" onClick={() => setModels([])} disabled={saving || syncing}>{t("claude.modelsWhitelistClear")}</button> : null}
+        <section className="space-y-3.5 rounded-xl border border-border/75 bg-card p-4 shadow-2xs">
+          <div className="flex flex-wrap gap-2">
+            <Input
+              className="min-w-[200px] flex-1"
+              value={input}
+              onChange={(event) => setInput(event.target.value)}
+              onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addModels(); } }}
+              placeholder={t("claude.modelsWhitelistPlaceholder")}
+              disabled={saving || syncing}
+            />
+            <Button type="button" variant="outline" onClick={addModels} disabled={!input.trim() || saving || syncing}>
+              <Plus className="size-3.5" />
+              {t("claude.modelsWhitelistAdd")}
+            </Button>
+            <Button type="button" variant="outline" onClick={() => void syncUpstream()} disabled={saving || syncing}>
+              <RefreshCw className={cn("size-3.5", syncing && "animate-spin")} />
+              {syncing ? t("claude.modelsWhitelistSyncing") : t("claude.modelsWhitelistSync")}
+            </Button>
           </div>
-          {models.length > 0 ? (
-            <div className="flex max-h-52 flex-wrap gap-1.5 overflow-y-auto rounded-lg border border-border bg-muted/10 p-2.5">
-              {models.map((model) => {
-                const cd = cooldownByModel.get(model.toLowerCase());
-                return (
-                  <span key={model.toLowerCase()} className="inline-flex items-center gap-1 rounded-md border border-border bg-background py-1 pl-2 pr-1 text-[12px]">
-                    <span className="font-mono text-foreground">{model}</span>
-                    {cd?.credits ? (
-                      <span className="inline-flex items-center rounded bg-amber-500/15 px-1 py-0.5 text-[10px] font-medium text-amber-600 dark:text-amber-400" title={t("claude.modelNeedsCreditsHint")}>
-                        {t("claude.modelNeedsCredits")}
-                      </span>
-                    ) : cd ? (
-                      <span className="inline-flex items-center rounded bg-rose-500/15 px-1 py-0.5 text-[10px] font-medium text-rose-600 dark:text-rose-400" title={cd.reason}>
-                        {t("claude.modelRateLimited")}
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center rounded bg-emerald-500/12 px-1 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
-                        {t("claude.modelAvailable")}
-                      </span>
-                    )}
-                    <button type="button" className="inline-flex size-4 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground" onClick={() => setModels((current) => current.filter((item) => item.toLowerCase() !== model.toLowerCase()))} disabled={saving || syncing} aria-label={t("claude.modelsWhitelistRemove", { model })}>
-                      <X className="size-3" />
-                    </button>
-                  </span>
-                );
-              })}
+          {inputError ? <p className="break-words text-xs text-rose-600 dark:text-rose-300">{inputError}</p> : null}
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+              <span>{models.length === 0 ? t("claude.modelsWhitelistAll") : t("claude.modelsWhitelistCount", { count: models.length })}</span>
+              {models.length > 0 ? <button type="button" className="text-muted-foreground transition-colors hover:text-destructive" onClick={() => setModels([])} disabled={saving || syncing}>{t("claude.modelsWhitelistClear")}</button> : null}
             </div>
-          ) : (
-            <div className="rounded-lg border border-dashed border-border bg-muted/20 px-3 py-3 text-sm text-muted-foreground">{t("claude.modelsWhitelistAllHint")}</div>
-          )}
-        </div>
+            {models.length > 0 ? (
+              <div className="flex max-h-56 flex-wrap gap-1.5 overflow-y-auto rounded-lg border border-border/70 bg-muted/20 p-2.5">
+                {models.map((model) => {
+                  const cd = cooldownByModel.get(model.toLowerCase());
+                  return (
+                    <span key={model.toLowerCase()} className="inline-flex items-center gap-1 rounded-md border border-border/80 bg-background py-1 pl-2 pr-1 text-[12px] shadow-2xs">
+                      <span className="font-mono text-foreground">{model}</span>
+                      {cd?.credits ? (
+                        <span className="inline-flex items-center rounded bg-amber-500/15 px-1 py-0.5 text-[10px] font-medium text-amber-600 dark:text-amber-400" title={t("claude.modelNeedsCreditsHint")}>
+                          {t("claude.modelNeedsCredits")}
+                        </span>
+                      ) : cd ? (
+                        <span className="inline-flex items-center rounded bg-rose-500/15 px-1 py-0.5 text-[10px] font-medium text-rose-600 dark:text-rose-400" title={cd.reason}>
+                          {t("claude.modelRateLimited")}
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center rounded bg-emerald-500/12 px-1 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                          {t("claude.modelAvailable")}
+                        </span>
+                      )}
+                      <button type="button" className="inline-flex size-4 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground" onClick={() => setModels((current) => current.filter((item) => item.toLowerCase() !== model.toLowerCase()))} disabled={saving || syncing} aria-label={t("claude.modelsWhitelistRemove", { model })}>
+                        <X className="size-3" />
+                      </button>
+                    </span>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="rounded-lg border border-dashed border-border/75 bg-muted/20 px-3 py-3 text-xs leading-relaxed text-muted-foreground">{t("claude.modelsWhitelistAllHint")}</div>
+            )}
+          </div>
+        </section>
       </div>
     </Modal>
   );

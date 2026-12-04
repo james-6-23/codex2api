@@ -2,6 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  AlertTriangle,
+  ArrowRight,
+  ArrowRightLeft,
   Check,
   ChevronDown,
   Download,
@@ -10,17 +13,22 @@ import {
   FolderOpen,
   Globe,
   KeyRound,
+  Layers,
   Loader2,
+  Network,
   Pencil,
   Plus,
   Power,
   PowerOff,
   RefreshCw,
   Search,
+  ShieldCheck,
   Sliders,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
   Upload,
+  UserRound,
   X,
   Zap,
 } from "lucide-react";
@@ -117,20 +125,30 @@ const MODE_CARD_OPTIONS: Array<{
   title: string;
   badge: string;
   badgeClassName: string;
+  activeCardClassName: string;
+  activeCheckClassName: string;
   description: string;
 }> = [
   {
     value: "go",
     title: "OpenCode Go",
     badge: "订阅套餐",
-    badgeClassName: "bg-emerald-500/12 text-emerald-700 ring-emerald-500/20 dark:text-emerald-300",
+    badgeClassName:
+      "bg-emerald-500/12 text-emerald-700 ring-emerald-500/25 dark:text-emerald-300",
+    activeCardClassName:
+      "border-emerald-500/60 bg-emerald-500/[0.06] shadow-2xs ring-1 ring-emerald-500/20",
+    activeCheckClassName: "border-emerald-600 bg-emerald-600 text-white",
     description: "支持 5h / 周 / 月三窗口额度自动同步",
   },
   {
     value: "zen",
     title: "OpenCode Zen",
     badge: "按量付费",
-    badgeClassName: "bg-sky-500/12 text-sky-700 ring-sky-500/20 dark:text-sky-300",
+    badgeClassName:
+      "bg-sky-500/12 text-sky-700 ring-sky-500/25 dark:text-sky-300",
+    activeCardClassName:
+      "border-sky-500/60 bg-sky-500/[0.06] shadow-2xs ring-1 ring-sky-500/20",
+    activeCheckClassName: "border-sky-600 bg-sky-600 text-white",
     description: "按量计费网关，无需额度窗口同步",
   },
 ];
@@ -157,36 +175,38 @@ function OpenCodeModeCards({
             disabled={disabled}
             onClick={() => onChange(option.value)}
             className={cn(
-              "group relative flex flex-col items-start gap-1 rounded-xl border px-3.5 py-2.5 text-left transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-60",
+              "group relative flex h-full flex-col items-start gap-2 rounded-xl border px-3 py-3 text-left transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-60",
               active
-                ? "border-primary/70 bg-primary/[0.045] shadow-2xs ring-1 ring-primary/15"
+                ? option.activeCardClassName
                 : "border-border/80 bg-background hover:border-border hover:bg-muted/30",
             )}
           >
             <div className="flex w-full items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-2">
-                <span className="text-xs font-semibold text-foreground">{option.title}</span>
-                <span
-                  className={cn(
-                    "inline-flex shrink-0 items-center rounded-md px-1.5 py-0.5 text-[10px] font-medium ring-1 ring-inset",
-                    option.badgeClassName,
-                  )}
-                >
-                  {option.badge}
-                </span>
-              </div>
+              <span className="truncate text-xs font-semibold tracking-tight text-foreground">
+                {option.title}
+              </span>
               <span
                 className={cn(
                   "flex size-4 shrink-0 items-center justify-center rounded-full border transition-colors",
                   active
-                    ? "border-primary bg-primary text-primary-foreground"
-                    : "border-muted-foreground/30 bg-background group-hover:border-muted-foreground/50",
+                    ? option.activeCheckClassName
+                    : "border-muted-foreground/35 bg-background group-hover:border-muted-foreground/60",
                 )}
               >
                 {active ? <Check className="size-2.5 stroke-[3]" /> : null}
               </span>
             </div>
-            <p className="text-[11px] leading-snug text-muted-foreground">{option.description}</p>
+            <span
+              className={cn(
+                "inline-flex shrink-0 items-center rounded-md px-1.5 py-0.5 text-[10px] font-medium ring-1 ring-inset",
+                option.badgeClassName,
+              )}
+            >
+              {option.badge}
+            </span>
+            <p className="text-[11px] leading-relaxed text-muted-foreground">
+              {option.description}
+            </p>
           </button>
         );
       })}
@@ -328,13 +348,26 @@ function ProtocolRulesEditor({
   onChange: (next: OpenCodeProtocolRule[]) => void;
 }) {
   const defaults = mode === "zen" ? DEFAULT_ZEN_RULES : DEFAULT_GO_RULES;
+  const protocolBadgeTone = (protocol: OpenCodeNativeProtocol) => {
+    if (protocol === "responses") {
+      return "border-violet-500/25 bg-violet-500/10 text-violet-700 dark:text-violet-300";
+    }
+    if (protocol === "anthropic") {
+      return "border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300";
+    }
+    return "border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300";
+  };
+
   return (
-    <div className="space-y-2.5 rounded-xl border border-border/80 bg-muted/20 p-3.5">
+    <div className="space-y-3">
       <div className="space-y-1.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <span className="text-xs font-semibold text-foreground">协议路由规则</span>
-            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+            <span className="flex size-6 items-center justify-center rounded-md bg-primary/10 text-primary">
+              <Network className="size-3.5" />
+            </span>
+            <span className="text-sm font-semibold text-foreground">协议分流引擎</span>
+            <code className="rounded-md border border-border/70 bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
               protocol_rules
             </code>
           </div>
@@ -342,8 +375,7 @@ function ProtocolRulesEditor({
             <Button
               type="button"
               variant="outline"
-              size="sm"
-              className="h-7 px-2.5 text-[11px]"
+              size="xs"
               onClick={() => onChange(defaults.map((r) => ({ ...r })))}
             >
               载入 {mode === "zen" ? "Zen" : "Go"} 默认
@@ -352,8 +384,8 @@ function ProtocolRulesEditor({
               <Button
                 type="button"
                 variant="ghost"
-                size="sm"
-                className="h-7 px-2 text-[11px] text-muted-foreground hover:text-foreground"
+                size="xs"
+                className="text-muted-foreground hover:text-foreground"
                 onClick={() => onChange([])}
               >
                 恢复内置
@@ -362,39 +394,41 @@ function ProtocolRulesEditor({
             <Button
               type="button"
               variant="outline"
-              size="sm"
-              className="h-7 px-2.5 text-[11px]"
+              size="xs"
               onClick={() => onChange([...rules, { pattern: "", protocol: "chat_completions" }])}
             >
-              <Plus className="mr-1 size-3" /> 添加规则
+              <Plus className="size-3" /> 添加规则
             </Button>
           </div>
         </div>
         <p className="text-[11px] leading-relaxed text-muted-foreground">
-          留空时使用 {mode === "zen" ? "Zen" : "Go"} 内置规则；按顺序首条命中，支持精确名或末尾{" "}
-          <code className="rounded bg-muted px-1 font-mono text-[10px]">*</code>，未命中回落 Chat Completions。
+          留空时自动执行 {mode === "zen" ? "Zen" : "Go"} 内置分流；自上而下首条命中，支持精确名或末尾{" "}
+          <code className="rounded bg-muted px-1 font-mono text-[10px]">*</code>。
         </p>
       </div>
 
       {rules.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-border/80 bg-background/60 p-2.5">
-          <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-            当前生效内置规则
+        <div className="space-y-2 rounded-xl border border-dashed border-border/80 bg-muted/20 p-3">
+          <div className="flex items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+            <span>内置分流管线（按序匹配）</span>
+            <span className="font-mono normal-case">{defaults.length} 条预设</span>
           </div>
           <div className="flex flex-wrap gap-1.5">
             {defaults.map((r) => (
               <span
                 key={`${r.pattern}-${r.protocol}`}
-                className="inline-flex items-center gap-1 rounded-md border border-border/70 bg-background px-2 py-0.5 font-mono text-[11px] shadow-2xs"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-border/75 bg-background px-2.5 py-1 font-mono text-[11px] shadow-2xs"
               >
-                <span className="text-foreground/90">{r.pattern}</span>
-                <span className="text-muted-foreground/70">→</span>
-                <span className="text-primary">{r.protocol}</span>
+                <span className="font-medium text-foreground">{r.pattern}</span>
+                <ArrowRight className="size-3 text-muted-foreground/70" />
+                <span className={cn("rounded px-1.5 py-0.5 text-[10px] font-semibold border", protocolBadgeTone(r.protocol))}>
+                  {r.protocol}
+                </span>
               </span>
             ))}
-            <span className="inline-flex items-center gap-1 rounded-md border border-dashed border-border/70 bg-muted/40 px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
-              <span>其余</span>
-              <span>→</span>
+            <span className="inline-flex items-center gap-1.5 rounded-lg border border-dashed border-border/80 bg-muted/40 px-2.5 py-1 font-mono text-[11px] text-muted-foreground">
+              <span>兜底 *</span>
+              <ArrowRight className="size-3 opacity-60" />
               <span>chat_completions</span>
             </span>
           </div>
@@ -402,8 +436,11 @@ function ProtocolRulesEditor({
       ) : (
         <div className="space-y-2">
           {rules.map((rule, idx) => (
-            <div key={idx} className="flex items-center gap-2">
-              <span className="w-5 shrink-0 text-center font-mono text-[11px] text-muted-foreground/70">
+            <div
+              key={idx}
+              className="flex flex-wrap items-center gap-2 rounded-xl border border-border/75 bg-muted/20 p-2 sm:flex-nowrap"
+            >
+              <span className="flex size-6 shrink-0 items-center justify-center rounded-md border border-border/70 bg-background font-mono text-[11px] font-semibold text-muted-foreground">
                 {idx + 1}
               </span>
               <Input
@@ -414,8 +451,9 @@ function ProtocolRulesEditor({
                   onChange(next);
                 }}
                 placeholder="例如 grok-* / claude-* / *"
-                className="h-8 min-w-0 flex-1 font-mono text-xs"
+                className="h-8 min-w-[140px] flex-1 bg-background font-mono text-xs"
               />
+              <ArrowRight className="hidden size-3.5 shrink-0 text-muted-foreground/70 sm:block" />
               <Select
                 value={rule.protocol}
                 onValueChange={(value) => {
@@ -430,8 +468,8 @@ function ProtocolRulesEditor({
               <Button
                 type="button"
                 variant="ghost"
-                size="icon"
-                className="size-8 shrink-0 text-muted-foreground hover:text-destructive"
+                size="icon-sm"
+                className="size-8 shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                 aria-label="删除规则"
                 onClick={() => onChange(rules.filter((_, i) => i !== idx))}
               >
@@ -439,6 +477,13 @@ function ProtocolRulesEditor({
               </Button>
             </div>
           ))}
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-dashed border-border/75 bg-muted/15 px-3 py-1.5 font-mono text-[11px] text-muted-foreground">
+            <span>Fallback（未命中上述规则）</span>
+            <span className="inline-flex items-center gap-1">
+              <ArrowRight className="size-3" />
+              chat_completions
+            </span>
+          </div>
         </div>
       )}
     </div>
@@ -602,6 +647,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
   const importFileRef = useRef<HTMLInputElement | null>(null);
 
   const [editingAccount, setEditingAccount] = useState<AccountRow | null>(null);
+  const [editAdvancedTab, setEditAdvancedTab] = useState<"mapping" | "headers">("mapping");
   const editDetailRequest = useRef<AbortController | null>(null);
   const [editLoading, setEditLoading] = useState(false);
   const [editSaving, setEditSaving] = useState(false);
@@ -815,6 +861,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
     const controller = new AbortController();
     editDetailRequest.current = controller;
     setEditingAccount(account);
+    setEditAdvancedTab("mapping");
     setEditLoading(true);
     setEditAPIKey("");
     setShowEditAPIKey(false);
@@ -1229,7 +1276,25 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
                     const catalogModels = acc.opencode_catalog_models?.length ?? 0;
                     const customRuleCount = acc.opencode_protocol_rules?.length ?? 0;
                     return (
-                      <TableRow key={acc.id} className={cn("relative", accountStateTableRowClass(acc))}>
+                      <TableRow
+                        key={acc.id}
+                        onClick={(event) => {
+                          if (
+                            event.target instanceof Element &&
+                            event.target.closest(
+                              'button, a, input, label, [role="menuitem"], [role="menu"]',
+                            )
+                          ) {
+                            return;
+                          }
+                          setDetailAccount(acc);
+                        }}
+                        className={cn(
+                          "relative cursor-pointer transition-colors",
+                          detailAccount?.id === acc.id && "bg-primary/[0.05]",
+                          accountStateTableRowClass(acc),
+                        )}
+                      >
                         <TableCell>
                           <input
                             type="checkbox"
@@ -1700,185 +1765,377 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
         )}
       </Modal>
 
-      {/* 编辑弹窗 */}
+      {/* 编辑弹窗：OpenCode 专属双栏网关路由工作台 */}
       <Modal
         show={Boolean(editingAccount)}
         onClose={() => {
           if (!editSaving) closeEditModal();
         }}
         title={
-          <span className="inline-flex items-center gap-2.5">
-            <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg border border-border/80 bg-muted/50 shadow-2xs">
-              <ChannelLogo channel="opencode" size={16} />
-            </span>
-            <span className="truncate">
-              {editingAccount ? `编辑 OpenCode 账号：${accountLabel(editingAccount)}` : "编辑账号"}
-            </span>
-          </span>
+          editingAccount ? (
+            <div className="flex items-center gap-3">
+              <span
+                className={cn(
+                  "flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-xl border shadow-2xs",
+                  editMode === "zen"
+                    ? "border-sky-500/30 bg-sky-500/10"
+                    : "border-emerald-500/30 bg-emerald-500/10",
+                )}
+              >
+                <ChannelLogo channel="opencode" size={20} />
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-base font-semibold tracking-tight text-foreground">
+                    OpenCode 网关配置工作台
+                  </span>
+                  <span className="inline-flex items-center rounded-md border border-border/80 bg-muted/60 px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground">
+                    ID {editingAccount.id}
+                  </span>
+                  <span
+                    className={cn(
+                      "inline-flex items-center rounded-md px-1.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset",
+                      editMode === "zen"
+                        ? "bg-sky-500/12 text-sky-700 ring-sky-500/25 dark:text-sky-300"
+                        : "bg-emerald-500/12 text-emerald-700 ring-emerald-500/25 dark:text-emerald-300",
+                    )}
+                  >
+                    {editMode === "zen" ? "Zen · 按量网关" : "Go · 订阅网关"}
+                  </span>
+                </div>
+                <p className="mt-0.5 truncate text-xs font-normal text-muted-foreground">
+                  {accountLabel(editingAccount)}
+                </p>
+              </div>
+            </div>
+          ) : (
+            "编辑账号"
+          )
         }
-        contentClassName="sm:max-w-[680px]"
-        bodyClassName="space-y-4 py-4"
+        contentClassName="sm:max-w-[980px]"
+        bodyClassName="flex flex-col overflow-hidden p-0 sm:p-0"
         footer={
           !editLoading ? (
-            <div className="flex w-full justify-end gap-2">
-              <Button variant="outline" size="sm" disabled={editSaving} onClick={closeEditModal}>
-                取消
-              </Button>
-              <Button size="sm" disabled={editSaving || editModels?.length === 0} onClick={() => void handleSaveEdit()}>
-                {editSaving ? <Loader2 className="mr-1.5 size-3.5 animate-spin" /> : null}
-                保存修改
-              </Button>
+            <div className="flex w-full items-center justify-between gap-3">
+              <div className="min-w-0 text-xs">
+                {editHeaderError ? (
+                  <span className="inline-flex items-center gap-1.5 font-medium text-destructive">
+                    <AlertTriangle className="size-3.5 shrink-0" />
+                    <span className="truncate">{editHeaderError}</span>
+                  </span>
+                ) : editModels?.length === 0 ? (
+                  <span className="inline-flex items-center gap-1.5 font-medium text-destructive">
+                    <AlertTriangle className="size-3.5 shrink-0" />
+                    <span className="truncate">请至少选择 1 个可用模型或切换为「使用全部模型」</span>
+                  </span>
+                ) : (
+                  <span className="hidden truncate text-muted-foreground sm:inline">
+                    左侧控制网关连接与访问边界，右侧实时编排模型目录与协议分流
+                  </span>
+                )}
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <Button variant="outline" disabled={editSaving} onClick={closeEditModal}>
+                  取消
+                </Button>
+                <Button
+                  disabled={editSaving || Boolean(editHeaderError) || editModels?.length === 0}
+                  onClick={() => void handleSaveEdit()}
+                >
+                  {editSaving ? <Loader2 className="size-3.5 animate-spin" /> : null}
+                  保存修改
+                </Button>
+              </div>
             </div>
           ) : undefined
         }
       >
         {editLoading ? (
-          <div className="flex items-center justify-center py-12 text-sm text-muted-foreground">
-            <Loader2 className="mr-2 size-4 animate-spin" /> 正在加载配置…
+          <div className="flex min-h-56 items-center justify-center gap-2 p-6 text-sm text-muted-foreground">
+            <Loader2 className="size-4 animate-spin" /> 正在加载 OpenCode 网关配置…
           </div>
         ) : (
-          <div className="space-y-4">
-            <section className="space-y-3.5 rounded-xl border border-border/75 bg-card p-4 shadow-2xs">
-              <div>
-                <FieldLabel>接入模式</FieldLabel>
-                <OpenCodeModeCards value={editMode} onChange={setEditMode} disabled={editSaving} />
-              </div>
-
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <FieldLabel>名称</FieldLabel>
-                  <Input value={editName} onChange={(e) => setEditName(e.target.value)} className="h-9 text-xs" />
-                </div>
-                <div>
-                  <FieldLabel optional>备注邮箱</FieldLabel>
-                  <Input value={editEmail} onChange={(e) => setEditEmail(e.target.value)} className="h-9 text-xs" />
-                </div>
-              </div>
-
-              <div>
-                <FieldLabel optional hint="留空保持当前 Key 不变">
-                  更换 API Key
-                </FieldLabel>
-                <div className="relative">
-                  <Input
-                    type={showEditAPIKey ? "text" : "password"}
-                    value={editAPIKey}
-                    onChange={(e) => setEditAPIKey(e.target.value)}
-                    placeholder="留空不修改"
-                    autoComplete="off"
-                    className="h-9 pr-9 font-mono text-xs"
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            {/* 顶部实时请求路由链路条 */}
+            <div
+              className={cn(
+                "shrink-0 border-b border-border/70 px-5 py-2.5 sm:px-6",
+                editMode === "zen"
+                  ? "bg-gradient-to-r from-sky-500/[0.07] via-muted/25 to-background"
+                  : "bg-gradient-to-r from-emerald-500/[0.07] via-muted/25 to-background",
+              )}
+            >
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span className="inline-flex items-center gap-1.5 rounded-lg border border-border/80 bg-background px-2.5 py-1 font-medium text-foreground shadow-2xs">
+                  <span
+                    className={cn(
+                      "size-1.5 rounded-full",
+                      editMode === "zen" ? "bg-sky-500" : "bg-emerald-500",
+                    )}
                   />
-                  <button
-                    type="button"
-                    tabIndex={-1}
-                    onClick={() => setShowEditAPIKey((prev) => !prev)}
-                    aria-label={showEditAPIKey ? "隐藏 API Key" : "显示 API Key"}
-                    className="absolute inset-y-0 right-0 flex w-9 items-center justify-center text-muted-foreground transition-colors hover:text-foreground"
-                  >
-                    {showEditAPIKey ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
-                  </button>
-                </div>
+                  <span>{editMode === "zen" ? "Zen 按量" : "Go 订阅"}</span>
+                </span>
+                <ArrowRight className="size-3 text-muted-foreground/70" />
+                <span className="inline-flex items-center gap-1.5 rounded-lg border border-border/80 bg-background px-2.5 py-1 font-mono text-foreground shadow-2xs">
+                  <Sparkles className="size-3 text-primary" />
+                  <span>
+                    {editModels === null
+                      ? "全部模型"
+                      : editModels.length === 0
+                        ? "未选模型"
+                        : `白名单 ${editModels.length}`}
+                  </span>
+                </span>
+                <ArrowRight className="size-3 text-muted-foreground/70" />
+                <span className="inline-flex items-center gap-1.5 rounded-lg border border-border/80 bg-background px-2.5 py-1 font-mono text-foreground shadow-2xs">
+                  <Network className="size-3 text-primary" />
+                  <span>
+                    {editProtocolRules.length > 0
+                      ? `自定义 ${editProtocolRules.length} 条分流`
+                      : `内置 ${editMode === "zen" ? "Zen" : "Go"} 分流`}
+                  </span>
+                </span>
+                <ArrowRight className="size-3 text-muted-foreground/70" />
+                <span className="inline-flex items-center gap-1.5 rounded-lg border border-border/80 bg-background px-2.5 py-1 text-foreground shadow-2xs">
+                  <Globe className="size-3 text-muted-foreground" />
+                  <span className="max-w-[160px] truncate font-mono">
+                    {editProxyURL.trim() ? "经代理出口" : "直连上游"}
+                  </span>
+                </span>
+                <span className="ml-auto hidden items-center gap-1.5 rounded-lg border border-border/70 bg-muted/40 px-2.5 py-1 text-muted-foreground lg:inline-flex">
+                  <ShieldCheck className="size-3 text-primary" />
+                  <span>
+                    {editAllowedKeyIDs.length > 0
+                      ? `限定 ${editAllowedKeyIDs.length} 个 API Key`
+                      : "全部 API Key 可用"}
+                  </span>
+                </span>
               </div>
-            </section>
+            </div>
 
-            <section className="space-y-3.5 rounded-xl border border-border/75 bg-card p-4 shadow-2xs">
-              <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
-                <Globe className="size-3.5 text-muted-foreground" />
-                <span>端点与代理</span>
+            {/* 非对称双栏工作台：左栏连接与边界（360px），右栏模型与路由引擎（自适应） */}
+            <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-border/70 overflow-y-auto lg:grid-cols-[360px_minmax(0,1fr)] lg:divide-x lg:divide-y-0 lg:overflow-hidden">
+              {/* 左栏：网关身份、双端点与访问边界 */}
+              <div className="space-y-4 bg-muted/15 p-5 lg:min-h-0 lg:overflow-y-auto">
+                <section className="space-y-3 rounded-xl border border-border/75 bg-card p-3.5 shadow-2xs">
+                  <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    <UserRound className="size-3.5 text-primary" />
+                    <span>网关模式与身份</span>
+                  </div>
+                  <OpenCodeModeCards value={editMode} onChange={setEditMode} disabled={editSaving} />
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-1">
+                    <div>
+                      <FieldLabel>名称</FieldLabel>
+                      <Input value={editName} onChange={(e) => setEditName(e.target.value)} className="h-9 text-xs" />
+                    </div>
+                    <div>
+                      <FieldLabel optional>备注邮箱</FieldLabel>
+                      <Input value={editEmail} onChange={(e) => setEditEmail(e.target.value)} className="h-9 text-xs" />
+                    </div>
+                  </div>
+                  <div className="border-t border-border/50 pt-2.5">
+                    <FieldLabel optional hint="留空保持不变">
+                      更换 API Key
+                    </FieldLabel>
+                    <div className="relative">
+                      <Input
+                        type={showEditAPIKey ? "text" : "password"}
+                        value={editAPIKey}
+                        onChange={(e) => setEditAPIKey(e.target.value)}
+                        placeholder="留空不修改"
+                        autoComplete="off"
+                        className="h-9 pr-9 font-mono text-xs"
+                      />
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        onClick={() => setShowEditAPIKey((prev) => !prev)}
+                        aria-label={showEditAPIKey ? "隐藏 API Key" : "显示 API Key"}
+                        className="absolute inset-y-0 right-0 flex w-9 items-center justify-center text-muted-foreground transition-colors hover:text-foreground"
+                      >
+                        {showEditAPIKey ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                      </button>
+                    </div>
+                  </div>
+                </section>
+
+                <section className="space-y-3 rounded-xl border border-border/75 bg-card p-3.5 shadow-2xs">
+                  <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    <Globe className="size-3.5 text-primary" />
+                    <span>双协议端点与代理</span>
+                  </div>
+                  <div className="space-y-2.5">
+                    <div>
+                      <FieldLabel optional hint="OpenAI / Responses">
+                        Base URL
+                      </FieldLabel>
+                      <Input
+                        value={editBaseURL}
+                        onChange={(e) => setEditBaseURL(e.target.value)}
+                        placeholder={editMode === "zen" ? DEFAULT_ZEN_BASE_URL : DEFAULT_GO_BASE_URL}
+                        className="h-9 font-mono text-xs"
+                      />
+                    </div>
+                    <div>
+                      <FieldLabel optional hint="Anthropic Messages">
+                        Anthropic Base URL
+                      </FieldLabel>
+                      <Input
+                        value={editAnthropicBaseURL}
+                        onChange={(e) => setEditAnthropicBaseURL(e.target.value)}
+                        placeholder={editMode === "zen" ? DEFAULT_ZEN_ANTHROPIC_URL : DEFAULT_GO_ANTHROPIC_URL}
+                        className="h-9 font-mono text-xs"
+                      />
+                    </div>
+                  </div>
+                  <div className="border-t border-border/50 pt-2.5">
+                    <ProxyField value={editProxyURL} onChange={setEditProxyURL} proxies={proxies} label="" />
+                  </div>
+                </section>
+
+                <section className="space-y-3 rounded-xl border border-border/75 bg-card p-3.5 shadow-2xs">
+                  <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    <FolderOpen className="size-3.5 text-primary" />
+                    <span>分组与访问边界</span>
+                  </div>
+                  <div className="space-y-2.5">
+                    <div>
+                      <FieldLabel>所属分组</FieldLabel>
+                      <AccountGroupMultiSelect
+                        groups={openCodeGroups}
+                        value={editGroupIDs}
+                        onChange={setEditGroupIDs}
+                        placeholder="选择分组"
+                        emptyLabel="暂无 OpenCode 分组"
+                        selectedLabel={`已选 ${editGroupIDs.length} 个分组`}
+                      />
+                    </div>
+                    <div>
+                      <FieldLabel optional hint="留空不限">
+                        限定 API Keys
+                      </FieldLabel>
+                      <APIKeyMultiSelect
+                        options={apiKeys}
+                        value={editAllowedKeyIDs}
+                        disabled={false}
+                        onChange={setEditAllowedKeyIDs}
+                        allLabel="全部 API Key"
+                        selectedLabel={`已选 ${editAllowedKeyIDs.length} 个 Key`}
+                        placeholder="选择允许使用的 API Key"
+                        emptyLabel="暂无 API Key"
+                        emptyHint="可先在 API Keys 页面创建"
+                      />
+                    </div>
+                  </div>
+                </section>
               </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <FieldLabel optional hint="留空使用官方默认">
-                    Base URL
-                  </FieldLabel>
-                  <Input
-                    value={editBaseURL}
-                    onChange={(e) => setEditBaseURL(e.target.value)}
-                    placeholder={editMode === "zen" ? DEFAULT_ZEN_BASE_URL : DEFAULT_GO_BASE_URL}
-                    className="h-9 font-mono text-xs"
+
+              {/* 右栏：模型目录、协议分流引擎与高级覆盖 */}
+              <div className="space-y-4 p-5 lg:min-h-0 lg:overflow-y-auto">
+                <section className="space-y-3 rounded-xl border border-border/75 bg-card p-4 shadow-2xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                      <span className="flex size-6 items-center justify-center rounded-md bg-primary/10 text-primary">
+                        <Sparkles className="size-3.5" />
+                      </span>
+                      <span>上游模型目录与白名单</span>
+                    </div>
+                    <span className="rounded-md bg-muted px-2 py-0.5 font-mono text-[11px] font-medium text-muted-foreground">
+                      {editModels === null ? "全部放行" : `${editModels.length} 个已选`}
+                    </span>
+                  </div>
+                  <OpenCodeModelPicker
+                    account={editingAccount}
+                    mode={editMode}
+                    apiKey={editAPIKey}
+                    baseURL={editBaseURL}
+                    proxyURL={editProxyURL}
+                    headersText={editCustomHeadersText}
+                    disabled={editSaving}
+                    value={editModels}
+                    onChange={setEditModels}
                   />
-                </div>
-                <div>
-                  <FieldLabel optional>Anthropic Base URL</FieldLabel>
-                  <Input
-                    value={editAnthropicBaseURL}
-                    onChange={(e) => setEditAnthropicBaseURL(e.target.value)}
-                    placeholder={editMode === "zen" ? DEFAULT_ZEN_ANTHROPIC_URL : DEFAULT_GO_ANTHROPIC_URL}
-                    className="h-9 font-mono text-xs"
+                </section>
+
+                <section className="rounded-xl border border-border/75 bg-card p-4 shadow-2xs">
+                  <ProtocolRulesEditor
+                    mode={editMode}
+                    rules={editProtocolRules}
+                    onChange={setEditProtocolRules}
                   />
-                </div>
-              </div>
-              <ProxyField value={editProxyURL} onChange={setEditProxyURL} proxies={proxies} label="" />
-            </section>
+                </section>
 
-            <section className="space-y-3.5 rounded-xl border border-border/75 bg-card p-4 shadow-2xs">
-              <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
-                <SlidersHorizontal className="size-3.5 text-muted-foreground" />
-                <span>模型、路由与请求头</span>
-              </div>
+                <section className="space-y-3 rounded-xl border border-border/75 bg-card p-4 shadow-2xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                      <span className="flex size-6 items-center justify-center rounded-md bg-primary/10 text-primary">
+                        <ArrowRightLeft className="size-3.5" />
+                      </span>
+                      <span>高级覆盖（映射 & 请求头）</span>
+                    </div>
+                    <div className="inline-flex rounded-lg border border-border/70 bg-muted/45 p-0.5 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => setEditAdvancedTab("mapping")}
+                        className={cn(
+                          "rounded-md px-2.5 py-1 font-medium transition-all",
+                          editAdvancedTab === "mapping"
+                            ? "bg-background font-semibold text-foreground shadow-2xs ring-1 ring-border/60"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        模型映射
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditAdvancedTab("headers")}
+                        className={cn(
+                          "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition-all",
+                          editAdvancedTab === "headers"
+                            ? "bg-background font-semibold text-foreground shadow-2xs ring-1 ring-border/60"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        <span>自定义请求头</span>
+                        {editHeaderError ? (
+                          <span className="size-1.5 rounded-full bg-destructive" />
+                        ) : null}
+                      </button>
+                    </div>
+                  </div>
 
-              <OpenCodeModelPicker account={editingAccount} mode={editMode} apiKey={editAPIKey}
-                baseURL={editBaseURL} proxyURL={editProxyURL} headersText={editCustomHeadersText}
-                disabled={editSaving} value={editModels} onChange={setEditModels} />
-
-              <div>
-                <FieldLabel optional hint="JSON 对象">
-                  账号级模型映射
-                </FieldLabel>
-                <Input
-                  value={editModelMapping}
-                  onChange={(e) => setEditModelMapping(e.target.value)}
-                  placeholder='{"gpt-4o": "glm-5.3"}'
-                  className="h-9 font-mono text-xs"
-                />
+                  {editAdvancedTab === "mapping" ? (
+                    <div className="space-y-1.5">
+                      <FieldLabel optional hint="JSON 对象，将客户端模型名改写为上游模型名">
+                        账号级模型映射
+                      </FieldLabel>
+                      <Input
+                        value={editModelMapping}
+                        onChange={(e) => setEditModelMapping(e.target.value)}
+                        placeholder='{"gpt-4o": "glm-5.3", "claude-sonnet-4-5": "kimi-k2.5"}'
+                        className="h-9 font-mono text-xs"
+                      />
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      <FieldLabel optional hint="JSON 对象，随上游出站请求附加">
+                        自定义请求头
+                      </FieldLabel>
+                      <textarea
+                        value={editCustomHeadersText}
+                        onChange={(e) => setEditCustomHeadersText(e.target.value)}
+                        aria-invalid={Boolean(editHeaderError)}
+                        className="flex min-h-[88px] w-full resize-y rounded-lg border border-input bg-background px-3 py-2 font-mono text-xs leading-relaxed shadow-2xs transition-colors focus-visible:border-ring focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30"
+                        placeholder='{"User-Agent": "opencode/1.19.6"}'
+                      />
+                      {editHeaderError ? (
+                        <p className="text-[11px] text-destructive">{editHeaderError}</p>
+                      ) : null}
+                    </div>
+                  )}
+                </section>
               </div>
-
-              <ProtocolRulesEditor mode={editMode} rules={editProtocolRules} onChange={setEditProtocolRules} />
-
-              <div>
-                <FieldLabel optional hint="JSON 对象">
-                  自定义请求头
-                </FieldLabel>
-                <textarea
-                  value={editCustomHeadersText}
-                  onChange={(e) => setEditCustomHeadersText(e.target.value)}
-                  aria-invalid={Boolean(editHeaderError)}
-                  className="flex min-h-[76px] w-full resize-y rounded-lg border border-input bg-background px-3 py-2 font-mono text-xs leading-relaxed shadow-2xs transition-colors focus-visible:border-ring focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30"
-                  placeholder='{"User-Agent": "opencode/1.19.6"}'
-                />
-                {editHeaderError ? <p className="mt-1 text-[11px] text-destructive">{editHeaderError}</p> : null}
-              </div>
-            </section>
-
-            <section className="grid grid-cols-1 gap-3 rounded-xl border border-border/75 bg-card p-4 shadow-2xs sm:grid-cols-2">
-              <div>
-                <FieldLabel>所属分组</FieldLabel>
-                <AccountGroupMultiSelect
-                  groups={openCodeGroups}
-                  value={editGroupIDs}
-                  onChange={setEditGroupIDs}
-                  placeholder="选择分组"
-                  emptyLabel="暂无 OpenCode 分组"
-                  selectedLabel={`已选 ${editGroupIDs.length} 个分组`}
-                />
-              </div>
-              <div>
-                <FieldLabel optional hint="留空不限">
-                  限定 API Keys
-                </FieldLabel>
-                <APIKeyMultiSelect
-                  options={apiKeys}
-                  value={editAllowedKeyIDs}
-                  disabled={false}
-                  onChange={setEditAllowedKeyIDs}
-                  allLabel="全部 API Key"
-                  selectedLabel={`已选 ${editAllowedKeyIDs.length} 个 Key`}
-                  placeholder="选择允许使用的 API Key"
-                  emptyLabel="暂无 API Key"
-                  emptyHint="可先在 API Keys 页面创建"
-                />
-              </div>
-            </section>
+            </div>
           </div>
         )}
       </Modal>
@@ -1894,6 +2151,14 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
       {detailAccount && (() => {
         const liveDetailAccount =
           accounts.find((item) => item.id === detailAccount.id) ?? detailAccount;
+        const detailMode: OpenCodeMode =
+          liveDetailAccount.opencode_mode === "zen" ? "zen" : "go";
+        const detailRules =
+          (liveDetailAccount.opencode_protocol_rules?.length ?? 0) > 0
+            ? liveDetailAccount.opencode_protocol_rules!
+            : detailMode === "zen"
+              ? DEFAULT_ZEN_RULES
+              : DEFAULT_GO_RULES;
         return (
         <AccountDetailSheet
           account={liveDetailAccount}
@@ -1901,6 +2166,94 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
           availableGroups={groups}
           onConfigSaved={() => void loadAccounts()}
           refreshing={syncingId === liveDetailAccount.id}
+          usageSlot={<OpenCodeUsageCell account={liveDetailAccount} />}
+          providerSlot={
+            <section className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                  OpenCode 网关与协议分流
+                </h3>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  className="h-7 text-[11px]"
+                  disabled={syncingId === liveDetailAccount.id}
+                  onClick={() => void handleSyncOne(liveDetailAccount)}
+                >
+                  <RefreshCw
+                    className={cn(
+                      "size-3",
+                      syncingId === liveDetailAccount.id && "animate-spin",
+                    )}
+                  />
+                  同步模型与额度
+                </Button>
+              </div>
+              <div
+                className={cn(
+                  "space-y-3 rounded-xl border p-3 text-xs",
+                  detailMode === "zen"
+                    ? "border-sky-500/25 bg-sky-500/[0.04]"
+                    : "border-emerald-500/25 bg-emerald-500/[0.04]",
+                )}
+              >
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="rounded-lg border border-border/70 bg-background/80 px-2.5 py-2">
+                    <div className="text-[10px] text-muted-foreground">接入模式</div>
+                    <div className="mt-0.5 font-semibold text-foreground">
+                      {detailMode === "zen" ? "Zen · 按量网关" : "Go · 订阅网关"}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-border/70 bg-background/80 px-2.5 py-2">
+                    <div className="text-[10px] text-muted-foreground">模型目录</div>
+                    <div className="mt-0.5 font-mono font-semibold text-foreground">
+                      {(liveDetailAccount.models?.length ?? 0) > 0
+                        ? `白名单 ${liveDetailAccount.models?.length}`
+                        : (liveDetailAccount.opencode_catalog_models?.length ?? 0) > 0
+                          ? `目录 ${liveDetailAccount.opencode_catalog_models?.length}`
+                          : "默认全部"}
+                    </div>
+                  </div>
+                </div>
+
+                {liveDetailAccount.opencode_anthropic_base_url ? (
+                  <div className="flex items-start justify-between gap-3 text-[11px]">
+                    <span className="shrink-0 text-muted-foreground">Anthropic 端点</span>
+                    <span className="min-w-0 break-all text-right font-mono text-foreground">
+                      {liveDetailAccount.opencode_anthropic_base_url}
+                    </span>
+                  </div>
+                ) : null}
+
+                <div className="space-y-1.5 border-t border-border/50 pt-2">
+                  <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                    <span className="inline-flex items-center gap-1">
+                      <Layers className="size-3" />
+                      <span>
+                        {(liveDetailAccount.opencode_protocol_rules?.length ?? 0) > 0
+                          ? "自定义分流规则"
+                          : `内置 ${detailMode === "zen" ? "Zen" : "Go"} 分流`}
+                      </span>
+                    </span>
+                    <span className="font-mono">{detailRules.length} 条</span>
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {detailRules.slice(0, 6).map((rule) => (
+                      <span
+                        key={`${rule.pattern}-${rule.protocol}`}
+                        className="inline-flex items-center gap-1 rounded-md border border-border/70 bg-background/85 px-1.5 py-0.5 font-mono text-[10px]"
+                      >
+                        <span className="text-foreground">{rule.pattern}</span>
+                        <span className="text-muted-foreground">→</span>
+                        <span className="text-primary">{rule.protocol}</span>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </section>
+          }
           onClose={() => setDetailAccount(null)}
           onEdit={() => {
             const target = liveDetailAccount;
