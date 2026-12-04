@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import { getTimezone } from '../utils/time'
 import { useNavigate } from 'react-router-dom'
 import {
@@ -38,10 +40,12 @@ import { cn } from '@/lib/utils'
 const EMPTY_RESPONSE: ChannelMonitorListResponse = { items: [], generated_at: '' }
 
 export default function ChannelMonitor() {
+  const { t, i18n } = useTranslation()
   const navigate = useNavigate()
   const { showToast } = useToast()
   const [probing, setProbing] = useState<Set<number>>(new Set())
   const [clock, setClock] = useState(() => Date.now())
+  const locale = i18n.language || undefined
   const load = useCallback(() => api.getChannelMonitors(), [])
   const { data, loading, error, reload, reloadSilently } = useDataLoader<ChannelMonitorListResponse>({
     initialData: EMPTY_RESPONSE,
@@ -75,10 +79,10 @@ export default function ChannelMonitor() {
     setProbing((current) => new Set(current).add(accountID))
     try {
       await api.probeChannelMonitor(accountID)
-      showToast('渠道健康与倍率探测完成')
+      showToast(t('channelMonitor.probeCompleted'))
       await reloadSilently()
     } catch (cause) {
-      showToast(`立即探测失败: ${getErrorMessage(cause)}`, 'error')
+      showToast(t('channelMonitor.probeFailed', { error: getErrorMessage(cause) }), 'error')
     } finally {
       setProbing((current) => {
         const next = new Set(current)
@@ -95,25 +99,25 @@ export default function ChannelMonitor() {
       error={data.items.length === 0 ? error : null}
       onRetry={() => void reload()}
       isEmpty={!loading && !error && data.items.length === 0}
-      emptyTitle="暂无启用的渠道监控"
-      emptyDescription="前往账号管理，在 Responses API 渠道的“渠道监控配置”中开启。"
-      action={<Button onClick={() => navigate('/accounts')}><Settings2 className="size-4" />前往账号管理</Button>}
-      loadingTitle="正在加载渠道监控"
-      loadingDescription="读取健康历史与上游倍率快照"
-      errorTitle="渠道监控加载失败"
+      emptyTitle={t('channelMonitor.emptyTitle')}
+      emptyDescription={t('channelMonitor.emptyDescription')}
+      action={<Button onClick={() => navigate('/accounts')}><Settings2 className="size-4" />{t('channelMonitor.goToAccounts')}</Button>}
+      loadingTitle={t('channelMonitor.loadingTitle')}
+      loadingDescription={t('channelMonitor.loadingDescription')}
+      errorTitle={t('channelMonitor.errorTitle')}
     >
       <>
         <PageHeader
-          title="渠道监控"
-          description="Responses API 渠道的主动可用性、响应延迟与上游计费倍率。"
+          title={t('channelMonitor.title')}
+          description={t('channelMonitor.description')}
           actions={
             <div className="flex items-center gap-3 max-sm:w-full max-sm:flex-col max-sm:items-stretch">
               <span className="text-xs text-muted-foreground max-sm:text-center">
-                更新于 {formatTime(data.generated_at)}
+                {t('channelMonitor.updatedAt', { time: formatTime(data.generated_at, locale) })}
               </span>
               <Button variant="outline" onClick={() => void reload()} disabled={loading}>
                 <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
-                刷新
+                {t('channelMonitor.refresh')}
               </Button>
             </div>
           }
@@ -122,15 +126,15 @@ export default function ChannelMonitor() {
         {error && data.items.length > 0 ? (
           <div className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive" role="alert">
             <span className="truncate">{error}</span>
-            <Button variant="outline" size="sm" onClick={() => void reload()}>重试</Button>
+            <Button variant="outline" size="sm" onClick={() => void reload()}>{t('channelMonitor.retry')}</Button>
           </div>
         ) : null}
 
         <div className="mb-5 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-          <SummaryCard label="已监控" value={summary.total} icon={<RadioTower className="size-4" />} tone="neutral" />
-          <SummaryCard label="运行正常" value={summary.operational} icon={<CheckCircle2 className="size-4" />} tone="success" />
-          <SummaryCard label="响应较慢" value={summary.degraded} icon={<AlertTriangle className="size-4" />} tone="warning" />
-          <SummaryCard label="探测异常" value={summary.failed} icon={<XCircle className="size-4" />} tone="danger" />
+          <SummaryCard label={t('channelMonitor.summary.monitored')} value={summary.total} icon={<RadioTower className="size-4" />} tone="neutral" />
+          <SummaryCard label={t('channelMonitor.summary.operational')} value={summary.operational} icon={<CheckCircle2 className="size-4" />} tone="success" />
+          <SummaryCard label={t('channelMonitor.summary.degraded')} value={summary.degraded} icon={<AlertTriangle className="size-4" />} tone="warning" />
+          <SummaryCard label={t('channelMonitor.summary.failed')} value={summary.failed} icon={<XCircle className="size-4" />} tone="danger" />
         </div>
 
         <TooltipProvider delayDuration={120}>
@@ -140,6 +144,8 @@ export default function ChannelMonitor() {
                 key={item.account_id}
                 item={item}
                 now={clock}
+                locale={locale}
+                t={t}
                 probing={probing.has(item.account_id)}
                 onProbe={() => void probeNow(item.account_id)}
               />
@@ -184,17 +190,21 @@ function SummaryCard({
 function MonitorCard({
   item,
   now,
+  locale,
+  t,
   probing,
   onProbe,
 }: {
   item: ChannelMonitorCard
   now: number
+  locale?: string
+  t: TFunction
   probing: boolean
   onProbe: () => void
 }) {
   const rate = resolveChannelMonitorRate(item.billing.data, now)
   const host = formatHost(item.base_url)
-  const status = monitorStatusMeta(item.status)
+  const status = monitorStatusMeta(item.status, t)
   return (
     <Card className="group gap-0 overflow-hidden border-border/80 shadow-2xs transition-colors duration-200 hover:border-primary/30">
       <CardHeader className="gap-1.5 border-b border-border/60 bg-muted/15 p-4">
@@ -204,7 +214,7 @@ function MonitorCard({
         </div>
         <p className="truncate font-mono text-[11px] text-muted-foreground" title={item.base_url}>{host}</p>
         <CardAction className="flex items-center gap-1.5">
-          <BillingRateBadge item={item} rate={rate} />
+          <BillingRateBadge item={item} rate={rate} locale={locale} t={t} />
           <Badge variant="outline" className={cn('text-[10px]', status.badge)}>{status.label}</Badge>
         </CardAction>
       </CardHeader>
@@ -212,15 +222,17 @@ function MonitorCard({
       <CardContent className="space-y-4 p-4">
         <div className="flex items-center justify-between gap-3 text-xs">
           <span className="min-w-0 truncate font-mono text-foreground" title={item.model}>{item.model}</span>
-          <span className="shrink-0 text-muted-foreground">每 {item.interval_minutes} 分钟</span>
+          <span className="shrink-0 text-muted-foreground">
+            {t('channelMonitor.card.everyMinutes', { minutes: item.interval_minutes })}
+          </span>
         </div>
 
         <div className="grid grid-cols-2 divide-x divide-border rounded-lg border border-border/70 bg-muted/15 py-2.5">
-          <Metric label="总耗时" value={formatLatency(item.latency_ms)} icon={<Clock3 className="size-3" />} />
-          <Metric label="7 天可用" value={item.availability_7d == null ? '—' : `${item.availability_7d.toFixed(2)}%`} icon={<Gauge className="size-3" />} />
+          <Metric label={t('channelMonitor.card.latency')} value={formatLatency(item.latency_ms)} icon={<Clock3 className="size-3" />} />
+          <Metric label={t('channelMonitor.card.availability7d')} value={item.availability_7d == null ? '—' : `${item.availability_7d.toFixed(2)}%`} icon={<Gauge className="size-3" />} />
         </div>
 
-        <MonitorTimeline checks={item.recent_checks} checks7d={item.checks_7d} />
+        <MonitorTimeline checks={item.recent_checks} checks7d={item.checks_7d} locale={locale} t={t} />
 
         {item.message ? (
           <div className={cn(
@@ -233,12 +245,12 @@ function MonitorCard({
 
         <div className="flex items-center justify-between gap-3 border-t border-border/60 pt-3">
           <div className="min-w-0 text-[11px] text-muted-foreground">
-            <p className="truncate">上次：{formatDateTime(item.last_checked_at)}</p>
-            <p className="truncate">下次：{formatDateTime(item.next_check_at)}</p>
+            <p className="truncate">{t('channelMonitor.card.lastCheck', { time: formatDateTime(item.last_checked_at, locale) })}</p>
+            <p className="truncate">{t('channelMonitor.card.nextCheck', { time: formatDateTime(item.next_check_at, locale) })}</p>
           </div>
           <Button variant="outline" size="sm" onClick={onProbe} disabled={probing} className="shrink-0 cursor-pointer">
             {probing ? <Loader2 className="size-3.5 animate-spin" /> : <TimerReset className="size-3.5" />}
-            立即探测
+            {t('channelMonitor.probeNow')}
           </Button>
         </div>
       </CardContent>
@@ -251,9 +263,13 @@ const MONITOR_TIMELINE_LENGTH = 60
 function MonitorTimeline({
   checks,
   checks7d,
+  locale,
+  t,
 }: {
   checks: ChannelMonitorCard['recent_checks']
   checks7d: number
+  locale?: string
+  t: TFunction
 }) {
   const recent = checks.slice(-MONITOR_TIMELINE_LENGTH)
   const slots: Array<ChannelMonitorCard['recent_checks'][number] | null> = [
@@ -265,14 +281,16 @@ function MonitorTimeline({
     return counts
   }, { unknown: 0, operational: 0, degraded: 0, failed: 0 })
   const timelineLabel = recent.length === 0
-    ? '最近 60 个状态槽位，暂无探测记录'
-    : `最近 60 个状态槽位：正常 ${statusCounts.operational}，较慢 ${statusCounts.degraded}，异常 ${statusCounts.failed}，待探测 ${statusCounts.unknown}`
+    ? t('channelMonitor.timeline.emptyAria')
+    : t('channelMonitor.timeline.summaryAria', statusCounts)
 
   return (
     <div className="space-y-1.5 border-t border-border/60 pt-3">
       <div className="flex items-center justify-between text-[10px] font-medium uppercase text-muted-foreground">
-        <span>最近 60 个状态</span>
-        <span className="tabular-nums">{checks7d > 0 ? `7 天 ${checks7d} 次` : '暂无历史'}</span>
+        <span>{t('channelMonitor.timeline.title')}</span>
+        <span className="tabular-nums">
+          {checks7d > 0 ? t('channelMonitor.timeline.checks7d', { count: checks7d }) : t('channelMonitor.timeline.noHistory')}
+        </span>
       </div>
       <div
         className="flex h-5 w-full items-end gap-[2px]"
@@ -284,24 +302,34 @@ function MonitorTimeline({
             key={check ? `${check.checked_at}-${index}` : `empty-${index}`}
             className={cn('min-w-0 flex-1 rounded-[2px]', monitorTimelineBarClass(check?.status))}
             title={check
-              ? `${formatDateTime(check.checked_at)} · ${monitorStatusMeta(check.status).label} · ${formatLatency(check.latency_ms)}`
+              ? `${formatDateTime(check.checked_at, locale)} · ${monitorStatusMeta(check.status, t).label} · ${formatLatency(check.latency_ms)}`
               : undefined}
             aria-hidden="true"
           />
         ))}
       </div>
       <div className="flex justify-between text-[9px] uppercase text-muted-foreground/80" aria-hidden="true">
-        <span>过去</span>
-        <span>现在</span>
+        <span>{t('channelMonitor.timeline.past')}</span>
+        <span>{t('channelMonitor.timeline.now')}</span>
       </div>
     </div>
   )
 }
 
-function BillingRateBadge({ item, rate }: { item: ChannelMonitorCard; rate: number | null }) {
+function BillingRateBadge({
+  item,
+  rate,
+  locale,
+  t,
+}: {
+  item: ChannelMonitorCard
+  rate: number | null
+  locale?: string
+  t: TFunction
+}) {
   const billing = item.billing
   const data = billing.data
-  const rateLabel = rate == null ? billingStatusLabel(billing.status) : `×${formatChannelMonitorMultiplier(rate)}`
+  const rateLabel = rate == null ? billingStatusLabel(billing.status, t) : `×${formatChannelMonitorMultiplier(rate)}`
   const tone = billing.status === 'ok'
     ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
     : billing.status === 'failed'
@@ -313,31 +341,31 @@ function BillingRateBadge({ item, rate }: { item: ChannelMonitorCard; rate: numb
         <button
           type="button"
           className={cn('cursor-help rounded-md border px-2 py-1 font-mono text-xs font-bold tabular-nums transition-colors duration-200', tone)}
-          aria-label={`上游计费倍率 ${rateLabel}`}
+          aria-label={t('channelMonitor.billing.ariaLabel', { label: rateLabel })}
         >
           {rateLabel}
         </button>
       </TooltipTrigger>
       <TooltipContent side="bottom" className="max-w-[min(22rem,calc(100vw-2rem))] space-y-1.5 px-3 py-2.5">
-        <p className="font-semibold">上游计费倍率</p>
+        <p className="font-semibold">{t('channelMonitor.billing.title')}</p>
         {data ? (
           <>
-            <DetailLine label="分组倍率" value={formatOptionalMultiplier(data.group_rate_multiplier)} />
-            {data.user_rate_multiplier != null ? <DetailLine label="用户倍率" value={formatOptionalMultiplier(data.user_rate_multiplier)} /> : null}
-            <DetailLine label="基础倍率" value={formatOptionalMultiplier(data.resolved_rate_multiplier)} />
+            <DetailLine label={t('channelMonitor.billing.groupMultiplier')} value={formatOptionalMultiplier(data.group_rate_multiplier)} />
+            {data.user_rate_multiplier != null ? <DetailLine label={t('channelMonitor.billing.userMultiplier')} value={formatOptionalMultiplier(data.user_rate_multiplier)} /> : null}
+            <DetailLine label={t('channelMonitor.billing.baseMultiplier')} value={formatOptionalMultiplier(data.resolved_rate_multiplier)} />
             <DetailLine
-              label="峰值规则"
+              label={t('channelMonitor.billing.peakRule')}
               value={data.peak_rate_enabled
                 ? `${data.peak_start || '?'}–${data.peak_end || '?'} · ×${formatChannelMonitorMultiplier(data.peak_rate_multiplier ?? 1)} ${data.timezone || ''}`
-                : '未启用'}
+                : t('channelMonitor.billing.peakDisabled')}
             />
-            <DetailLine label="当前倍率" value={rate == null ? '—' : `×${formatChannelMonitorMultiplier(rate)}`} />
+            <DetailLine label={t('channelMonitor.billing.currentMultiplier')} value={rate == null ? '—' : `×${formatChannelMonitorMultiplier(rate)}`} />
           </>
-        ) : <p>{billingStatusLabel(billing.status)}</p>}
+        ) : <p>{billingStatusLabel(billing.status, t)}</p>}
         <div className="mt-2 border-t border-background/20 pt-2 text-background/75">
-          <p>状态：{billingStatusLabel(billing.status)}</p>
-          <p>上次成功：{formatDateTime(billing.success_at)}</p>
-          <p>下次探测：{formatDateTime(billing.next_check_at)}</p>
+          <p>{t('channelMonitor.billing.statusLine', { status: billingStatusLabel(billing.status, t) })}</p>
+          <p>{t('channelMonitor.billing.lastSuccessLine', { time: formatDateTime(billing.success_at, locale) })}</p>
+          <p>{t('channelMonitor.billing.nextCheckLine', { time: formatDateTime(billing.next_check_at, locale) })}</p>
           {billing.message ? <p className="mt-1 break-words">{billing.message}</p> : null}
         </div>
       </TooltipContent>
@@ -358,12 +386,12 @@ function DetailLine({ label, value }: { label: string; value: string }) {
   return <p className="flex items-start justify-between gap-4"><span className="text-background/70">{label}</span><span className="text-right font-mono">{value}</span></p>
 }
 
-function monitorStatusMeta(status: ChannelMonitorStatus) {
+function monitorStatusMeta(status: ChannelMonitorStatus, t: TFunction) {
   switch (status) {
-    case 'operational': return { label: '正常', dot: 'bg-emerald-500', ring: 'ring-emerald-500/10', badge: 'border-emerald-500/30 text-emerald-600 dark:text-emerald-400' }
-    case 'degraded': return { label: '较慢', dot: 'bg-amber-500', ring: 'ring-amber-500/10', badge: 'border-amber-500/30 text-amber-600 dark:text-amber-400' }
-    case 'failed': return { label: '异常', dot: 'bg-destructive', ring: 'ring-destructive/10', badge: 'border-destructive/30 text-destructive' }
-    default: return { label: '待探测', dot: 'bg-slate-400', ring: 'ring-slate-400/10', badge: 'text-muted-foreground' }
+    case 'operational': return { label: t('channelMonitor.status.operational'), dot: 'bg-emerald-500', ring: 'ring-emerald-500/10', badge: 'border-emerald-500/30 text-emerald-600 dark:text-emerald-400' }
+    case 'degraded': return { label: t('channelMonitor.status.degraded'), dot: 'bg-amber-500', ring: 'ring-amber-500/10', badge: 'border-amber-500/30 text-amber-600 dark:text-amber-400' }
+    case 'failed': return { label: t('channelMonitor.status.failed'), dot: 'bg-destructive', ring: 'ring-destructive/10', badge: 'border-destructive/30 text-destructive' }
+    default: return { label: t('channelMonitor.status.unknown'), dot: 'bg-slate-400', ring: 'ring-slate-400/10', badge: 'text-muted-foreground' }
   }
 }
 
@@ -376,12 +404,12 @@ function monitorTimelineBarClass(status?: ChannelMonitorStatus) {
   }
 }
 
-function billingStatusLabel(status: ChannelMonitorCard['billing']['status']) {
+function billingStatusLabel(status: ChannelMonitorCard['billing']['status'], t: TFunction) {
   switch (status) {
-    case 'ok': return '倍率已探测'
-    case 'unsupported': return '不支持倍率'
-    case 'failed': return '倍率探测失败'
-    default: return '倍率待探测'
+    case 'ok': return t('channelMonitor.billing.status.ok')
+    case 'unsupported': return t('channelMonitor.billing.status.unsupported')
+    case 'failed': return t('channelMonitor.billing.status.failed')
+    default: return t('channelMonitor.billing.status.unknown')
   }
 }
 
@@ -405,16 +433,16 @@ function formatHost(value: string) {
   }
 }
 
-function formatDateTime(value?: string) {
+function formatDateTime(value?: string, locale?: string) {
   if (!value) return '—'
   const date = new Date(value)
   if (!Number.isFinite(date.getTime())) return '—'
-  return date.toLocaleString(undefined, { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: getTimezone() })
+  return date.toLocaleString(locale, { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: getTimezone() })
 }
 
-function formatTime(value?: string) {
+function formatTime(value?: string, locale?: string) {
   if (!value) return '—'
   const date = new Date(value)
   if (!Number.isFinite(date.getTime())) return '—'
-  return date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: getTimezone() })
+  return date.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: getTimezone() })
 }

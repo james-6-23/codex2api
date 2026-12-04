@@ -39,7 +39,6 @@ import {
   ImagePlus,
   Images,
   KeyRound,
-  Languages,
   Lightbulb,
   Loader2,
   LogIn,
@@ -60,6 +59,7 @@ import type { CreateImageJobPayload, ImageAsset, ImageGenerationJob, ImageStudio
 import { getErrorMessage } from '../utils/error'
 import { formatBeijingTime, formatRelativeTime } from '../utils/time'
 import { CinematicThemeSwitcher } from '@/components/ui/cinematic-theme-switcher'
+import LanguageSwitcher from '@/components/LanguageSwitcher'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -251,7 +251,7 @@ function PortalTabs({ activeView, className }: { activeView: PortalView; classNa
 }
 
 export default function ImageStudioPortal() {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const { siteName, siteLogo, defaultLogo } = useBranding()
   const { view } = useParams()
   const navigate = useNavigate()
@@ -936,14 +936,7 @@ export default function ImageStudioPortal() {
 
   const toolbar = (
     <div className="portal-toolbar">
-      <Button
-        variant="outline"
-        size="icon-sm"
-        onClick={() => i18n.changeLanguage(i18n.language === 'zh' ? 'en' : 'zh')}
-        title={i18n.language === 'zh' ? 'English' : '中文'}
-      >
-        <Languages className="size-4" />
-      </Button>
+      <LanguageSwitcher variant="outline" align="end" iconClassName="size-4" />
       <CinematicThemeSwitcher size="compact" />
     </div>
   )

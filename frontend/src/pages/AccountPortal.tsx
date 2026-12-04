@@ -6,7 +6,6 @@ import {
   ClipboardPaste,
   Copy,
   ExternalLink,
-  Languages,
   Link2,
   Loader2,
   Lock,
@@ -18,6 +17,7 @@ import { api } from '../api'
 import { useBranding } from '../branding'
 import { getErrorMessage } from '../utils/error'
 import { CinematicThemeSwitcher } from '@/components/ui/cinematic-theme-switcher'
+import LanguageSwitcher from '@/components/LanguageSwitcher'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -69,7 +69,7 @@ function StepBadge({ index, active, done }: { index: number; active: boolean; do
 }
 
 export default function AccountPortal() {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const { siteName, siteLogo, defaultLogo } = useBranding()
   const logoSrc = siteLogo || defaultLogo
 
@@ -186,14 +186,7 @@ export default function AccountPortal() {
 
   const toolbar = (
     <div className="flex items-center gap-2">
-      <Button
-        variant="outline"
-        size="icon-sm"
-        onClick={() => i18n.changeLanguage(i18n.language === 'zh' ? 'en' : 'zh')}
-        title={i18n.language === 'zh' ? 'English' : '中文'}
-      >
-        <Languages className="size-4" />
-      </Button>
+      <LanguageSwitcher variant="outline" align="end" iconClassName="size-4" />
       <CinematicThemeSwitcher size="compact" />
     </div>
   )

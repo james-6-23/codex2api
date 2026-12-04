@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
+import { setAppLanguage } from '@/i18n'
+import { SUPPORTED_LANGUAGES, normalizeAppLanguage } from '@/lib/i18nLanguages'
 import {
   Activity,
   BookOpen,
@@ -268,19 +270,36 @@ export default function CommandPalette({
             } satisfies CommandEntry,
           ]
         : []),
-      {
-        id: 'action-toggle-lang',
-        label: isZh ? 'Switch Language to English' : '切换界面语言为中文',
-        group: actionGroup,
-        keywords: ['language', 'english', 'chinese', 'i18n', '语言', '中文', '英文'],
-        icon: <Languages className="size-4" />,
-        onSelect: () => {
-          onToggleLang()
-          onClose()
-        },
-      },
+      ...SUPPORTED_LANGUAGES.filter((opt) => opt.code !== normalizeAppLanguage(i18n.language)).map(
+        (opt) =>
+          ({
+            id: `action-lang-${opt.code}`,
+            label: `${t('common.switchLanguage', { defaultValue: 'Switch Language' })}: ${opt.label}`,
+            group: actionGroup,
+            keywords: [
+              'language',
+              'i18n',
+              'lang',
+              '语言',
+              '語言',
+              '言語',
+              opt.code,
+              opt.label,
+              opt.code === 'zh' ? 'chinese simplified 中文 简体' : '',
+              opt.code === 'zh-TW' ? 'traditional taiwan 繁体 繁體' : '',
+              opt.code === 'en' ? 'english 英文 英語' : '',
+              opt.code === 'ja' ? 'japanese nihongo 日语 日語 日本語' : '',
+            ].filter(Boolean),
+            icon: <Languages className="size-4" />,
+            badge: opt.shortLabel,
+            onSelect: () => {
+              void setAppLanguage(opt.code)
+              onClose()
+            },
+          }) satisfies CommandEntry,
+      ),
     ]
-  }, [colorTheme, isZh, navigate, onClose, onToggleLang, setColorTheme, t, theme, toggle])
+  }, [colorTheme, i18n.language, isZh, navigate, onClose, onToggleLang, setColorTheme, t, theme, toggle])
 
   const filtered = useMemo(() => filterCommandItems(items, query), [items, query])
 

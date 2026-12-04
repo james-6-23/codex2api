@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import {
   AlertTriangle,
   Check,
@@ -12,8 +14,8 @@ import { api } from '../api'
 import { refreshIntelligenceBars } from '../hooks/useIntelligenceBars'
 import {
   intelligenceColor,
-  intelligenceLabels,
   intelligenceScheduleLabel,
+  intelligenceStatusLabel,
   type IntelligenceBar,
   type IntelligencePage,
   type IntelligenceRun,
@@ -33,14 +35,18 @@ import {
 } from './ui/dialog'
 import IntelligenceRunDialog from './IntelligenceRunDialog'
 
-function verdict(run: IntelligenceRun) {
-  if (run.status === 'queued' || run.status === 'running') return intelligenceLabels[run.status]
-  if (run.status === 'error') return '请求未成功，未参与答案与耗时判定'
-  if (run.status === 'interrupted') return '检测已中断，未参与判定'
+function verdict(run: IntelligenceRun, t: TFunction) {
+  if (run.status === 'queued' || run.status === 'running') return intelligenceStatusLabel(run.status, t)
+  if (run.status === 'error') return t('intelligenceCheck.historyDialog.verdictError')
+  if (run.status === 'interrupted') return t('intelligenceCheck.historyDialog.verdictInterrupted')
   const checks = []
-  if (run.judge_mode !== 'latency') checks.push(run.answer_passed ? '答案匹配' : '答案不匹配')
-  if (run.judge_mode !== 'answer') checks.push(run.latency_passed ? '耗时达标' : '耗时超出阈值')
-  return checks.join('；')
+  if (run.judge_mode !== 'latency') {
+    checks.push(run.answer_passed ? t('intelligenceCheck.historyDialog.verdictAnswerPass') : t('intelligenceCheck.historyDialog.verdictAnswerFail'))
+  }
+  if (run.judge_mode !== 'answer') {
+    checks.push(run.latency_passed ? t('intelligenceCheck.historyDialog.verdictLatencyPass') : t('intelligenceCheck.historyDialog.verdictLatencyFail'))
+  }
+  return checks.join(t('intelligenceCheck.historyDialog.verdictSeparator'))
 }
 
 function statusTone(status: IntelligenceStatus): ValuePillTone {
@@ -75,7 +81,7 @@ function statusBorderClass(status: IntelligenceStatus): string {
   }
 }
 
-function CopyOutputButton({ text }: { text: string }) {
+function CopyOutputButton({ text, t }: { text: string; t: TFunction }) {
   const [copied, setCopied] = useState(false)
   if (!text) return null
   const onCopy = async () => {
@@ -92,17 +98,17 @@ function CopyOutputButton({ text }: { text: string }) {
       type="button"
       onClick={() => void onCopy()}
       className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-      aria-label="复制输出"
+      aria-label={t('intelligenceCheck.historyDialog.copyOutputAria')}
     >
       {copied ? (
         <>
           <Check className="size-3 text-emerald-500" />
-          <span className="text-emerald-600 dark:text-emerald-400">已复制</span>
+          <span className="text-emerald-600 dark:text-emerald-400">{t('intelligenceCheck.historyDialog.copied')}</span>
         </>
       ) : (
         <>
           <Copy className="size-3" />
-          <span>复制</span>
+          <span>{t('intelligenceCheck.historyDialog.copy')}</span>
         </>
       )}
     </button>
@@ -118,6 +124,8 @@ export default function AccountIntelligenceHistoryDialog({
   accountName?: string
   onClose: () => void
 }) {
+  const { t, i18n } = useTranslation()
+  const locale = i18n.language || undefined
   const [page, setPage] = useState(1)
   const [data, setData] = useState<IntelligencePage<IntelligenceRun> | null>(null)
   const [enabled, setEnabled] = useState<boolean | null>(null)
@@ -190,8 +198,9 @@ export default function AccountIntelligenceHistoryDialog({
     }
   }
 
-  const scheduleText = schedule ? intelligenceScheduleLabel(schedule) : ''
+  const scheduleText = schedule ? intelligenceScheduleLabel(schedule, t, locale) : ''
   const totalPages = data ? Math.max(1, Math.ceil(data.total / Math.max(1, data.page_size))) : 1
+  const resolvedName = accountName || data?.items[0]?.account_name || `#${accountID}`
 
   return (
     <>
@@ -203,20 +212,20 @@ export default function AccountIntelligenceHistoryDialog({
                 <History className="size-3.5" />
               </span>
               <span className="min-w-0">
-                降智检测记录 · {accountName || data?.items[0]?.account_name || `#${accountID}`}
+                {t('intelligenceCheck.historyDialog.title', { name: resolvedName })}
               </span>
             </DialogTitle>
             <DialogDescription>
-              最近记录在上；请求错误不计入通过率。
+              {t('intelligenceCheck.historyDialog.description')}
             </DialogDescription>
           </DialogHeader>
 
           {/* Control Strip */}
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/80 bg-muted/30 px-3.5 py-2.5 text-sm">
             <label className="flex items-center gap-2.5 font-medium text-foreground">
-              <span>此账号自动检测</span>
+              <span>{t('intelligenceCheck.historyDialog.autoToggle')}</span>
               <Switch
-                aria-label="此账号自动检测"
+                aria-label={t('intelligenceCheck.historyDialog.autoToggle')}
                 checked={enabled ?? false}
                 disabled={enabled === null || saving}
                 onCheckedChange={(v) => void toggle(v)}
@@ -239,7 +248,7 @@ export default function AccountIntelligenceHistoryDialog({
                 }}
               >
                 <RefreshCw className={cn('size-3.5', refreshing && 'animate-spin')} />
-                刷新记录
+                {t('intelligenceCheck.historyDialog.refresh')}
               </Button>
             </div>
           </div>
@@ -256,13 +265,13 @@ export default function AccountIntelligenceHistoryDialog({
 
           {!data && !error && (
             <p className="py-10 text-center text-sm text-muted-foreground">
-              正在加载…
+              {t('intelligenceCheck.historyDialog.loading')}
             </p>
           )}
 
           {data?.items.length === 0 && (
             <div className="rounded-xl border border-dashed border-border bg-muted/20 px-4 py-10 text-center text-sm text-muted-foreground">
-              暂无检测记录，可在账号状态条上方点击立即检测。
+              {t('intelligenceCheck.historyDialog.empty')}
             </div>
           )}
 
@@ -290,13 +299,15 @@ export default function AccountIntelligenceHistoryDialog({
                           className="size-1.5 rounded-full bg-current"
                           style={{ backgroundColor: intelligenceColor(run.status) }}
                         />
-                        {intelligenceLabels[run.status]}
+                        {intelligenceStatusLabel(run.status, t)}
                       </ValuePill>
                       <span className="rounded-md bg-muted/70 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
-                        {run.source === 'manual' ? '手动' : '自动'}
+                        {run.source === 'manual'
+                          ? t('intelligenceCheck.historyDialog.sourceManual')
+                          : t('intelligenceCheck.historyDialog.sourceAutomatic')}
                       </span>
                       <time className="text-xs tabular-nums text-muted-foreground">
-                        {new Date(run.created_at || 0).toLocaleString()}
+                        {new Date(run.created_at || 0).toLocaleString(locale)}
                       </time>
                       <div className="ml-auto flex items-center gap-1.5">
                         <span className="rounded-md border border-border/70 bg-muted/40 px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-muted-foreground">
@@ -310,7 +321,7 @@ export default function AccountIntelligenceHistoryDialog({
                           className="text-muted-foreground hover:text-foreground"
                         >
                           <ExternalLink className="size-3" />
-                          详情
+                          {t('intelligenceCheck.historyDialog.details')}
                         </Button>
                       </div>
                     </div>
@@ -318,17 +329,22 @@ export default function AccountIntelligenceHistoryDialog({
                     <div className="grid gap-2 rounded-lg border border-border/65 bg-muted/25 px-3 py-2 text-xs sm:grid-cols-2">
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
                         <span className="break-all">
-                          题目：<strong className="font-medium text-foreground">{run.question.name}</strong>
+                          {t('intelligenceCheck.historyDialog.questionLabel')}
+                          <strong className="font-medium text-foreground">{run.question.name}</strong>
                         </span>
                         <span className="break-all font-mono">
-                          模型：{run.model}
+                          {t('intelligenceCheck.historyDialog.modelLabel')}
+                          {run.model}
                           {run.reasoning_effort ? ` · ${run.reasoning_effort}` : ''}
                         </span>
                       </div>
                       <div className="flex flex-col justify-center gap-1">
                         <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums">
                           <span className="text-muted-foreground">
-                            耗时：{(durationMs / 1000).toFixed(2)} 秒 / 阈值 {(thresholdMs / 1000).toFixed(2)} 秒
+                            {t('intelligenceCheck.historyDialog.durationLabel', {
+                              actual: (durationMs / 1000).toFixed(2),
+                              threshold: (thresholdMs / 1000).toFixed(2),
+                            })}
                           </span>
                           <span
                             className={cn(
@@ -353,10 +369,11 @@ export default function AccountIntelligenceHistoryDialog({
 
                     <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1.5 text-xs">
                       <p className="break-words text-foreground">
-                        判定原因：<span className="font-medium">{verdict(run)}</span>
+                        {t('intelligenceCheck.historyDialog.verdictPrefix')}
+                        <span className="font-medium">{verdict(run, t)}</span>
                       </p>
                       <p className="break-words text-muted-foreground">
-                        预期答案：
+                        {t('intelligenceCheck.historyDialog.expectedPrefix')}
                         <code className="rounded bg-primary/10 px-1.5 py-0.5 font-mono text-primary">
                           {run.question.expected_answer}
                         </code>
@@ -365,17 +382,21 @@ export default function AccountIntelligenceHistoryDialog({
 
                     <div>
                       <div className="mb-1 flex items-center justify-between gap-2">
-                        <p className="text-xs font-medium text-muted-foreground">实际输出</p>
-                        <CopyOutputButton text={run.output} />
+                        <p className="text-xs font-medium text-muted-foreground">
+                          {t('intelligenceCheck.historyDialog.actualOutput')}
+                        </p>
+                        <CopyOutputButton text={run.output} t={t} />
                       </div>
                       <pre className="max-h-48 overflow-auto overscroll-contain whitespace-pre-wrap break-words rounded-lg border border-border/65 bg-muted/35 p-3 font-sans text-sm [overflow-wrap:anywhere]">
-                        {run.output || '暂无输出'}
+                        {run.output || t('intelligenceCheck.historyDialog.noOutput')}
                       </pre>
                     </div>
 
                     {run.error && (
                       <div>
-                        <p className="mb-1 text-xs font-medium text-destructive">错误</p>
+                        <p className="mb-1 text-xs font-medium text-destructive">
+                          {t('intelligenceCheck.historyDialog.errorLabel')}
+                        </p>
                         <pre className="max-h-48 overflow-auto overscroll-contain whitespace-pre-wrap break-words rounded-lg border border-destructive/30 bg-destructive/[0.06] p-3 font-sans text-sm text-red-800 dark:text-red-300 [overflow-wrap:anywhere]">
                           {run.error}
                         </pre>
@@ -395,7 +416,11 @@ export default function AccountIntelligenceHistoryDialog({
           {data && (
             <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-4 text-xs text-muted-foreground">
               <span className="tabular-nums">
-                共 {data.total} 条 · 第 {page} 页（共 {totalPages} 页）
+                {t('intelligenceCheck.historyDialog.pagination', {
+                  total: data.total,
+                  page,
+                  totalPages,
+                })}
               </span>
               <div className="flex gap-2">
                 <Button
@@ -405,7 +430,7 @@ export default function AccountIntelligenceHistoryDialog({
                   disabled={page <= 1}
                   onClick={() => setPage((p) => p - 1)}
                 >
-                  上一页
+                  {t('intelligenceCheck.historyDialog.prevPage')}
                 </Button>
                 <Button
                   type="button"
@@ -414,7 +439,7 @@ export default function AccountIntelligenceHistoryDialog({
                   disabled={page * data.page_size >= data.total}
                   onClick={() => setPage((p) => p + 1)}
                 >
-                  下一页
+                  {t('intelligenceCheck.historyDialog.nextPage')}
                 </Button>
               </div>
             </div>

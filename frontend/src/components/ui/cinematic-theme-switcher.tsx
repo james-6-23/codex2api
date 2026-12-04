@@ -19,7 +19,7 @@ const THUMB_TRAVEL = 46
 const SIZE_SCALE: Record<CinematicThemeSwitcherSize, number> = {
   default: 1,
   compact: 44 / TRACK_HEIGHT,
-  mini: 32 / TRACK_HEIGHT,
+  mini: 28 / TRACK_HEIGHT,
 }
 
 export interface CinematicThemeSwitcherProps {

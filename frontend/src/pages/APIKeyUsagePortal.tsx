@@ -22,7 +22,6 @@ import {
   Info,
   InfinityIcon,
   KeyRound,
-  Languages,
   LayoutDashboard,
   Loader2,
   LogIn,
@@ -45,6 +44,7 @@ import ReasoningEffortBadge from '../components/ReasoningEffortBadge'
 import ChannelLogo from '../components/ChannelLogo'
 import ModelLogo from '../components/ModelLogo'
 import DisplayTimezoneSelect from '../components/DisplayTimezoneSelect'
+import LanguageSwitcher from '../components/LanguageSwitcher'
 import APIKeyModelRequestUsageCard from '../components/APIKeyModelRequestUsage'
 import PublicAPIKeyConcurrencyBadge from '../components/PublicAPIKeyConcurrencyBadge'
 import APIKeyChannelBadge from '../components/APIKeyChannelBadge'
@@ -83,7 +83,7 @@ const RANGE_OPTIONS: UsageRange[] = ['today', '7d', '30d', 'all']
 const LOG_PAGE_SIZE_OPTIONS = [10, 20, 25, 50, 100]
 
 export default function APIKeyUsagePortal() {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const { siteName, siteLogo, defaultLogo } = useBranding()
   const { view } = useParams()
   const navigate = useNavigate()
@@ -261,9 +261,7 @@ export default function APIKeyUsagePortal() {
   const toolbar = (
     <div className="flex items-center gap-2">
       <DisplayTimezoneSelect compact className="hidden w-[240px] sm:block" />
-      <Button variant="outline" size="icon-sm" onClick={() => i18n.changeLanguage(i18n.language === 'zh' ? 'en' : 'zh')} title={t('common.themeStyle')}>
-        <Languages className="size-4" />
-      </Button>
+      <LanguageSwitcher variant="outline" align="end" iconClassName="size-4" />
       <CinematicThemeSwitcher size="compact" />
     </div>
   )

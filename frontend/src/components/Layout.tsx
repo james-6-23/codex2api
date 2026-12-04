@@ -1,7 +1,7 @@
 import { type CSSProperties, type PropsWithChildren, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { NavLink, useLocation } from 'react-router-dom'
-import { LayoutDashboard, Users, Activity, Settings, Server, Languages, Globe, BookOpen, KeyRound, Image as ImageIcon, ShieldAlert, ChevronLeft, Palette, Sun, Moon, LogOut, Menu, X, CircleDollarSign, Braces, FlaskConical, RadioTower, Search } from 'lucide-react'
+import { LayoutDashboard, Users, Activity, Settings, Server, Globe, BookOpen, KeyRound, Image as ImageIcon, ShieldAlert, ChevronLeft, Palette, Sun, Moon, LogOut, Menu, X, CircleDollarSign, Braces, FlaskConical, RadioTower, Search } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { api, resetAdminAuthState } from '../api'
 import { isBrandingVideo, useBranding } from '../branding'
@@ -14,6 +14,9 @@ import SecurityBanner from './SecurityBanner'
 import GrokImportProgressHost from './GrokImportProgressHost'
 import CommandPalette from './CommandPalette'
 import SystemUpdateModal from './SystemUpdateModal'
+import LanguageSwitcher from './LanguageSwitcher'
+import { setAppLanguage } from '@/i18n'
+import { SUPPORTED_LANGUAGES, normalizeAppLanguage } from '@/lib/i18nLanguages'
 import { GlideMenu } from '@/components/ui/beautiful'
 import { cn } from '@/lib/utils'
 import { CinematicThemeSwitcher } from '@/components/ui/cinematic-theme-switcher'
@@ -302,9 +305,10 @@ export default function Layout({ children }: PropsWithChildren) {
   }, [backgroundGlassBlur, backgroundGlassOpacity, backgroundImage])
 
   const toggleLang = () => {
-    const next = i18n.language === 'zh' ? 'en' : 'zh'
-    i18n.changeLanguage(next)
-    localStorage.setItem('lang', next)
+    const current = normalizeAppLanguage(i18n.language)
+    const idx = SUPPORTED_LANGUAGES.findIndex((item) => item.code === current)
+    const next = SUPPORTED_LANGUAGES[(idx + 1) % SUPPORTED_LANGUAGES.length]
+    void setAppLanguage(next.code)
   }
 
   const handleThemeToggle = (e: React.MouseEvent) => {
@@ -572,40 +576,42 @@ export default function Layout({ children }: PropsWithChildren) {
               className={`mt-auto border-t border-border pt-3 transition-[gap] ${containerEase} ${
                 sidebarCollapsed
                   ? 'flex flex-col items-center gap-1'
-                  : 'flex items-center justify-between gap-2'
+                  : 'flex min-w-0 items-center justify-between gap-1.5'
               }`}
             >
               <span
                 aria-hidden={sidebarCollapsed}
-                className={`inline-flex items-center gap-1.5 overflow-hidden rounded-md border border-emerald-500/16 bg-[hsl(var(--success-bg))] text-[11px] font-bold text-[hsl(var(--success))] shrink-0 whitespace-nowrap transition-[max-width,opacity,padding] ${textEase} ${textRevealDelay} ${
-                  sidebarCollapsed ? 'pointer-events-none max-w-0 px-0 opacity-0' : 'max-w-[120px] px-2 py-1 opacity-100'
+                title={t('common.online')}
+                className={`inline-flex min-w-0 items-center gap-1 overflow-hidden rounded-md border border-emerald-500/16 bg-[hsl(var(--success-bg))] text-[11px] font-bold text-[hsl(var(--success))] whitespace-nowrap transition-[max-width,opacity,padding] ${textEase} ${textRevealDelay} ${
+                  sidebarCollapsed ? 'pointer-events-none max-w-0 px-0 opacity-0' : 'max-w-[96px] px-1.5 py-1 opacity-100'
                 }`}
               >
-                <span className="size-2 rounded-full bg-emerald-500 shrink-0" />
-                {t('common.online')}
+                <span className="size-1.5 rounded-full bg-emerald-500 shrink-0" />
+                <span className="truncate">{t('common.online')}</span>
               </span>
-              <div className={`flex items-center gap-0.5 ${sidebarCollapsed ? 'flex-col' : ''}`}>
-                {!sidebarCollapsed && <CinematicThemeSwitcher size="mini" />}
-                <button
-                  onClick={toggleLang}
-                  className="flex items-center justify-center size-9 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/70 transition-colors duration-150 text-[12px] font-bold"
-                  title={i18n.language === 'zh' ? 'English' : '中文'}
-                >
-                  <Languages className="size-[18px]" />
-                </button>
+              <div className={`flex shrink-0 items-center ${sidebarCollapsed ? 'flex-col gap-0.5' : 'gap-0'}`}>
+                {!sidebarCollapsed && <CinematicThemeSwitcher size="mini" className="mr-1 shrink-0" />}
+                <LanguageSwitcher
+                  align="start"
+                  className={sidebarCollapsed ? 'size-9' : 'size-[30px]'}
+                  iconClassName={sidebarCollapsed ? 'size-[18px]' : 'size-4'}
+                />
                 <a
                   href="https://github.com/james-6-23/codex2api"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="flex items-center justify-center size-9 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/70 transition-colors duration-150"
+                  className={cn(
+                    'flex shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/70 transition-colors duration-150',
+                    sidebarCollapsed ? 'size-9' : 'size-[30px]',
+                  )}
                   title="GitHub"
                 >
-                  <svg className="size-[18px]" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z"/></svg>
+                  <svg className={sidebarCollapsed ? 'size-[18px]' : 'size-4'} viewBox="0 0 24 24" fill="currentColor"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z"/></svg>
                 </a>
                 {sidebarCollapsed && (
                   <button
                     onClick={handleThemeToggle}
-                    className="flex items-center justify-center size-9 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/70 transition-colors duration-150"
+                    className="flex shrink-0 items-center justify-center size-9 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/70 transition-colors duration-150"
                     title={theme === 'dark' ? t('common.switchToLight') : t('common.switchToDark')}
                     aria-label={theme === 'dark' ? t('common.switchToLight') : t('common.switchToDark')}
                   >
@@ -616,11 +622,14 @@ export default function Layout({ children }: PropsWithChildren) {
                 )}
                 <button
                   onClick={resetAdminAuthState}
-                  className="flex items-center justify-center size-9 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/70 transition-colors duration-150"
+                  className={cn(
+                    'flex shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/70 transition-colors duration-150',
+                    sidebarCollapsed ? 'size-9' : 'size-[30px]',
+                  )}
                   title={t('common.logout')}
                   aria-label={t('common.logout')}
                 >
-                  <LogOut className="size-[18px]" />
+                  <LogOut className={sidebarCollapsed ? 'size-[18px]' : 'size-4'} />
                 </button>
               </div>
             </div>
@@ -675,13 +684,7 @@ export default function Layout({ children }: PropsWithChildren) {
               >
                 <Search className="size-4" />
               </button>
-              <button
-                onClick={toggleLang}
-                className="flex size-9 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
-                title={i18n.language === 'zh' ? 'English' : '中文'}
-              >
-                <Languages className="size-4" />
-              </button>
+              <LanguageSwitcher align="end" className="rounded-xl" iconClassName="size-4" />
               <button
                 onClick={handleThemeToggle}
                 className="flex size-9 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"

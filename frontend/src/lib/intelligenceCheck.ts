@@ -177,17 +177,46 @@ export function latestRequestGuard() {
   };
 }
 
-export function intelligenceScheduleLabel(bar: IntelligenceBar): string {
+export type IntelligenceTranslate = (
+  key: string,
+  options?: Record<string, string | number>,
+) => string;
+
+export function intelligenceStatusLabel(
+  status: string,
+  t?: IntelligenceTranslate,
+): string {
+  if (t && status in intelligenceLabels) {
+    return t(`intelligenceCheck.status.${status}`);
+  }
+  return intelligenceLabels[status] || status;
+}
+
+export function intelligenceScheduleLabel(
+  bar: IntelligenceBar,
+  t?: IntelligenceTranslate,
+  locale?: string,
+): string {
   const labels: Record<string, string> = {
-    normal: '正常检测', backoff: '退避中', recovering: '恢复确认',
-    retrying: '异常重试', credential_blocked: '等待凭证修复',
-    quota_wait: '等待额度恢复',
+    normal: t ? t('intelligenceCheck.phase.normal') : '正常检测',
+    backoff: t ? t('intelligenceCheck.phase.backoff') : '退避中',
+    recovering: t ? t('intelligenceCheck.phase.recovering') : '恢复确认',
+    retrying: t ? t('intelligenceCheck.phase.retrying') : '异常重试',
+    credential_blocked: t ? t('intelligenceCheck.phase.credential_blocked') : '等待凭证修复',
+    quota_wait: t ? t('intelligenceCheck.phase.quota_wait') : '等待额度恢复',
   };
   const label = labels[bar.probe_phase || ''];
   if (!label) return '';
   if (bar.probe_phase === 'credential_blocked') return label;
-  const progress = bar.probe_phase === 'recovering' ? ` · 连续通过 ${bar.passed_streak ?? 0} 次` : '';
-  const due = bar.enabled && bar.next_due_at ? ` · 下次 ${new Date(bar.next_due_at).toLocaleString()}` : '';
+  const progress = bar.probe_phase === 'recovering'
+    ? ` · ${t ? t('intelligenceCheck.phase.passedStreak', { count: bar.passed_streak ?? 0 }) : `连续通过 ${bar.passed_streak ?? 0} 次`}`
+    : '';
+  const dueTime = bar.enabled && bar.next_due_at
+    ? new Date(bar.next_due_at).toLocaleString(locale)
+    : '';
+  const due = dueTime
+    ? ` · ${t ? t('intelligenceCheck.phase.nextDue', { time: dueTime }) : `下次 ${dueTime}`}`
+    : '';
   return label + progress + due;
 }
 
@@ -209,37 +238,67 @@ export const intelligenceActionLabels: Record<IntelligenceAction, string> = {
   switch_group: "切换分组",
 };
 
-export function formatIntelligenceDuration(seconds?: number | null): string {
+export function formatIntelligenceDuration(
+  seconds?: number | null,
+  t?: IntelligenceTranslate,
+): string {
   if (seconds === undefined || seconds === null || !Number.isFinite(seconds) || seconds <= 0) {
     return "—";
   }
   const s = Math.round(seconds);
-  if (s < 60) return `${s} 秒`;
+  if (s < 60) {
+    return t ? t("intelligenceCheck.duration.seconds", { value: s }) : `${s} 秒`;
+  }
   if (s < 3600) {
-    const mins = Math.floor(s / 60);
+    const minutes = Math.floor(s / 60);
     const rem = s % 60;
-    return rem ? `${mins} 分 ${rem} 秒` : `${mins} 分钟`;
+    if (rem) {
+      return t
+        ? t("intelligenceCheck.duration.minutesSeconds", { minutes, seconds: rem })
+        : `${minutes} 分 ${rem} 秒`;
+    }
+    return t ? t("intelligenceCheck.duration.minutes", { minutes }) : `${minutes} 分钟`;
   }
   if (s < 86400) {
     const hours = Math.floor(s / 3600);
-    const mins = Math.floor((s % 3600) / 60);
-    return mins ? `${hours} 小时 ${mins} 分` : `${hours} 小时`;
+    const minutes = Math.floor((s % 3600) / 60);
+    if (minutes) {
+      return t
+        ? t("intelligenceCheck.duration.hoursMinutes", { hours, minutes })
+        : `${hours} 小时 ${minutes} 分`;
+    }
+    return t ? t("intelligenceCheck.duration.hours", { hours }) : `${hours} 小时`;
   }
   const days = Math.floor(s / 86400);
   const hours = Math.floor((s % 86400) / 3600);
-  return hours ? `${days} 天 ${hours} 小时` : `${days} 天`;
+  if (hours) {
+    return t
+      ? t("intelligenceCheck.duration.daysHours", { days, hours })
+      : `${days} 天 ${hours} 小时`;
+  }
+  return t ? t("intelligenceCheck.duration.days", { days }) : `${days} 天`;
 }
 
-export function formatIntelligenceDurationMs(ms?: number | null): string {
+export function formatIntelligenceDurationMs(
+  ms?: number | null,
+  t?: IntelligenceTranslate,
+): string {
   if (ms === undefined || ms === null || !Number.isFinite(ms) || ms <= 0) {
     return "—";
   }
-  if (ms < 1000) return `${Math.round(ms)} ms`;
+  if (ms < 1000) {
+    return t
+      ? t("intelligenceCheck.duration.ms", { value: Math.round(ms) })
+      : `${Math.round(ms)} ms`;
+  }
   if (ms < 60_000) {
     const sec = ms / 1000;
-    return `${Number.isInteger(sec) ? sec : sec.toFixed(1)} 秒`;
+    const formatted = Number.isInteger(sec) ? String(sec) : sec.toFixed(1);
+    return t
+      ? t("intelligenceCheck.duration.seconds", { value: formatted })
+      : `${formatted} 秒`;
   }
-  return formatIntelligenceDuration(Math.round(ms / 1000));
+  return formatIntelligenceDuration(Math.round(ms / 1000), t);
 }
 
 export function normalizeIntelligenceAnswer(raw: string): string {

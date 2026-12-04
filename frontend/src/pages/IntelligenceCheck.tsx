@@ -8,6 +8,8 @@ import {
   type ReactNode,
 } from "react";
 import { useSearchParams } from "react-router-dom";
+import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import {
   Activity,
   AlertTriangle,
@@ -58,8 +60,6 @@ import { cn } from "../lib/utils";
 import {
   formatIntelligenceDuration,
   formatIntelligenceDurationMs,
-  intelligenceActionLabels,
-  intelligenceMatchModeLabels,
   intelligenceTargetConflict,
   previewIntelligenceAnswerMatch,
   type IntelligenceChannel,
@@ -72,7 +72,6 @@ import "./intelligence-check.css";
 type ChannelMeta = {
   channel: IntelligenceChannel;
   label: string;
-  modelLabel: string;
   modelKey:
     | "gpt_model"
     | "claude_model"
@@ -82,23 +81,21 @@ type ChannelMeta = {
     | "opencode_model";
   defaultModel: string;
   defaultEnabled: boolean;
-  note?: string;
+  noteKey?: "codex" | "grok" | "antigravity";
 };
 
 const CHANNELS: readonly ChannelMeta[] = [
   {
     channel: "codex",
     label: "GPT / Codex",
-    modelLabel: "GPT / Codex 模型",
     modelKey: "gpt_model",
     defaultModel: "gpt-6-astra",
     defaultEnabled: true,
-    note: "支持下方 GPT 推理强度配置",
+    noteKey: "codex",
   },
   {
     channel: "claude",
     label: "Claude",
-    modelLabel: "Claude 模型",
     modelKey: "claude_model",
     defaultModel: "claude-sonnet-4-6",
     defaultEnabled: true,
@@ -106,25 +103,22 @@ const CHANNELS: readonly ChannelMeta[] = [
   {
     channel: "grok",
     label: "Grok",
-    modelLabel: "Grok 检测模型",
     modelKey: "grok_model",
     defaultModel: "grok-4.5",
     defaultEnabled: false,
-    note: "默认关闭，开启前请核对模型",
+    noteKey: "grok",
   },
   {
     channel: "antigravity",
     label: "Antigravity",
-    modelLabel: "Antigravity 检测模型",
     modelKey: "antigravity_model",
     defaultModel: "gemini-3.8-flash-medium",
     defaultEnabled: false,
-    note: "Antigravity 内 Claude 仍归此来源",
+    noteKey: "antigravity",
   },
   {
     channel: "kiro",
     label: "Kiro",
-    modelLabel: "Kiro 检测模型",
     modelKey: "kiro_model",
     defaultModel: "claude-sonnet-4.6",
     defaultEnabled: false,
@@ -132,7 +126,6 @@ const CHANNELS: readonly ChannelMeta[] = [
   {
     channel: "opencode",
     label: "OpenCode",
-    modelLabel: "OpenCode 检测模型",
     modelKey: "opencode_model",
     defaultModel: "glm-5.3",
     defaultEnabled: false,
@@ -148,67 +141,17 @@ const CHANNEL_DISPLAY_NAMES: Record<string, string> = {
   opencode: "OpenCode",
 };
 
-const REASONING_OPTIONS = [
-  { value: "", label: "模型默认" },
-  { value: "none", label: "none" },
-  { value: "minimal", label: "minimal" },
-  { value: "low", label: "low" },
-  { value: "medium", label: "medium" },
-  { value: "high", label: "high" },
-  { value: "xhigh", label: "xhigh" },
-  { value: "max", label: "max" },
-  { value: "ultra", label: "ultra" },
-];
-
-const JUDGE_MODE_OPTIONS: ReadonlyArray<{
-  value: IntelligenceSettings["judge_mode"];
-  title: string;
-  desc: string;
-}> = [
-  {
-    value: "answer",
-    title: "仅答案",
-    desc: "输出符合预期答案即判定正常",
-  },
-  {
-    value: "latency",
-    title: "仅耗时",
-    desc: "成功耗时严格小于阈值即判定正常",
-  },
-  {
-    value: "both",
-    title: "答案和耗时均满足",
-    desc: "答案匹配且耗时达标才判定正常",
-  },
-];
-
-const ACTION_OPTIONS: ReadonlyArray<{
-  value: IntelligenceSettings["action"];
-  title: string;
-  desc: string;
-}> = [
-  {
-    value: "none",
-    title: "不自动处置",
-    desc: "仅记录结果与通过率，不改动调度",
-  },
-  {
-    value: "pause",
-    title: "暂停业务调度",
-    desc: "独立检测暂停，不覆盖人工开关",
-  },
-  {
-    value: "switch_group",
-    title: "切换分组",
-    desc: "切入指定隔离分组，恢复后自动还原",
-  },
-];
-
-const MATCH_MODE_OPTIONS = [
-  { value: "exact", label: "标准答案（完整匹配）" },
-  { value: "contains", label: "包含匹配" },
-  { value: "regex", label: "正则匹配（RE2）" },
-];
+const REASONING_VALUES = [
+  "",
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+  "ultra",
+] as const;
 
 const DURATION_PRESETS_MS = [10000, 20000, 30000, 60000] as const;
 
@@ -274,6 +217,7 @@ function isChannelEnabled(
 function summarizeChangedSections(
   current: IntelligenceSettings | null,
   saved: IntelligenceSettings | null,
+  t: TFunction,
 ): string[] {
   if (!current || !saved) return [];
   const parts: string[] = [];
@@ -291,7 +235,7 @@ function summarizeChangedSections(
     JSON.stringify(current.channels ?? null) !==
       JSON.stringify(saved.channels ?? null)
   ) {
-    parts.push("模型与判定");
+    parts.push(t("intelligenceCheck.modelsCard.title"));
   }
   if (
     current.interval_seconds !== saved.interval_seconds ||
@@ -305,7 +249,7 @@ function summarizeChangedSections(
     current.recovery_initial_seconds !== saved.recovery_initial_seconds ||
     current.recovery_min_seconds !== saved.recovery_min_seconds
   ) {
-    parts.push("频率与资源");
+    parts.push(t("intelligenceCheck.scheduleCard.title"));
   }
   if (
     current.action !== saved.action ||
@@ -313,15 +257,16 @@ function summarizeChangedSections(
     current.recover_threshold !== saved.recover_threshold ||
     current.target_group_id !== saved.target_group_id
   ) {
-    parts.push("自动处置");
+    parts.push(t("intelligenceCheck.policyCard.title"));
   }
   if (JSON.stringify(current.questions) !== JSON.stringify(saved.questions)) {
-    parts.push("检测题库");
+    parts.push(t("intelligenceCheck.questionsSection.title"));
   }
   return parts;
 }
 
 export default function IntelligenceCheck() {
+  const { t } = useTranslation();
   const baseId = useId();
   const [params, setParams] = useSearchParams();
   const accountID = Number(params.get("account_id")) || undefined;
@@ -348,16 +293,85 @@ export default function IntelligenceCheck() {
     !!settings && JSON.stringify(settings) !== JSON.stringify(saved);
 
   const changedSections = useMemo(
-    () => summarizeChangedSections(settings, saved),
-    [settings, saved],
+    () => summarizeChangedSections(settings, saved, t),
+    [settings, saved, t],
+  );
+
+  const reasoningOptions = useMemo(
+    () =>
+      REASONING_VALUES.map((value) => ({
+        value,
+        label:
+          value === ""
+            ? t("intelligenceCheck.modelsCard.reasoningDefault")
+            : value,
+      })),
+    [t],
+  );
+
+  const judgeModeOptions = useMemo(
+    () =>
+      [
+        {
+          value: "answer" as const,
+          title: t("intelligenceCheck.judgeMode.answer"),
+          desc: t("intelligenceCheck.judgeMode.answerDesc"),
+        },
+        {
+          value: "latency" as const,
+          title: t("intelligenceCheck.judgeMode.latency"),
+          desc: t("intelligenceCheck.judgeMode.latencyDesc"),
+        },
+        {
+          value: "both" as const,
+          title: t("intelligenceCheck.judgeMode.both"),
+          desc: t("intelligenceCheck.judgeMode.bothDesc"),
+        },
+      ] as const,
+    [t],
+  );
+
+  const actionOptions = useMemo(
+    () =>
+      [
+        {
+          value: "none" as const,
+          title: t("intelligenceCheck.action.none"),
+          desc: t("intelligenceCheck.action.noneDesc"),
+        },
+        {
+          value: "pause" as const,
+          title: t("intelligenceCheck.action.pause"),
+          desc: t("intelligenceCheck.action.pauseDesc"),
+        },
+        {
+          value: "switch_group" as const,
+          title: t("intelligenceCheck.action.switch_group"),
+          desc: t("intelligenceCheck.action.switch_groupDesc"),
+        },
+      ] as const,
+    [t],
+  );
+
+  const matchModeOptions = useMemo(
+    () => [
+      { value: "exact", label: t("intelligenceCheck.matchMode.exactOption") },
+      {
+        value: "contains",
+        label: t("intelligenceCheck.matchMode.containsOption"),
+      },
+      { value: "regex", label: t("intelligenceCheck.matchMode.regexOption") },
+    ],
+    [t],
   );
 
   useEffect(() => {
-    if (targetConflict)
+    if (targetConflict) {
       conflictPanel.current?.scrollIntoView({
         behavior: "smooth",
         block: "center",
       });
+    }
   }, [targetConflict]);
 
   useEffect(() => {
@@ -397,8 +411,9 @@ export default function IntelligenceCheck() {
       key: K,
       value: IntelligenceSettings[K],
     ) => {
-      if (key === "action" || key === "target_group_id")
+      if (key === "action" || key === "target_group_id") {
         setTargetConflict(null);
+      }
       setSettings((s) => (s ? { ...s, [key]: value } : s));
     },
     [],
@@ -435,7 +450,9 @@ export default function IntelligenceCheck() {
         if (conflict) setTargetConflict(conflict);
         showToast(
           conflict
-            ? `有 ${conflict.conflict_count} 个账号的检测通道不兼容，请处理下方列表后重新保存`
+            ? t("intelligenceCheck.toast.conflict", {
+                count: conflict.conflict_count,
+              })
             : getErrorMessage(e),
           "error",
         );
@@ -443,7 +460,7 @@ export default function IntelligenceCheck() {
         setBusy(false);
       }
     },
-    [showToast],
+    [showToast, t],
   );
 
   const save = useCallback(
@@ -454,8 +471,8 @@ export default function IntelligenceCheck() {
         setSettings(next);
         setSaved(next);
         setTargetConflict(null);
-      }, "检测配置和题库已保存"),
-    [mutate, settings],
+      }, t("intelligenceCheck.toast.saved")),
+    [mutate, settings, t],
   );
 
   const discardChanges = useCallback(() => {
@@ -465,8 +482,8 @@ export default function IntelligenceCheck() {
     setEditor((prev) =>
       prev && saved.questions.some((q) => q.id === prev) ? prev : null,
     );
-    showToast("已还原未保存的更改");
-  }, [saved, showToast]);
+    showToast(t("intelligenceCheck.toast.discarded"));
+  }, [saved, showToast, t]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -490,7 +507,7 @@ export default function IntelligenceCheck() {
       );
       refreshIntelligenceBars();
       setTargetConflict(null);
-    }, "已关闭所列账号的自动检测，请重新保存配置");
+    }, t("intelligenceCheck.toast.conflictsDisabled"));
 
   const question = settings?.questions.find((q) => q.id === editor);
   const editQuestion = (patch: Partial<IntelligenceQuestion>) => {
@@ -520,7 +537,7 @@ export default function IntelligenceCheck() {
     const copy: IntelligenceQuestion = {
       ...source,
       id,
-      name: `${source.name}（副本）`,
+      name: `${source.name}${t("intelligenceCheck.questionsSection.copySuffix")}`,
       enabled: false,
     };
     const idx = settings.questions.findIndex((q) => q.id === source.id);
@@ -538,7 +555,7 @@ export default function IntelligenceCheck() {
       ...settings.questions,
       {
         id,
-        name: "新题目",
+        name: t("intelligenceCheck.questionsSection.newQuestionName"),
         prompt: "",
         expected_answer: "",
         match_mode: "exact",
@@ -596,16 +613,16 @@ export default function IntelligenceCheck() {
   const adaptiveBoundsError = useMemo(() => {
     if (!settings?.adaptive_enabled) return "";
     if (settings.pause_max_seconds < settings.pause_initial_seconds) {
-      return "暂停最大间隔不能小于暂停初始间隔。";
+      return t("intelligenceCheck.scheduleCard.boundsErrorPauseMax");
     }
     if (settings.recovery_min_seconds > settings.recovery_initial_seconds) {
-      return "恢复确认最短间隔不能大于恢复确认初始间隔。";
+      return t("intelligenceCheck.scheduleCard.boundsErrorRecoveryMin");
     }
     if (settings.recovery_initial_seconds > settings.pause_initial_seconds) {
-      return "恢复确认初始间隔不能大于暂停初始间隔。";
+      return t("intelligenceCheck.scheduleCard.boundsErrorRecoveryInitial");
     }
     return "";
-  }, [settings]);
+  }, [settings, t]);
 
   const targetGroupName = useMemo(() => {
     if (!settings?.target_group_id) return "";
@@ -634,14 +651,18 @@ export default function IntelligenceCheck() {
 
   const regexIssue = useMemo(() => {
     if (!question || question.match_mode !== "regex") return "";
-    if (!question.expected_answer) return "请输入正则表达式";
+    if (!question.expected_answer) {
+      return t("intelligenceCheck.questionsSection.regexEmpty");
+    }
     try {
       new RegExp(question.expected_answer);
       return "";
     } catch (e) {
-      return e instanceof Error ? e.message : "正则表达式语法有误";
+      return e instanceof Error
+        ? e.message
+        : t("intelligenceCheck.questionsSection.regexInvalid");
     }
-  }, [question]);
+  }, [question, t]);
 
   const matchPreview = useMemo(() => {
     if (!question || !sampleOutput.trim()) return null;
@@ -658,7 +679,7 @@ export default function IntelligenceCheck() {
     const id = `${baseId}-${key}`;
     const value = settings?.[key];
     const metaText = options?.duration
-      ? formatIntelligenceDuration(value)
+      ? formatIntelligenceDuration(value, t)
       : options?.unitLabel;
     return (
       <Field
@@ -683,8 +704,8 @@ export default function IntelligenceCheck() {
   return (
     <div className="intelligence-page">
       <PageHeader
-        title="降智检测"
-        description="固定账号逐题检测，记录答案与耗时，按已保存策略处理连续结果。"
+        title={t("intelligenceCheck.title")}
+        description={t("intelligenceCheck.description")}
         titleAdornment={
           settings ? (
             <div className="flex flex-wrap items-center gap-1.5">
@@ -693,7 +714,9 @@ export default function IntelligenceCheck() {
                 dot
                 pulse={settings.enabled}
               >
-                {settings.enabled ? "自动检测已开启" : "仅手动检测"}
+                {settings.enabled
+                  ? t("intelligenceCheck.header.autoEnabledBadge")
+                  : t("intelligenceCheck.header.manualOnlyBadge")}
               </ValuePill>
               <span className="rounded-full border border-border/75 bg-muted/45 px-2 py-0.5 font-mono text-[11px] tabular-nums text-muted-foreground">
                 rev.{settings.revision}
@@ -706,7 +729,7 @@ export default function IntelligenceCheck() {
             {dirty && (
               <>
                 <ValuePill tone="warning" dot>
-                  有未保存更改
+                  {t("intelligenceCheck.header.unsavedBadge")}
                 </ValuePill>
                 <Button
                   type="button"
@@ -716,7 +739,7 @@ export default function IntelligenceCheck() {
                   onClick={discardChanges}
                 >
                   <RotateCcw className="size-3.5" />
-                  放弃更改
+                  {t("intelligenceCheck.header.discardChanges")}
                 </Button>
               </>
             )}
@@ -730,7 +753,7 @@ export default function IntelligenceCheck() {
               ) : (
                 <Save className="size-4" />
               )}
-              保存配置
+              {t("intelligenceCheck.header.saveConfig")}
             </Button>
           </div>
         }
@@ -739,8 +762,10 @@ export default function IntelligenceCheck() {
       {configError && !settings ? (
         <StateShell
           variant="page"
-          error={`配置加载失败：${configError}。请刷新页面重试。`}
-          errorTitle="降智检测配置加载失败"
+          error={t("intelligenceCheck.loading.errorBanner", {
+            error: configError,
+          })}
+          errorTitle={t("intelligenceCheck.loading.errorTitle")}
           onRetry={() => setReloadToken((n) => n + 1)}
         >
           {null}
@@ -749,8 +774,8 @@ export default function IntelligenceCheck() {
         <StateShell
           variant="page"
           loading
-          loadingTitle="正在加载降智检测配置…"
-          loadingDescription="同步检测策略、渠道模型与题目库"
+          loadingTitle={t("intelligenceCheck.loading.title")}
+          loadingDescription={t("intelligenceCheck.loading.description")}
         >
           {null}
         </StateShell>
@@ -761,14 +786,16 @@ export default function IntelligenceCheck() {
           role="alert"
           className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/40 bg-destructive/8 px-4 py-3 text-sm text-destructive"
         >
-          <span>配置加载失败：{configError}。请刷新页面重试。</span>
+          <span>
+            {t("intelligenceCheck.loading.errorBanner", { error: configError })}
+          </span>
           <Button
             type="button"
             variant="outline"
             size="sm"
             onClick={() => setReloadToken((n) => n + 1)}
           >
-            重试
+            {t("intelligenceCheck.loading.retry")}
           </Button>
         </div>
       )}
@@ -776,7 +803,10 @@ export default function IntelligenceCheck() {
       {settings && (
         <>
           {/* ===== Top At-a-Glance Strategy Overview ===== */}
-          <div className="ic-overview-grid" aria-label="当前检测策略概览">
+          <div
+            className="ic-overview-grid"
+            aria-label={t("intelligenceCheck.overview.ariaLabel")}
+          >
             <button
               type="button"
               className="ic-kpi-card"
@@ -784,19 +814,25 @@ export default function IntelligenceCheck() {
               onClick={() => scrollToSection("ic-card-models")}
             >
               <div className="ic-kpi-top">
-                <span className="ic-kpi-label">自动检测状态</span>
+                <span className="ic-kpi-label">
+                  {t("intelligenceCheck.overview.autoStatusLabel")}
+                </span>
                 <span className="ic-kpi-icon">
                   <FlaskConical className="size-4" />
                 </span>
               </div>
               <div className="ic-kpi-value">
-                <span>{settings.enabled ? "运行中" : "已关闭"}</span>
+                <span>
+                  {settings.enabled
+                    ? t("intelligenceCheck.overview.running")
+                    : t("intelligenceCheck.overview.closed")}
+                </span>
               </div>
               <div className="ic-kpi-sub">
                 <span className="truncate">
                   {settings.new_accounts_enabled
-                    ? "新账号默认参与自动检测"
-                    : "新账号默认不参与"}
+                    ? t("intelligenceCheck.overview.newAccountsOn")
+                    : t("intelligenceCheck.overview.newAccountsOff")}
                 </span>
               </div>
             </button>
@@ -808,7 +844,9 @@ export default function IntelligenceCheck() {
               onClick={() => scrollToSection("ic-card-sources")}
             >
               <div className="ic-kpi-top">
-                <span className="ic-kpi-label">活跃检测来源</span>
+                <span className="ic-kpi-label">
+                  {t("intelligenceCheck.overview.activeSourcesLabel")}
+                </span>
                 <span className="ic-kpi-icon">
                   <Layers className="size-4" />
                 </span>
@@ -838,7 +876,7 @@ export default function IntelligenceCheck() {
                     </span>
                   </span>
                 ) : (
-                  <span>尚未开启任何自动来源</span>
+                  <span>{t("intelligenceCheck.overview.noActiveSources")}</span>
                 )}
               </div>
             </button>
@@ -850,20 +888,26 @@ export default function IntelligenceCheck() {
               onClick={() => scrollToSection("ic-card-schedule")}
             >
               <div className="ic-kpi-top">
-                <span className="ic-kpi-label">频率与调度</span>
+                <span className="ic-kpi-label">
+                  {t("intelligenceCheck.overview.scheduleLabel")}
+                </span>
                 <span className="ic-kpi-icon">
                   <Gauge className="size-4" />
                 </span>
               </div>
               <div className="ic-kpi-value">
                 <span>
-                  {formatIntelligenceDuration(settings.interval_seconds)}
+                  {formatIntelligenceDuration(settings.interval_seconds, t)}
                 </span>
               </div>
               <div className="ic-kpi-sub">
                 <span className="truncate">
-                  并发 {settings.concurrency} ·{" "}
-                  {settings.adaptive_enabled ? "自适应退避已开" : "固定间隔"}
+                  {t("intelligenceCheck.overview.scheduleSub", {
+                    concurrency: settings.concurrency,
+                    mode: settings.adaptive_enabled
+                      ? t("intelligenceCheck.overview.adaptiveOn")
+                      : t("intelligenceCheck.overview.fixedInterval"),
+                  })}
                 </span>
               </div>
             </button>
@@ -881,7 +925,9 @@ export default function IntelligenceCheck() {
               onClick={() => scrollToSection("intelligence-questions-title")}
             >
               <div className="ic-kpi-top">
-                <span className="ic-kpi-label">启用题库与处置</span>
+                <span className="ic-kpi-label">
+                  {t("intelligenceCheck.overview.questionsActionLabel")}
+                </span>
                 <span className="ic-kpi-icon">
                   <BookOpenCheck className="size-4" />
                 </span>
@@ -889,16 +935,21 @@ export default function IntelligenceCheck() {
               <div className="ic-kpi-value">
                 <span>{enabledQuestionCount}</span>
                 <span className="text-sm font-normal text-muted-foreground">
-                  / {settings.questions.length} 题
+                  {t("intelligenceCheck.overview.questionsUnit", {
+                    total: settings.questions.length,
+                  })}
                 </span>
               </div>
               <div className="ic-kpi-sub">
                 <span className="truncate">
                   {settings.enabled && enabledQuestionCount === 0
-                    ? "开启自动检测需至少启用 1 道题"
+                    ? t("intelligenceCheck.overview.needEnabledQuestion")
                     : settings.action === "none"
-                      ? "仅记录，不自动处置"
-                      : `连错 ${settings.degrade_threshold} 次 → ${intelligenceActionLabels[settings.action]}`}
+                      ? t("intelligenceCheck.overview.recordOnly")
+                      : t("intelligenceCheck.overview.actionSummary", {
+                          threshold: settings.degrade_threshold,
+                          action: t(`intelligenceCheck.action.${settings.action}`),
+                        })}
                 </span>
               </div>
             </button>
@@ -918,15 +969,13 @@ export default function IntelligenceCheck() {
                       id="intelligence-settings-title"
                       className="ic-section-title"
                     >
-                      检测配置
+                      {t("intelligenceCheck.configSection.title")}
                     </h2>
                   </div>
                 </div>
                 <p className="ic-section-caption flex items-start gap-1.5">
                   <Info className="mt-0.5 size-3.5 shrink-0" />
-                  <span>
-                    代理、客户端身份、指纹和时区沿用账号或全局配置（未绑代理则直连）。
-                  </span>
+                  <span>{t("intelligenceCheck.configSection.proxyNote")}</span>
                 </p>
               </div>
 
@@ -939,10 +988,10 @@ export default function IntelligenceCheck() {
                     </span>
                     <div className="min-w-0">
                       <h3 className="text-sm font-semibold leading-tight text-foreground">
-                        模型与判定
+                        {t("intelligenceCheck.modelsCard.title")}
                       </h3>
                       <p className="mt-0.5 text-xs text-muted-foreground">
-                        控制自动检测总开关、各渠道检测模型与通过判定标准
+                        {t("intelligenceCheck.modelsCard.subtitle")}
                       </p>
                     </div>
                   </div>
@@ -950,7 +999,9 @@ export default function IntelligenceCheck() {
                     tone={settings.enabled ? "success" : "neutral"}
                     dot
                   >
-                    {settings.enabled ? "自动已开" : "手动模式"}
+                    {settings.enabled
+                      ? t("intelligenceCheck.modelsCard.autoOnPill")
+                      : t("intelligenceCheck.modelsCard.manualPill")}
                   </ValuePill>
                 </div>
 
@@ -964,14 +1015,18 @@ export default function IntelligenceCheck() {
                     >
                       <div className="min-w-0 space-y-1">
                         <div className="flex items-center gap-2 text-sm font-medium text-foreground">
-                          <span>自动检测总开关</span>
+                          <span>
+                            {t("intelligenceCheck.modelsCard.masterSwitch")}
+                          </span>
                         </div>
                         <p className="text-xs leading-relaxed text-muted-foreground">
-                          保存后生效；关闭时仍可手动检测。
+                          {t("intelligenceCheck.modelsCard.masterSwitchDesc")}
                         </p>
                       </div>
                       <Switch
-                        aria-label="自动检测总开关"
+                        aria-label={t(
+                          "intelligenceCheck.modelsCard.masterSwitch",
+                        )}
                         checked={settings.enabled}
                         onCheckedChange={(v) => change("enabled", v)}
                       />
@@ -983,14 +1038,18 @@ export default function IntelligenceCheck() {
                     >
                       <div className="min-w-0 space-y-1">
                         <div className="text-sm font-medium text-foreground">
-                          新增账号默认检测
+                          {t("intelligenceCheck.modelsCard.newAccountsSwitch")}
                         </div>
                         <p className="text-xs leading-relaxed text-muted-foreground">
-                          仅对已开启来源的新账号生效；切换分组时限同来源。已有账号不受影响。
+                          {t(
+                            "intelligenceCheck.modelsCard.newAccountsSwitchDesc",
+                          )}
                         </p>
                       </div>
                       <Switch
-                        aria-label="新增账号默认检测"
+                        aria-label={t(
+                          "intelligenceCheck.modelsCard.newAccountsSwitch",
+                        )}
                         checked={settings.new_accounts_enabled}
                         onCheckedChange={(v) =>
                           change("new_accounts_enabled", v)
@@ -1004,10 +1063,10 @@ export default function IntelligenceCheck() {
                     <div className="flex flex-wrap items-start justify-between gap-2 sm:flex-nowrap">
                       <div className="min-w-0 flex-1">
                         <h4 className="text-sm font-semibold text-foreground">
-                          自动检测来源与模型
+                          {t("intelligenceCheck.modelsCard.sourcesTitle")}
                         </h4>
                         <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-                          按账号来源独立控制，不按调用模型名分类；保存后停止关闭来源的新自动检测，手动立即检测不受影响。
+                          {t("intelligenceCheck.modelsCard.sourcesDesc")}
                         </p>
                       </div>
                       <ValuePill
@@ -1015,7 +1074,7 @@ export default function IntelligenceCheck() {
                         count={`${enabledChannels.length}/${CHANNELS.length}`}
                         className="shrink-0"
                       >
-                        已启用来源
+                        {t("intelligenceCheck.modelsCard.enabledSourcesPill")}
                       </ValuePill>
                     </div>
 
@@ -1052,12 +1111,21 @@ export default function IntelligenceCheck() {
                                     {item.label}
                                   </div>
                                   <div className="text-[11px] text-muted-foreground">
-                                    {enabled ? "自动检测已启用" : "仅手动检测"}
+                                    {enabled
+                                      ? t(
+                                          "intelligenceCheck.modelsCard.channelAutoOn",
+                                        )
+                                      : t(
+                                          "intelligenceCheck.modelsCard.channelManualOnly",
+                                        )}
                                   </div>
                                 </div>
                               </div>
                               <Switch
-                                aria-label={`${item.label} 自动降智检测`}
+                                aria-label={t(
+                                  "intelligenceCheck.modelsCard.channelSwitchAria",
+                                  { label: item.label },
+                                )}
                                 checked={enabled}
                                 onCheckedChange={(val) =>
                                   toggleChannel(item.channel, val)
@@ -1070,7 +1138,9 @@ export default function IntelligenceCheck() {
                                 htmlFor={inputId}
                                 className="text-xs font-medium text-muted-foreground"
                               >
-                                {item.modelLabel}
+                                {t(
+                                  `intelligenceCheck.modelsCard.channelModels.${item.channel}`,
+                                )}
                               </label>
                               <Input
                                 id={inputId}
@@ -1084,9 +1154,11 @@ export default function IntelligenceCheck() {
                                   change(item.modelKey, e.target.value)
                                 }
                               />
-                              {item.note && (
+                              {item.noteKey && (
                                 <span className="text-[11px] leading-snug text-muted-foreground/85">
-                                  {item.note}
+                                  {t(
+                                    `intelligenceCheck.modelsCard.channelNotes.${item.noteKey}`,
+                                  )}
                                 </span>
                               )}
                             </div>
@@ -1101,14 +1173,14 @@ export default function IntelligenceCheck() {
                     <fieldset className="space-y-2.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <legend className="text-sm font-medium text-foreground">
-                          判断方式
+                          {t("intelligenceCheck.modelsCard.judgeModeLabel")}
                         </legend>
                         <span className="text-xs text-muted-foreground">
-                          仅完整成功响应参与判定，耗时必须严格小于题目阈值
+                          {t("intelligenceCheck.modelsCard.judgeModeHint")}
                         </span>
                       </div>
                       <div className="ic-choice-grid">
-                        {JUDGE_MODE_OPTIONS.map((opt) => {
+                        {judgeModeOptions.map((opt) => {
                           const selected = settings.judge_mode === opt.value;
                           return (
                             <label
@@ -1146,21 +1218,31 @@ export default function IntelligenceCheck() {
                             htmlFor={`${baseId}-reasoning-effort`}
                             className="ic-field-label"
                           >
-                            GPT 推理强度
+                            {t(
+                              "intelligenceCheck.modelsCard.reasoningEffortLabel",
+                            )}
                           </label>
-                          <span className="ic-field-meta">仅 Codex 生效</span>
+                          <span className="ic-field-meta">
+                            {t(
+                              "intelligenceCheck.modelsCard.reasoningEffortTag",
+                            )}
+                          </span>
                         </div>
                         <p className="ic-field-hint">
-                          控制 GPT / Codex 通道发起检测时的 reasoning.effort 参数；Claude 等来源不发送该字段。
+                          {t(
+                            "intelligenceCheck.modelsCard.reasoningEffortHint",
+                          )}
                         </p>
                       </div>
                       <div className="w-full shrink-0 sm:w-44">
                         <Select
                           id={`${baseId}-reasoning-effort`}
-                          aria-label="GPT 推理强度"
+                          aria-label={t(
+                            "intelligenceCheck.modelsCard.reasoningEffortLabel",
+                          )}
                           value={settings.reasoning_effort}
                           onValueChange={(v) => change("reasoning_effort", v)}
-                          options={REASONING_OPTIONS}
+                          options={reasoningOptions}
                         />
                       </div>
                     </div>
@@ -1177,15 +1259,19 @@ export default function IntelligenceCheck() {
                     </span>
                     <div className="min-w-0">
                       <h3 className="text-sm font-semibold leading-tight text-foreground">
-                        频率与资源
+                        {t("intelligenceCheck.scheduleCard.title")}
                       </h3>
                       <p className="mt-0.5 text-xs text-muted-foreground">
-                        调节巡检周期、并发上限、记录保留及自适应退避策略
+                        {t("intelligenceCheck.scheduleCard.subtitle")}
                       </p>
                     </div>
                   </div>
-                  <ValuePill tone={settings.adaptive_enabled ? "info" : "neutral"}>
-                    {settings.adaptive_enabled ? "自适应退避" : "固定间隔"}
+                  <ValuePill
+                    tone={settings.adaptive_enabled ? "info" : "neutral"}
+                  >
+                    {settings.adaptive_enabled
+                      ? t("intelligenceCheck.scheduleCard.adaptiveBadge")
+                      : t("intelligenceCheck.scheduleCard.fixedBadge")}
                   </ValuePill>
                 </div>
 
@@ -1193,21 +1279,21 @@ export default function IntelligenceCheck() {
                   <div className="grid gap-4 sm:grid-cols-3">
                     {renderNumericField(
                       "interval_seconds",
-                      "正常间隔（秒）",
+                      t("intelligenceCheck.scheduleCard.intervalSeconds"),
                       1,
                       86400,
                       { duration: true },
                     )}
                     {renderNumericField(
                       "retry_seconds",
-                      "异常重试间隔（秒）",
+                      t("intelligenceCheck.scheduleCard.retrySeconds"),
                       1,
                       86400,
                       { duration: true },
                     )}
                     {renderNumericField(
                       "timeout_seconds",
-                      "请求超时（秒）",
+                      t("intelligenceCheck.scheduleCard.timeoutSeconds"),
                       1,
                       3600,
                       { duration: true },
@@ -1215,15 +1301,27 @@ export default function IntelligenceCheck() {
                   </div>
 
                   <div className="grid gap-4 sm:grid-cols-2">
-                    {renderNumericField("concurrency", "全局检测并发", 1, 100, {
-                      unitLabel: "手动 + 自动共享",
-                    })}
+                    {renderNumericField(
+                      "concurrency",
+                      t("intelligenceCheck.scheduleCard.concurrency"),
+                      1,
+                      100,
+                      {
+                        unitLabel: t(
+                          "intelligenceCheck.scheduleCard.concurrencyUnit",
+                        ),
+                      },
+                    )}
                     {renderNumericField(
                       "retention",
-                      "每账号保留记录",
+                      t("intelligenceCheck.scheduleCard.retention"),
                       1,
                       10000,
-                      { unitLabel: "条 / 账号" },
+                      {
+                        unitLabel: t(
+                          "intelligenceCheck.scheduleCard.retentionUnit",
+                        ),
+                      },
                     )}
                   </div>
 
@@ -1240,19 +1338,27 @@ export default function IntelligenceCheck() {
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="text-sm font-semibold text-foreground">
-                              自适应检测
+                              {t(
+                                "intelligenceCheck.scheduleCard.adaptiveTitle",
+                              )}
                             </span>
                             {settings.adaptive_enabled && (
-                              <ValuePill tone="primary">已启用</ValuePill>
+                              <ValuePill tone="primary">
+                                {t(
+                                  "intelligenceCheck.scheduleCard.adaptiveEnabledPill",
+                                )}
+                              </ValuePill>
                             )}
                           </div>
                           <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-                            暂停后未通过则间隔翻倍；检测正常后加速确认。恢复调度后，正常检测逐步减轻历史退避。关闭时沿用固定间隔。
+                            {t("intelligenceCheck.scheduleCard.adaptiveDesc")}
                           </p>
                         </div>
                       </div>
                       <Switch
-                        aria-label="自适应检测"
+                        aria-label={t(
+                          "intelligenceCheck.scheduleCard.adaptiveTitle",
+                        )}
                         checked={settings.adaptive_enabled ?? false}
                         onCheckedChange={(v) => change("adaptive_enabled", v)}
                       />
@@ -1262,39 +1368,45 @@ export default function IntelligenceCheck() {
                       <div className="space-y-4 border-t border-border/70 pt-4">
                         <div className="ic-flow-strip">
                           <span className="text-[11px] font-medium text-muted-foreground">
-                            退避
+                            {t("intelligenceCheck.scheduleCard.flowBackoff")}
                           </span>
                           <span className="ic-flow-node">
                             {formatIntelligenceDuration(
                               settings.pause_initial_seconds,
+                              t,
                             )}
                           </span>
                           <ArrowRight className="size-3 text-muted-foreground" />
                           <span className="text-[11px] text-muted-foreground">
-                            ×2 指数退避
+                            {t("intelligenceCheck.scheduleCard.flowDouble")}
                           </span>
                           <ArrowRight className="size-3 text-muted-foreground" />
                           <span className="ic-flow-node">
-                            上限{" "}
-                            {formatIntelligenceDuration(
-                              settings.pause_max_seconds,
-                            )}
+                            {t("intelligenceCheck.scheduleCard.flowCap", {
+                              duration: formatIntelligenceDuration(
+                                settings.pause_max_seconds,
+                                t,
+                              ),
+                            })}
                           </span>
                           <span className="mx-1 text-border">|</span>
                           <span className="text-[11px] font-medium text-muted-foreground">
-                            恢复确认
+                            {t("intelligenceCheck.scheduleCard.flowRecovery")}
                           </span>
                           <span className="ic-flow-node">
                             {formatIntelligenceDuration(
                               settings.recovery_initial_seconds,
+                              t,
                             )}
                           </span>
                           <ArrowRight className="size-3 text-muted-foreground" />
                           <span className="ic-flow-node">
-                            最短{" "}
-                            {formatIntelligenceDuration(
-                              settings.recovery_min_seconds,
-                            )}
+                            {t("intelligenceCheck.scheduleCard.flowMin", {
+                              duration: formatIntelligenceDuration(
+                                settings.recovery_min_seconds,
+                                t,
+                              ),
+                            })}
                           </span>
                         </div>
 
@@ -1311,28 +1423,34 @@ export default function IntelligenceCheck() {
                         <div className="grid gap-4 sm:grid-cols-2">
                           {renderNumericField(
                             "pause_initial_seconds",
-                            "暂停初始间隔（秒）",
+                            t(
+                              "intelligenceCheck.scheduleCard.pauseInitialSeconds",
+                            ),
                             1,
                             2592000,
                             { duration: true },
                           )}
                           {renderNumericField(
                             "pause_max_seconds",
-                            "暂停最大间隔（秒）",
+                            t("intelligenceCheck.scheduleCard.pauseMaxSeconds"),
                             1,
                             2592000,
                             { duration: true },
                           )}
                           {renderNumericField(
                             "recovery_initial_seconds",
-                            "恢复确认初始间隔（秒）",
+                            t(
+                              "intelligenceCheck.scheduleCard.recoveryInitialSeconds",
+                            ),
                             1,
                             2592000,
                             { duration: true },
                           )}
                           {renderNumericField(
                             "recovery_min_seconds",
-                            "恢复确认最短间隔（秒）",
+                            t(
+                              "intelligenceCheck.scheduleCard.recoveryMinSeconds",
+                            ),
                             1,
                             2592000,
                             { duration: true },
@@ -1340,8 +1458,7 @@ export default function IntelligenceCheck() {
                         </div>
 
                         <p className="text-xs leading-relaxed text-muted-foreground">
-                          恢复确认间隔逐次减半（最短间隔至少一分钟时按整分钟向下取整），直到达到下方连续通过次数。实际等待有最多
-                          10% 的提前抖动。最大间隔越长，发现恢复可能越晚。
+                          {t("intelligenceCheck.scheduleCard.adaptiveNote")}
                         </p>
                       </div>
                     )}
@@ -1358,10 +1475,10 @@ export default function IntelligenceCheck() {
                     </span>
                     <div className="min-w-0">
                       <h3 className="text-sm font-semibold leading-tight text-foreground">
-                        自动处置
+                        {t("intelligenceCheck.policyCard.title")}
                       </h3>
                       <p className="mt-0.5 text-xs text-muted-foreground">
-                        连续未通过达到阈值时的自动隔离动作与恢复门槛
+                        {t("intelligenceCheck.policyCard.subtitle")}
                       </p>
                     </div>
                   </div>
@@ -1369,17 +1486,17 @@ export default function IntelligenceCheck() {
                     tone={settings.action === "none" ? "neutral" : "warning"}
                     dot
                   >
-                    {intelligenceActionLabels[settings.action]}
+                    {t(`intelligenceCheck.action.${settings.action}`)}
                   </ValuePill>
                 </div>
 
                 <div className="ic-card-body space-y-5">
                   <fieldset className="space-y-2.5">
                     <legend className="text-sm font-medium text-foreground">
-                      达到未通过阈值时
+                      {t("intelligenceCheck.policyCard.actionLegend")}
                     </legend>
                     <div className="ic-choice-grid">
-                      {ACTION_OPTIONS.map((opt) => {
+                      {actionOptions.map((opt) => {
                         const selected = settings.action === opt.value;
                         return (
                           <label
@@ -1413,36 +1530,57 @@ export default function IntelligenceCheck() {
                   <div className="grid gap-4 sm:grid-cols-2">
                     {renderNumericField(
                       "degrade_threshold",
-                      "连续未通过次数",
+                      t("intelligenceCheck.policyCard.degradeThreshold"),
                       1,
                       1000,
-                      { unitLabel: "触发处置" },
+                      {
+                        unitLabel: t(
+                          "intelligenceCheck.policyCard.degradeUnit",
+                        ),
+                      },
                     )}
                     {renderNumericField(
                       "recover_threshold",
-                      "连续恢复次数",
+                      t("intelligenceCheck.policyCard.recoverThreshold"),
                       1,
                       1000,
-                      { unitLabel: "自动解除" },
+                      {
+                        unitLabel: t(
+                          "intelligenceCheck.policyCard.recoverUnit",
+                        ),
+                      },
                     )}
                     {settings.action === "switch_group" && (
                       <Field
                         id={`${baseId}-target-group`}
-                        label="目标分组"
+                        label={t("intelligenceCheck.policyCard.targetGroup")}
                         className="sm:col-span-2"
-                        hint="切组仅允许与已启用检测来源兼容的分组；保存时会自动校验冲突账号。"
+                        hint={t("intelligenceCheck.policyCard.targetGroupHint")}
                       >
                         <Select
                           id={`${baseId}-target-group`}
-                          aria-label="目标分组"
+                          aria-label={t(
+                            "intelligenceCheck.policyCard.targetGroup",
+                          )}
                           value={String(settings.target_group_id || "")}
                           onValueChange={(v) =>
                             change("target_group_id", Number(v))
                           }
-                          placeholder="选择分组"
+                          placeholder={t(
+                            "intelligenceCheck.policyCard.targetGroupPlaceholder",
+                          )}
                           options={eligibleGroups.map((g) => ({
                             value: String(g.id),
-                            label: `${g.name}（${CHANNEL_DISPLAY_NAMES[g.channel ?? "codex"] ?? g.channel}）`,
+                            label: t(
+                              "intelligenceCheck.policyCard.groupOptionLabel",
+                              {
+                                name: g.name,
+                                channel:
+                                  CHANNEL_DISPLAY_NAMES[g.channel ?? "codex"] ??
+                                  g.channel ??
+                                  "Codex",
+                              },
+                            ),
                           }))}
                         />
                       </Field>
@@ -1454,20 +1592,34 @@ export default function IntelligenceCheck() {
                     <div className="ic-flow-strip">
                       <span className="ic-flow-node text-destructive">
                         <XCircle className="size-3.5" />
-                        连续 {settings.degrade_threshold} 次未通过
+                        {t("intelligenceCheck.policyCard.flowDegrade", {
+                          count: settings.degrade_threshold,
+                        })}
                       </span>
                       <ArrowRight className="size-3.5 text-muted-foreground" />
                       <span className="ic-flow-node text-amber-700 dark:text-amber-300">
                         <PauseCircle className="size-3.5" />
                         {settings.action === "pause"
-                          ? "暂停业务调度"
-                          : `切入${targetGroupName ? `「${targetGroupName}」` : "目标分组"}`}
+                          ? t("intelligenceCheck.policyCard.flowPause")
+                          : targetGroupName
+                            ? t(
+                                "intelligenceCheck.policyCard.flowSwitchGroup",
+                                { name: targetGroupName },
+                              )
+                            : t(
+                                "intelligenceCheck.policyCard.flowSwitchGroupFallback",
+                              )}
                       </span>
                       <ArrowRight className="size-3.5 text-muted-foreground" />
                       <span className="ic-flow-node text-emerald-700 dark:text-emerald-300">
                         <ShieldCheck className="size-3.5" />
-                        连续 {settings.recover_threshold} 次正常后
-                        {settings.action === "pause" ? "恢复调度" : "还原原分组"}
+                        {settings.action === "pause"
+                          ? t("intelligenceCheck.policyCard.flowRecoverPause", {
+                              count: settings.recover_threshold,
+                            })
+                          : t("intelligenceCheck.policyCard.flowRecoverGroup", {
+                              count: settings.recover_threshold,
+                            })}
                       </span>
                     </div>
                   )}
@@ -1483,16 +1635,19 @@ export default function IntelligenceCheck() {
                         <AlertTriangle className="mt-0.5 size-4 shrink-0 text-destructive" />
                         <div className="min-w-0 space-y-1">
                           <p className="font-semibold text-foreground">
-                            有 {targetConflict.conflict_count}{" "}
-                            个账号的检测通道与目标分组不兼容，配置尚未保存。
+                            {t("intelligenceCheck.policyCard.conflictTitle", {
+                              count: targetConflict.conflict_count,
+                            })}
                           </p>
                           <p className="text-xs leading-relaxed text-muted-foreground">
-                            目标分组：
-                            {groups.find(
-                              (g) => g.id === targetConflict.target_group_id,
-                            )?.name || `#${targetConflict.target_group_id}`}
-                            （{targetConflict.target_group_channel}
-                            ）。可关闭下列账号的自动检测后重新保存，或调整处置策略。
+                            {t("intelligenceCheck.policyCard.conflictDesc", {
+                              group:
+                                groups.find(
+                                  (g) =>
+                                    g.id === targetConflict.target_group_id,
+                                )?.name || `#${targetConflict.target_group_id}`,
+                              channel: targetConflict.target_group_channel,
+                            })}
                           </p>
                         </div>
                       </div>
@@ -1505,8 +1660,11 @@ export default function IntelligenceCheck() {
                           >
                             <span className="min-w-0 break-all text-xs font-medium text-foreground">
                               #{account.account_id} ·{" "}
-                              {account.account_name || "未命名账号"} ·{" "}
-                              {account.channel}
+                              {account.account_name ||
+                                t(
+                                  "intelligenceCheck.policyCard.unnamedAccount",
+                                )}{" "}
+                              · {account.channel}
                             </span>
                             <Button
                               type="button"
@@ -1523,7 +1681,9 @@ export default function IntelligenceCheck() {
                                 setParams(next);
                               }}
                             >
-                              查看账号检测
+                              {t(
+                                "intelligenceCheck.policyCard.viewAccountChecks",
+                              )}
                             </Button>
                           </li>
                         ))}
@@ -1532,8 +1692,9 @@ export default function IntelligenceCheck() {
                       {targetConflict.conflict_count >
                         targetConflict.conflicts.length && (
                         <p className="text-xs text-muted-foreground">
-                          当前列出前 {targetConflict.conflicts.length}{" "}
-                          个；处理后重新保存可查看剩余冲突。
+                          {t("intelligenceCheck.policyCard.conflictMore", {
+                            count: targetConflict.conflicts.length,
+                          })}
                         </p>
                       )}
 
@@ -1545,11 +1706,14 @@ export default function IntelligenceCheck() {
                           disabled={busy}
                           onClick={() => void disableConflicts()}
                         >
-                          关闭以上 {targetConflict.conflicts.length}{" "}
-                          个账号的自动检测
+                          {t("intelligenceCheck.policyCard.disableConflicts", {
+                            count: targetConflict.conflicts.length,
+                          })}
                         </Button>
                         <p className="text-xs text-muted-foreground">
-                          仅关闭自动检测，账号的业务调度和已有处置恢复状态保持不变。
+                          {t(
+                            "intelligenceCheck.policyCard.disableConflictsHint",
+                          )}
                         </p>
                       </div>
                     </div>
@@ -1559,18 +1723,16 @@ export default function IntelligenceCheck() {
                   <details className="ic-details">
                     <summary>
                       <ChevronRight className="ic-details-chevron size-4" />
-                      <span>处置规则与边界说明</span>
+                      <span>
+                        {t("intelligenceCheck.policyCard.rulesSummary")}
+                      </span>
                     </summary>
                     <div className="ic-details-content">
                       <ul className="list-disc space-y-1 pl-4">
-                        <li>
-                          上游错误不计为降智；开启自适应时会中断恢复确认。
-                        </li>
-                        <li>人工修改调度或分组优先，并重置连续次数。</li>
-                        <li>
-                          关闭暂停策略不会自动释放已有暂停；关闭切组策略后，已切组账号仍可按恢复阈值还原原分组。
-                        </li>
-                        <li>检测暂停期间继续检测，以观察何时恢复正常。</li>
+                        <li>{t("intelligenceCheck.policyCard.rule1")}</li>
+                        <li>{t("intelligenceCheck.policyCard.rule2")}</li>
+                        <li>{t("intelligenceCheck.policyCard.rule3")}</li>
+                        <li>{t("intelligenceCheck.policyCard.rule4")}</li>
                       </ul>
                     </div>
                   </details>
@@ -1590,7 +1752,7 @@ export default function IntelligenceCheck() {
                       id="intelligence-questions-title"
                       className="ic-section-title"
                     >
-                      检测题库
+                      {t("intelligenceCheck.questionsSection.title")}
                     </h2>
                     <ValuePill
                       tone={
@@ -1601,13 +1763,16 @@ export default function IntelligenceCheck() {
                             : "neutral"
                       }
                     >
-                      {enabledQuestionCount} / {settings.questions.length} 启用
+                      {t("intelligenceCheck.questionsSection.enabledRatio", {
+                        enabled: enabledQuestionCount,
+                        total: settings.questions.length,
+                      })}
                     </ValuePill>
                   </div>
                 </div>
 
                 <p className="ic-section-caption">
-                  每个账号按启用题目顺序轮换，每次一道题；编辑后统一保存。
+                  {t("intelligenceCheck.questionsSection.caption")}
                 </p>
               </div>
 
@@ -1619,11 +1784,13 @@ export default function IntelligenceCheck() {
                     </span>
                     <div className="min-w-0">
                       <h3 className="text-sm font-semibold leading-tight text-foreground">
-                        题目列表
+                        {t("intelligenceCheck.questionsSection.listTitle")}
                       </h3>
                       <p className="mt-0.5 text-xs text-muted-foreground">
-                        共 {settings.questions.length} 道题 ·{" "}
-                        {enabledQuestionCount} 道参与轮换
+                        {t("intelligenceCheck.questionsSection.listSummary", {
+                          total: settings.questions.length,
+                          enabled: enabledQuestionCount,
+                        })}
                       </p>
                     </div>
                   </div>
@@ -1634,7 +1801,7 @@ export default function IntelligenceCheck() {
                     onClick={addQuestion}
                   >
                     <Plus className="size-4" />
-                    新增题目
+                    {t("intelligenceCheck.questionsSection.addQuestion")}
                   </Button>
                 </div>
 
@@ -1648,14 +1815,20 @@ export default function IntelligenceCheck() {
                           type="search"
                           value={questionQuery}
                           onChange={(e) => setQuestionQuery(e.target.value)}
-                          placeholder="筛选题目名称、正文或预期答案…"
-                          aria-label="筛选题目"
+                          placeholder={t(
+                            "intelligenceCheck.questionsSection.searchPlaceholder",
+                          )}
+                          aria-label={t(
+                            "intelligenceCheck.questionsSection.searchAria",
+                          )}
                           className="h-8.5 pl-8 pr-8 text-xs"
                         />
                         {questionQuery && (
                           <button
                             type="button"
-                            aria-label="清空题目筛选"
+                            aria-label={t(
+                              "intelligenceCheck.questionsSection.clearSearchAria",
+                            )}
                             onClick={() => setQuestionQuery("")}
                             className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
                           >
@@ -1671,7 +1844,7 @@ export default function IntelligenceCheck() {
                         onClick={() => setOnlyEnabledQuestions((v) => !v)}
                         className="h-8.5 text-xs"
                       >
-                        仅看已启用
+                        {t("intelligenceCheck.questionsSection.onlyEnabled")}
                       </Button>
                     </search>
                   )}
@@ -1686,7 +1859,9 @@ export default function IntelligenceCheck() {
                           ? q.expected_answer.length > 36
                             ? `${q.expected_answer.slice(0, 36)}…`
                             : q.expected_answer
-                          : "未填写";
+                          : t(
+                              "intelligenceCheck.questionsSection.expectedEmpty",
+                            );
 
                         return (
                           <article
@@ -1705,12 +1880,18 @@ export default function IntelligenceCheck() {
                                         ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
                                         : "border-border/80 bg-muted/60 text-muted-foreground",
                                     )}
-                                    title={`轮换顺序第 ${index + 1} 题`}
+                                    title={t(
+                                      "intelligenceCheck.questionsSection.orderTitle",
+                                      { index: index + 1 },
+                                    )}
                                   >
                                     #{index + 1}
                                   </span>
                                   <span className="truncate text-sm font-semibold text-foreground">
-                                    {q.name || "未命名题目"}
+                                    {q.name ||
+                                      t(
+                                        "intelligenceCheck.questionsSection.unnamedQuestion",
+                                      )}
                                   </span>
                                   <span
                                     className={cn(
@@ -1728,16 +1909,27 @@ export default function IntelligenceCheck() {
                                           : "bg-muted-foreground/50",
                                       )}
                                     />
-                                    {q.enabled ? "已启用" : "已停用"}
+                                    {q.enabled
+                                      ? t(
+                                          "intelligenceCheck.questionsSection.enabledBadge",
+                                        )
+                                      : t(
+                                          "intelligenceCheck.questionsSection.disabledBadge",
+                                        )}
                                   </span>
                                   {isQuestionDirty && (
                                     <span className="inline-flex shrink-0 items-center rounded-full bg-amber-500/12 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
-                                      未保存
+                                      {t(
+                                        "intelligenceCheck.questionsSection.unsavedBadge",
+                                      )}
                                     </span>
                                   )}
                                 </div>
                                 <Switch
-                                  aria-label={`启用 ${q.name}`}
+                                  aria-label={t(
+                                    "intelligenceCheck.questionsSection.enableAria",
+                                    { name: q.name },
+                                  )}
                                   checked={q.enabled}
                                   onCheckedChange={(enabled) =>
                                     change(
@@ -1756,14 +1948,18 @@ export default function IntelligenceCheck() {
                                 <div className="ic-question-prompt-box">
                                   <p className="ic-question-prompt-text">
                                     {q.prompt.trim() ||
-                                      "尚未填写题目正文，点击下方编辑补充内容…"}
+                                      t(
+                                        "intelligenceCheck.questionsSection.emptyPromptHint",
+                                      )}
                                   </p>
                                 </div>
                               )}
 
                               <div className="ic-question-specs">
                                 <span className="ic-question-spec font-medium">
-                                  {intelligenceMatchModeLabels[q.match_mode]}
+                                  {t(
+                                    `intelligenceCheck.matchMode.${q.match_mode}`,
+                                  )}
                                 </span>
                                 <span
                                   className="ic-question-spec font-mono tabular-nums"
@@ -1776,11 +1972,14 @@ export default function IntelligenceCheck() {
                                   ≤{" "}
                                   {formatIntelligenceDurationMs(
                                     q.max_duration_ms,
+                                    t,
                                   )}
                                 </span>
                                 <span className="ic-question-spec ic-question-spec-expected font-mono">
                                   <span className="font-sans text-[10.5px] opacity-80">
-                                    预期
+                                    {t(
+                                      "intelligenceCheck.questionsSection.expectedLabel",
+                                    )}
                                   </span>
                                   <span className="truncate">
                                     {expectedPreview}
@@ -1795,8 +1994,13 @@ export default function IntelligenceCheck() {
                                   type="button"
                                   variant="ghost"
                                   size="icon-sm"
-                                  aria-label={`上移 ${q.name}`}
-                                  title="上移"
+                                  aria-label={t(
+                                    "intelligenceCheck.questionsSection.moveUpAria",
+                                    { name: q.name },
+                                  )}
+                                  title={t(
+                                    "intelligenceCheck.questionsSection.moveUp",
+                                  )}
                                   disabled={index === 0}
                                   onClick={() => reorder(index, -1)}
                                   className="size-7 text-muted-foreground hover:text-foreground"
@@ -1807,8 +2011,13 @@ export default function IntelligenceCheck() {
                                   type="button"
                                   variant="ghost"
                                   size="icon-sm"
-                                  aria-label={`下移 ${q.name}`}
-                                  title="下移"
+                                  aria-label={t(
+                                    "intelligenceCheck.questionsSection.moveDownAria",
+                                    { name: q.name },
+                                  )}
+                                  title={t(
+                                    "intelligenceCheck.questionsSection.moveDown",
+                                  )}
                                   disabled={
                                     index === settings.questions.length - 1
                                   }
@@ -1825,8 +2034,13 @@ export default function IntelligenceCheck() {
                                   type="button"
                                   variant="ghost"
                                   size="icon-sm"
-                                  aria-label={`复制 ${q.name}`}
-                                  title="复制题目"
+                                  aria-label={t(
+                                    "intelligenceCheck.questionsSection.duplicateAria",
+                                    { name: q.name },
+                                  )}
+                                  title={t(
+                                    "intelligenceCheck.questionsSection.duplicate",
+                                  )}
                                   onClick={() => duplicateQuestion(q)}
                                   className="size-7 text-muted-foreground hover:text-foreground"
                                 >
@@ -1836,8 +2050,13 @@ export default function IntelligenceCheck() {
                                   type="button"
                                   variant="ghost"
                                   size="icon-sm"
-                                  aria-label={`删除 ${q.name}`}
-                                  title="删除题目"
+                                  aria-label={t(
+                                    "intelligenceCheck.questionsSection.deleteAria",
+                                    { name: q.name },
+                                  )}
+                                  title={t(
+                                    "intelligenceCheck.questionsSection.delete",
+                                  )}
                                   className="size-7 text-muted-foreground hover:text-destructive"
                                   onClick={() => {
                                     change(
@@ -1870,7 +2089,9 @@ export default function IntelligenceCheck() {
                                       aria-hidden="true"
                                       className="size-3.5"
                                     />
-                                    收起
+                                    {t(
+                                      "intelligenceCheck.questionsSection.collapse",
+                                    )}
                                   </>
                                 ) : (
                                   <>
@@ -1878,7 +2099,9 @@ export default function IntelligenceCheck() {
                                       aria-hidden="true"
                                       className="size-3"
                                     />
-                                    编辑
+                                    {t(
+                                      "intelligenceCheck.questionsSection.edit",
+                                    )}
                                   </>
                                 )}
                               </Button>
@@ -1889,12 +2112,16 @@ export default function IntelligenceCheck() {
                                 <div className="grid gap-4 sm:grid-cols-2">
                                   <Field
                                     id={`${baseId}-q-name-${q.id}`}
-                                    label="题目名称"
+                                    label={t(
+                                      "intelligenceCheck.questionsSection.nameLabel",
+                                    )}
                                   >
                                     <Input
                                       id={`${baseId}-q-name-${q.id}`}
                                       value={question.name}
-                                      placeholder="例如：糖果配对"
+                                      placeholder={t(
+                                        "intelligenceCheck.questionsSection.namePlaceholder",
+                                      )}
                                       onChange={(e) =>
                                         editQuestion({ name: e.target.value })
                                       }
@@ -1903,11 +2130,15 @@ export default function IntelligenceCheck() {
 
                                   <Field
                                     id={`${baseId}-q-mode-${q.id}`}
-                                    label="匹配方式"
+                                    label={t(
+                                      "intelligenceCheck.questionsSection.matchModeLabel",
+                                    )}
                                   >
                                     <Select
                                       id={`${baseId}-q-mode-${q.id}`}
-                                      aria-label="匹配方式"
+                                      aria-label={t(
+                                        "intelligenceCheck.questionsSection.matchModeLabel",
+                                      )}
                                       value={question.match_mode}
                                       onValueChange={(v) =>
                                         editQuestion({
@@ -1915,17 +2146,22 @@ export default function IntelligenceCheck() {
                                             v as IntelligenceQuestion["match_mode"],
                                         })
                                       }
-                                      options={MATCH_MODE_OPTIONS}
+                                      options={matchModeOptions}
                                     />
                                   </Field>
 
                                   <Field
                                     id={`${baseId}-q-prompt-${q.id}`}
-                                    label="题目正文"
+                                    label={t(
+                                      "intelligenceCheck.questionsSection.promptLabel",
+                                    )}
                                     className="sm:col-span-2"
                                     meta={
                                       <span className="ic-field-meta">
-                                        {question.prompt.length} 字
+                                        {t(
+                                          "intelligenceCheck.questionsSection.promptLength",
+                                          { count: question.prompt.length },
+                                        )}
                                       </span>
                                     }
                                   >
@@ -1933,7 +2169,9 @@ export default function IntelligenceCheck() {
                                       id={`${baseId}-q-prompt-${q.id}`}
                                       rows={6}
                                       className="ic-textarea"
-                                      placeholder="输入发送给模型的固定检测提示词…"
+                                      placeholder={t(
+                                        "intelligenceCheck.questionsSection.promptPlaceholder",
+                                      )}
                                       value={question.prompt}
                                       onChange={(e) =>
                                         editQuestion({ prompt: e.target.value })
@@ -1943,12 +2181,18 @@ export default function IntelligenceCheck() {
 
                                   <Field
                                     id={`${baseId}-q-expected-${q.id}`}
-                                    label="预期答案 / 正则"
+                                    label={t(
+                                      "intelligenceCheck.questionsSection.expectedInputLabel",
+                                    )}
                                     error={regexIssue || undefined}
                                     hint={
                                       question.match_mode === "regex"
-                                        ? "后端使用 Go RE2 引擎匹配标准化后的文本。"
-                                        : "判定前自动执行 NFKC 标准化并去除首尾空白及单层代码围栏。"
+                                        ? t(
+                                            "intelligenceCheck.questionsSection.expectedRegexHint",
+                                          )
+                                        : t(
+                                            "intelligenceCheck.questionsSection.expectedTextHint",
+                                          )
                                     }
                                   >
                                     <Input
@@ -1971,11 +2215,14 @@ export default function IntelligenceCheck() {
 
                                   <Field
                                     id={`${baseId}-q-duration-${q.id}`}
-                                    label="耗时阈值（毫秒）"
+                                    label={t(
+                                      "intelligenceCheck.questionsSection.durationLabel",
+                                    )}
                                     meta={
                                       <span className="ic-field-meta">
                                         {formatIntelligenceDurationMs(
                                           question.max_duration_ms,
+                                          t,
                                         )}
                                       </span>
                                     }
@@ -2022,7 +2269,11 @@ export default function IntelligenceCheck() {
                                   <summary>
                                     <ChevronRight className="ic-details-chevron size-4" />
                                     <Sparkles className="size-3.5 text-primary" />
-                                    <span>本地试测答案匹配规则</span>
+                                    <span>
+                                      {t(
+                                        "intelligenceCheck.questionsSection.testerSummary",
+                                      )}
+                                    </span>
                                   </summary>
                                   <div className="ic-details-content space-y-2.5">
                                     <Input
@@ -2030,8 +2281,12 @@ export default function IntelligenceCheck() {
                                       onChange={(e) =>
                                         setSampleOutput(e.target.value)
                                       }
-                                      placeholder="粘贴一段模拟输出，即时验证是否命中预期规则…"
-                                      aria-label="模拟模型输出"
+                                      placeholder={t(
+                                        "intelligenceCheck.questionsSection.testerPlaceholder",
+                                      )}
+                                      aria-label={t(
+                                        "intelligenceCheck.questionsSection.testerAria",
+                                      )}
                                       className="h-8.5 font-mono text-xs"
                                     />
                                     {matchPreview && (
@@ -2052,15 +2307,29 @@ export default function IntelligenceCheck() {
                                             <XCircle className="size-3.5" />
                                           )}
                                           {matchPreview.error
-                                            ? `规则无效：${matchPreview.error}`
+                                            ? t(
+                                                "intelligenceCheck.questionsSection.testerInvalid",
+                                                { error: matchPreview.error },
+                                              )
                                             : matchPreview.matched
-                                              ? "匹配通过（判定为正常）"
-                                              : "未匹配（判定为未通过）"}
+                                              ? t(
+                                                  "intelligenceCheck.questionsSection.testerPassed",
+                                                )
+                                              : t(
+                                                  "intelligenceCheck.questionsSection.testerFailed",
+                                                )}
                                         </span>
                                         <span className="truncate font-mono text-[11px] text-muted-foreground">
-                                          归一化：
-                                          {matchPreview.normalizedOutput ||
-                                            "空"}
+                                          {t(
+                                            "intelligenceCheck.questionsSection.testerNormalized",
+                                            {
+                                              value:
+                                                matchPreview.normalizedOutput ||
+                                                t(
+                                                  "intelligenceCheck.questionsSection.testerEmptyValue",
+                                                ),
+                                            },
+                                          )}
                                         </span>
                                       </div>
                                     )}
@@ -2077,7 +2346,9 @@ export default function IntelligenceCheck() {
                   {settings.questions.length > 0 &&
                     visibleQuestions.length === 0 && (
                       <div className="rounded-xl border border-dashed border-border bg-muted/20 px-4 py-8 text-center text-sm text-muted-foreground">
-                        <p>当前筛选条件下没有匹配的题目。</p>
+                        <p>
+                          {t("intelligenceCheck.questionsSection.noMatch")}
+                        </p>
                         <Button
                           type="button"
                           variant="outline"
@@ -2088,7 +2359,7 @@ export default function IntelligenceCheck() {
                             setOnlyEnabledQuestions(false);
                           }}
                         >
-                          重置筛选
+                          {t("intelligenceCheck.questionsSection.resetFilter")}
                         </Button>
                       </div>
                     )}
@@ -2099,7 +2370,7 @@ export default function IntelligenceCheck() {
                         <BookOpenCheck className="size-5" />
                       </div>
                       <p className="max-w-xs text-sm leading-relaxed text-muted-foreground">
-                        暂无题目，开启自动检测前请添加并启用至少一道题。
+                        {t("intelligenceCheck.questionsSection.emptyList")}
                       </p>
                       <Button
                         type="button"
@@ -2108,7 +2379,7 @@ export default function IntelligenceCheck() {
                         onClick={addQuestion}
                       >
                         <Plus className="size-4" />
-                        添加第一道题
+                        {t("intelligenceCheck.questionsSection.addFirst")}
                       </Button>
                     </div>
                   )}
@@ -2119,7 +2390,9 @@ export default function IntelligenceCheck() {
                     {enabledQuestionCount > 0 ? (
                       <>
                         <span className="shrink-0 font-medium text-foreground/80">
-                          轮换顺序
+                          {t(
+                            "intelligenceCheck.questionsSection.rotationOrder",
+                          )}
                         </span>
                         {settings.questions
                           .map((q, i) => ({ q, i }))
@@ -2137,7 +2410,10 @@ export default function IntelligenceCheck() {
                                   #{i + 1}
                                 </span>
                                 <span className="max-w-28 truncate">
-                                  {q.name || "未命名"}
+                                  {q.name ||
+                                    t(
+                                      "intelligenceCheck.questionsSection.unnamedShort",
+                                    )}
                                 </span>
                               </span>
                             </span>
@@ -2147,7 +2423,9 @@ export default function IntelligenceCheck() {
                       <span className="inline-flex items-center gap-1.5 text-amber-700 dark:text-amber-300">
                         <AlertTriangle className="size-3.5 shrink-0" />
                         <span>
-                          当前没有已启用的题目；开启自动检测或手动检测前请至少启用一道题。
+                          {t(
+                            "intelligenceCheck.questionsSection.noEnabledWarning",
+                          )}
                         </span>
                       </span>
                     )}
@@ -2167,12 +2445,14 @@ export default function IntelligenceCheck() {
               <span className="size-2 shrink-0 animate-pulse rounded-full bg-amber-500" />
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-foreground">
-                  <span>存在未保存的更改</span>
+                  <span>{t("intelligenceCheck.saveBar.title")}</span>
                   <span className="ic-kbd hidden sm:inline-flex">⌘/Ctrl+S</span>
                 </div>
                 {changedSections.length > 0 && (
                   <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                    已变更：{changedSections.join(" · ")}
+                    {t("intelligenceCheck.saveBar.changed", {
+                      sections: changedSections.join(" · "),
+                    })}
                   </p>
                 )}
               </div>
@@ -2187,7 +2467,7 @@ export default function IntelligenceCheck() {
                 className="max-[540px]:flex-1"
               >
                 <RotateCcw className="size-3.5" />
-                放弃
+                {t("intelligenceCheck.saveBar.discard")}
               </Button>
               <Button
                 type="button"
@@ -2201,7 +2481,7 @@ export default function IntelligenceCheck() {
                 ) : (
                   <Save className="size-3.5" />
                 )}
-                立即保存
+                {t("intelligenceCheck.saveBar.saveNow")}
               </Button>
             </div>
           </div>

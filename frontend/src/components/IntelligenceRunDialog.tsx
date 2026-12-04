@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import {
   AlertTriangle,
   Check,
@@ -10,8 +12,7 @@ import {
 import { api } from "../api";
 import {
   intelligenceColor,
-  intelligenceLabels,
-  intelligenceMatchModeLabels,
+  intelligenceStatusLabel,
   type IntelligenceRun,
   type IntelligenceStatus,
 } from "../lib/intelligenceCheck";
@@ -43,7 +44,15 @@ function statusTone(status: IntelligenceStatus): ValuePillTone {
   }
 }
 
-function CopySnippetButton({ text, label }: { text: string; label: string }) {
+function CopySnippetButton({
+  text,
+  label,
+  t,
+}: {
+  text: string;
+  label: string;
+  t: TFunction;
+}) {
   const [copied, setCopied] = useState(false);
   if (!text) return null;
   const copy = async () => {
@@ -65,12 +74,14 @@ function CopySnippetButton({ text, label }: { text: string; label: string }) {
       {copied ? (
         <>
           <Check className="size-3 text-emerald-500" />
-          <span className="text-emerald-600 dark:text-emerald-400">已复制</span>
+          <span className="text-emerald-600 dark:text-emerald-400">
+            {t("intelligenceCheck.historyDialog.copied")}
+          </span>
         </>
       ) : (
         <>
           <Copy className="size-3" />
-          <span>复制</span>
+          <span>{t("intelligenceCheck.historyDialog.copy")}</span>
         </>
       )}
     </button>
@@ -84,6 +95,8 @@ export default function IntelligenceRunDialog({
   id: number | null;
   onClose: () => void;
 }) {
+  const { t, i18n } = useTranslation();
+  const locale = i18n.language || undefined;
   const [run, setRun] = useState<IntelligenceRun | null>(null);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
@@ -124,6 +137,20 @@ export default function IntelligenceRunDialog({
   );
   const latencyOver = durationMs >= thresholdMs;
 
+  const judgeModeLabel = run
+    ? {
+        answer: t("intelligenceCheck.judgeMode.answer"),
+        latency: t("intelligenceCheck.judgeMode.latency"),
+        both: t("intelligenceCheck.judgeMode.bothShort"),
+      }[run.judge_mode]
+    : "";
+
+  const matchModeLabel = run
+    ? t(`intelligenceCheck.matchMode.${run.question.match_mode}`, {
+        defaultValue: run.question.match_mode,
+      })
+    : "";
+
   return (
     <Dialog
       open={!!id}
@@ -137,10 +164,10 @@ export default function IntelligenceRunDialog({
             <span className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-primary/20 bg-primary/10 text-primary">
               <FlaskConical className="size-3.5" />
             </span>
-            <span>检测详情 #{id}</span>
+            <span>{t("intelligenceCheck.runDialog.title", { id: id ?? "" })}</span>
           </DialogTitle>
           <DialogDescription>
-            保存本次题目、判定配置和最终可见答案。
+            {t("intelligenceCheck.runDialog.description")}
           </DialogDescription>
         </DialogHeader>
 
@@ -160,14 +187,14 @@ export default function IntelligenceRunDialog({
               onClick={() => setRetry((n) => n + 1)}
             >
               <RefreshCw className="size-3.5" />
-              重试
+              {t("intelligenceCheck.runDialog.retry")}
             </Button>
           </div>
         )}
 
         {!run && !error && (
           <p className="py-10 text-center text-sm text-muted-foreground">
-            正在加载…
+            {t("intelligenceCheck.runDialog.loading")}
           </p>
         )}
 
@@ -181,21 +208,25 @@ export default function IntelligenceRunDialog({
                     className="size-1.5 rounded-full bg-current"
                     style={{ backgroundColor: intelligenceColor(run.status) }}
                   />
-                  {intelligenceLabels[run.status]}
+                  {intelligenceStatusLabel(run.status, t)}
                 </ValuePill>
                 <span className="font-medium text-foreground break-all">
                   {run.account_name} (#{run.account_id})
                 </span>
-                <span className="rounded-md bg-card px-1.5 py-0.5 text-[11px] text-muted-foreground border border-border/70">
-                  {run.source === "manual" ? "手动" : "自动"}
+                <span className="rounded-md border border-border/70 bg-card px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                  {run.source === "manual"
+                    ? t("intelligenceCheck.historyDialog.sourceManual")
+                    : t("intelligenceCheck.historyDialog.sourceAutomatic")}
                 </span>
               </div>
 
               <div className="flex min-w-[180px] flex-col gap-1">
                 <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums">
                   <span className="text-muted-foreground">
-                    耗时 {(durationMs / 1000).toFixed(2)}s /{" "}
-                    {(thresholdMs / 1000).toFixed(2)}s
+                    {t("intelligenceCheck.runDialog.durationShort", {
+                      actual: (durationMs / 1000).toFixed(2),
+                      threshold: (thresholdMs / 1000).toFixed(2),
+                    })}
                   </span>
                   <span
                     className={cn(
@@ -223,30 +254,33 @@ export default function IntelligenceRunDialog({
             {/* Structured Metadata Grid */}
             <dl className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
               {[
-                ["请求模型", run.model],
-                ["响应模型", run.response_model || "—"],
-                ["推理强度", run.reasoning_effort || "默认"],
+                [t("intelligenceCheck.runDialog.requestModel"), run.model],
+                [t("intelligenceCheck.runDialog.responseModel"), run.response_model || "—"],
                 [
-                  "判定方式",
-                  { answer: "仅答案", latency: "仅耗时", both: "答案和耗时" }[
-                    run.judge_mode
-                  ],
+                  t("intelligenceCheck.runDialog.reasoningEffort"),
+                  run.reasoning_effort || t("intelligenceCheck.runDialog.reasoningDefault"),
                 ],
-                ["配置版本", `rev.${run.config_revision}`],
-                ["处置", intelligenceLabels[run.action] || run.action || "无"],
+                [t("intelligenceCheck.runDialog.judgeMode"), judgeModeLabel],
+                [t("intelligenceCheck.runDialog.configRevision"), `rev.${run.config_revision}`],
                 [
-                  "输入 / 输出 / 推理 token",
+                  t("intelligenceCheck.runDialog.action"),
+                  run.action
+                    ? intelligenceStatusLabel(run.action, t)
+                    : t("intelligenceCheck.runDialog.actionNone"),
+                ],
+                [
+                  t("intelligenceCheck.runDialog.tokens"),
                   `${run.input_tokens} / ${run.output_tokens} / ${run.reasoning_tokens}`,
                 ],
                 [
-                  "耗时 / 阈值",
+                  t("intelligenceCheck.runDialog.durationThreshold"),
                   `${run.duration_ms ?? 0} / ${run.question.max_duration_ms} ms`,
                 ],
                 [
-                  "开始时间",
+                  t("intelligenceCheck.runDialog.startedAt"),
                   run.started_at
-                    ? new Date(run.started_at).toLocaleString()
-                    : "尚未开始",
+                    ? new Date(run.started_at).toLocaleString(locale)
+                    : t("intelligenceCheck.runDialog.notStarted"),
                 ],
               ].map(([label, value]) => (
                 <div
@@ -269,13 +303,13 @@ export default function IntelligenceRunDialog({
                     {run.question.name}
                   </h3>
                   <span className="rounded-md bg-muted/70 px-1.5 py-0.5 text-[11px] text-muted-foreground">
-                    {intelligenceMatchModeLabels[run.question.match_mode] ||
-                      run.question.match_mode}
+                    {matchModeLabel}
                   </span>
                 </div>
                 <CopySnippetButton
                   text={run.question.prompt}
-                  label="复制题目正文"
+                  label={t("intelligenceCheck.runDialog.copyPromptAria")}
+                  t={t}
                 />
               </div>
               <pre className="max-h-56 overflow-auto overscroll-contain whitespace-pre-wrap break-words rounded-xl border border-border/75 bg-muted/30 p-3.5 font-sans text-sm leading-relaxed">
@@ -287,19 +321,23 @@ export default function IntelligenceRunDialog({
             <div className="space-y-2 rounded-xl border border-border/75 bg-card p-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2.5 text-xs">
                 <span className="text-muted-foreground">
-                  预期答案：
+                  {t("intelligenceCheck.runDialog.expectedPrefix")}
                   <code className="rounded bg-primary/10 px-1.5 py-0.5 font-mono text-primary">
                     {run.question.expected_answer}
                   </code>
                 </span>
-                <CopySnippetButton text={run.output} label="复制最终答案" />
+                <CopySnippetButton
+                  text={run.output}
+                  label={t("intelligenceCheck.runDialog.copyOutputAria")}
+                  t={t}
+                />
               </div>
               <div>
                 <h3 className="mb-1.5 text-xs font-medium text-muted-foreground">
-                  最终答案
+                  {t("intelligenceCheck.runDialog.finalOutput")}
                 </h3>
                 <pre className="max-h-72 overflow-auto overscroll-contain whitespace-pre-wrap break-words rounded-lg border border-border/65 bg-muted/30 p-3 font-sans text-sm">
-                  {run.output || "暂无答案"}
+                  {run.output || t("intelligenceCheck.runDialog.noAnswer")}
                 </pre>
               </div>
             </div>
@@ -317,7 +355,7 @@ export default function IntelligenceRunDialog({
               >
                 <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold">
                   <AlertTriangle className="size-3.5" />
-                  <span>错误信息</span>
+                  <span>{t("intelligenceCheck.runDialog.errorTitle")}</span>
                 </div>
                 <pre className="whitespace-pre-wrap break-words font-sans text-xs">
                   {run.error}
@@ -329,7 +367,7 @@ export default function IntelligenceRunDialog({
               <details className="rounded-xl border border-border/75 bg-muted/20 p-3">
                 <summary className="flex cursor-pointer list-none items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
                   <ChevronRight className="size-3.5 transition-transform [[open]>&]:rotate-90" />
-                  <span>生效出站配置</span>
+                  <span>{t("intelligenceCheck.runDialog.effectiveContext")}</span>
                 </summary>
                 <div className="mt-2.5">
                   <CodeSurface
