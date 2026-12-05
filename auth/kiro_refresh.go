@@ -18,6 +18,7 @@ import (
 // KiroTokenData 是一次 Kiro 刷新换出的令牌。
 type KiroTokenData struct {
 	AccessToken  string
+	IdToken      string
 	RefreshToken string
 	ProfileARN   string
 	ExpiresAt    time.Time
@@ -113,17 +114,19 @@ func KiroRefreshTokens(ctx context.Context, cred KiroCredential, refreshToken, p
 
 type kiroTokenResponse struct {
 	AccessToken  string `json:"accessToken"`
+	IdToken      string `json:"idToken"`
 	RefreshToken string `json:"refreshToken"`
 	ProfileARN   string `json:"profileArn"`
 	ExpiresIn    int64  `json:"expiresIn"`
 	// external_idp 走标准 OAuth2 字段。
 	OAuthAccessToken  string `json:"access_token"`
+	OAuthIdToken      string `json:"id_token"`
 	OAuthRefreshToken string `json:"refresh_token"`
 	OAuthExpiresIn    int64  `json:"expires_in"`
 }
 
 func (r kiroTokenResponse) tokenData() *KiroTokenData {
-	td := &KiroTokenData{AccessToken: firstNonEmpty(r.AccessToken, r.OAuthAccessToken), RefreshToken: firstNonEmpty(r.RefreshToken, r.OAuthRefreshToken), ProfileARN: strings.TrimSpace(r.ProfileARN)}
+	td := &KiroTokenData{AccessToken: firstNonEmpty(r.AccessToken, r.OAuthAccessToken), IdToken: strings.TrimSpace(firstNonEmpty(r.IdToken, r.OAuthIdToken)), RefreshToken: firstNonEmpty(r.RefreshToken, r.OAuthRefreshToken), ProfileARN: strings.TrimSpace(r.ProfileARN)}
 	expiresIn := r.ExpiresIn
 	if expiresIn <= 0 {
 		expiresIn = r.OAuthExpiresIn

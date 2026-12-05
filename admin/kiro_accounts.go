@@ -73,6 +73,7 @@ func kiroUsageForRow(row *database.AccountRow, isKiro bool) json.RawMessage {
 type kiroImportCredential struct {
 	Email         string
 	AccessToken   string
+	IdToken       string
 	RefreshToken  string
 	ExpiresAt     time.Time
 	APIKey        string
@@ -145,6 +146,7 @@ func parseKiroImport(content any) ([]kiroImportCredential, error) {
 		item := kiroImportCredential{
 			Email:         kiroMapString(entry, "email"),
 			AccessToken:   kiroMapString(cred, "accessToken", "access_token"),
+			IdToken:       kiroMapString(cred, "idToken", "id_token"),
 			RefreshToken:  kiroMapString(cred, "refreshToken", "refresh_token"),
 			APIKey:        kiroMapString(cred, "kiroApiKey", "apiKey", "api_key"),
 			ExpiresAt:     kiroParseExpiry(cred["expiresAt"]),
@@ -196,6 +198,23 @@ type kiroCreateResult struct {
 	Warnings []string `json:"warnings,omitempty"`
 }
 
+// resolveKiroEmail 按优先级确定建号用邮箱：
+//
+//  1. 调用方已提供（导入链路 / 用户填写）→ 原样保留
+//  2. 额度响应里的 userInfo.email
+//  3. idToken payload（Builder ID 的额度查询会失败，靠它兜底）
+//
+// 纯函数，便于表驱动单测；两个来源均可能为空，返回空串表示「无邮箱」。
+func resolveKiroEmail(item kiroImportCredential, usage *auth.KiroUsageSnapshot, usageErr error) string {
+	if email := strings.TrimSpace(item.Email); email != "" {
+		return email
+	}
+	if usageErr == nil && usage != nil && usage.Email != "" {
+		return usage.Email
+	}
+	return auth.KiroEmailFromIdToken(item.IdToken)
+}
+
 // createKiroAccount 校验、换票、补全身份信息后入库，并装载进号池。日志与响应不含令牌。
 func (h *Handler) createKiroAccount(ctx context.Context, item kiroImportCredential, name, proxyURL string) (*kiroCreateResult, int, error) {
 	if h == nil || h.db == nil {
@@ -232,6 +251,9 @@ func (h *Handler) createKiroAccount(ctx context.Context, item kiroImportCredenti
 				return nil, http.StatusBadGateway, fmt.Errorf("refresh token 换取 access token 失败: %w", err)
 			}
 			item.AccessToken, item.ExpiresAt = td.AccessToken, td.ExpiresAt
+			if td.IdToken != "" {
+				item.IdToken = td.IdToken
+			}
 			if td.RefreshToken != "" {
 				item.RefreshToken = td.RefreshToken
 			}
@@ -291,6 +313,9 @@ func (h *Handler) createKiroAccount(ctx context.Context, item kiroImportCredenti
 		}
 	} else {
 		warnings = append(warnings, "额度查询失败")
+	}
+	if item.Email = resolveKiroEmail(item, usage, usageErr); item.Email != "" {
+		credentials["email"] = item.Email
 	}
 	if name = strings.TrimSpace(name); name == "" {
 		name = firstKiroValue(item.Email, "kiro")
@@ -540,7 +565,7 @@ func (h *Handler) FinishKiroSocialLogin(c *gin.Context) {
 	if strings.EqualFold(callback.LoginOption, "github") {
 		source = "Github"
 	}
-	item := kiroImportCredential{AccessToken: td.AccessToken, RefreshToken: td.RefreshToken, ExpiresAt: td.ExpiresAt, RawAuthMethod: auth.KiroAuthKindSocial,
+	item := kiroImportCredential{AccessToken: td.AccessToken, IdToken: td.IdToken, RefreshToken: td.RefreshToken, ExpiresAt: td.ExpiresAt, RawAuthMethod: auth.KiroAuthKindSocial,
 		Credential: auth.KiroCredential{LoginSource: source, ProfileARN: td.ProfileARN}}
 	h.respondKiroCreate(c, item, pending.name, pending.proxyURL)
 }
@@ -590,7 +615,7 @@ func (h *Handler) PollKiroDeviceLogin(c *gin.Context) {
 	if pending.device.StartURL != auth.KiroBuilderIDStart {
 		source = "Enterprise"
 	}
-	item := kiroImportCredential{AccessToken: td.AccessToken, RefreshToken: td.RefreshToken, ExpiresAt: td.ExpiresAt, RawAuthMethod: auth.KiroAuthKindIdC, Credential: auth.KiroCredential{
+	item := kiroImportCredential{AccessToken: td.AccessToken, IdToken: td.IdToken, RefreshToken: td.RefreshToken, ExpiresAt: td.ExpiresAt, RawAuthMethod: auth.KiroAuthKindIdC, Credential: auth.KiroCredential{
 		LoginSource: source, Region: pending.device.Region, StartURL: pending.device.StartURL, ClientID: pending.device.ClientID, ClientSecret: pending.device.ClientSecret, ProfileARN: td.ProfileARN,
 	}}
 	h.respondKiroCreate(c, item, pending.name, pending.proxyURL)
