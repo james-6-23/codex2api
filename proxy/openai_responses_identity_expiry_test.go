@@ -34,6 +34,8 @@ func TestOpenAIResponsesAPIIdentityExpiredBusyParentFinishesBeforeRetirement(t *
 			release := make(chan struct{})
 			var releaseOnce sync.Once
 			unblock := func() { releaseOnce.Do(func() { close(release) }) }
+			parentClosed := make(chan error, 1)
+			var firstConnection sync.Once
 			upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				conn, err := upgrader.Upgrade(w, r, nil)
@@ -41,6 +43,8 @@ func TestOpenAIResponsesAPIIdentityExpiredBusyParentFinishesBeforeRetirement(t *
 					return
 				}
 				defer conn.Close()
+				isParent := false
+				firstConnection.Do(func() { isParent = true })
 				if _, _, err = conn.ReadMessage(); err != nil {
 					return
 				}
@@ -49,7 +53,10 @@ func TestOpenAIResponsesAPIIdentityExpiredBusyParentFinishesBeforeRetirement(t *
 				}
 				<-release
 				_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.completed","response":{"id":"resp_expired_busy","output":[]}}`))
-				_, _, _ = conn.ReadMessage()
+				_, _, err = conn.ReadMessage()
+				if isParent {
+					parentClosed <- err
+				}
 			}))
 			t.Cleanup(upstream.Close)
 			t.Cleanup(func() {
@@ -187,12 +194,22 @@ func TestOpenAIResponsesAPIIdentityExpiredBusyParentFinishesBeforeRetirement(t *
 			if !retired {
 				t.Fatal("completed expired parent was not retired")
 			}
+			select {
+			case err := <-parentClosed:
+				if err == nil {
+					t.Fatal("original parent socket received another message instead of closing")
+				}
+			case <-ctx.Done():
+				t.Fatal("original parent socket remained open after retirement")
+			}
 		})
 	}
 }
 
 func TestOpenAIResponsesAPIIdentityExpiredIdleParentIsRetired(t *testing.T) {
 	pool := newOpenAIResponsesWSPool()
+	parentClosed := make(chan error, 1)
+	var firstConnection sync.Once
 	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := upgrader.Upgrade(w, r, nil)
@@ -200,8 +217,13 @@ func TestOpenAIResponsesAPIIdentityExpiredIdleParentIsRetired(t *testing.T) {
 			return
 		}
 		defer conn.Close()
+		isParent := false
+		firstConnection.Do(func() { isParent = true })
 		for {
 			if _, _, err = conn.ReadMessage(); err != nil {
+				if isParent {
+					parentClosed <- err
+				}
 				return
 			}
 			_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.completed","response":{"id":"resp_expired_idle","output":[]}}`))
@@ -251,5 +273,13 @@ func TestOpenAIResponsesAPIIdentityExpiredIdleParentIsRetired(t *testing.T) {
 	pool.mu.Unlock()
 	if !retired {
 		t.Fatal("expired idle parent's socket or response binding survived")
+	}
+	select {
+	case err := <-parentClosed:
+		if err == nil {
+			t.Fatal("original idle parent socket received another message instead of closing")
+		}
+	case <-ctx.Done():
+		t.Fatal("original idle parent socket remained open after retirement")
 	}
 }

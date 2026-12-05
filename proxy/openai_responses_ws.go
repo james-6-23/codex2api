@@ -225,6 +225,18 @@ func (s openAIResponsesWSSpec) canContinue(parent openAIResponsesWSSpec) bool {
 	return pinned.id() == parent.id()
 }
 
+type openAIResponsesWSWaiter struct {
+	ctx   context.Context
+	ready chan struct{}
+}
+
+func (w *openAIResponsesWSWaiter) notify() {
+	select {
+	case w.ready <- struct{}{}:
+	default:
+	}
+}
+
 type openAIResponsesWSConn struct {
 	spec     openAIResponsesWSSpec
 	conn     *websocket.Conn
@@ -232,7 +244,8 @@ type openAIResponsesWSConn struct {
 	reused   bool
 	busy     bool
 	dead     bool
-	waiters  []chan struct{}
+	waiters  []*openAIResponsesWSWaiter
+	handoff  *openAIResponsesWSWaiter
 	response map[string]struct{}
 }
 
@@ -411,15 +424,17 @@ func (p *openAIResponsesWSPool) acquire(ctx context.Context, spec openAIResponse
 				// Finish an active response before enforcing connection age.
 				// release retires an expired socket and wakes its waiters.
 				if conn.busy {
-					ch := make(chan struct{}, 1)
-					conn.waiters = append(conn.waiters, ch)
+					waiter := &openAIResponsesWSWaiter{ctx: ctx, ready: make(chan struct{}, 1)}
+					conn.waiters = append(conn.waiters, waiter)
 					p.mu.Unlock()
-					select {
-					case <-ctx.Done():
-						return nil, nil, ctx.Err()
-					case <-ch:
-						continue
+					leased, err := p.awaitContinuation(conn, waiter)
+					if err != nil {
+						return nil, nil, err
 					}
+					if leased != nil {
+						return leased, nil, nil
+					}
+					continue
 				}
 				if conn.expired() {
 					socket := p.retireLocked(conn)
@@ -464,6 +479,64 @@ func (p *openAIResponsesWSPool) acquire(ctx context.Context, spec openAIResponse
 		p.wakeSpecLocked(spec.id())
 		p.mu.Unlock()
 		return conn, handshake, err
+	}
+}
+
+// A completed response transfers its lease directly to one live continuation.
+// The connection stays busy until that waiter claims or relinquishes the lease,
+// so idle eviction and unrelated requests cannot steal the producing socket.
+func (p *openAIResponsesWSPool) awaitContinuation(conn *openAIResponsesWSConn, waiter *openAIResponsesWSWaiter) (*openAIResponsesWSConn, error) {
+	select {
+	case <-waiter.ctx.Done():
+	case <-waiter.ready:
+	}
+	var retired []*websocket.Conn
+	p.mu.Lock()
+	defer func() {
+		p.mu.Unlock()
+		for _, socket := range retired {
+			_ = socket.Close()
+		}
+	}()
+	// Cancellation can win before or after release assigned this waiter. Check
+	// again under the pool lock even when ready won the select.
+	if err := waiter.ctx.Err(); err != nil {
+		conn.removeWaiterLocked(waiter)
+		if conn.handoff == waiter {
+			conn.handoff = nil
+			retired = append(retired, p.releaseLocked(conn)...)
+		}
+		return nil, err
+	}
+	if conn.handoff != waiter || conn.dead {
+		return nil, nil
+	}
+	conn.handoff = nil
+	// The reservation is not an active response yet; it can age out while
+	// waiting to be claimed, without interrupting an in-flight stream.
+	if conn.expired() {
+		if socket := p.retireLocked(conn); socket != nil {
+			retired = append(retired, socket)
+		}
+		return nil, nil
+	}
+	conn.busy = true
+	conn.reused = true
+	return conn, nil
+}
+
+func (c *openAIResponsesWSConn) removeWaiterLocked(waiter *openAIResponsesWSWaiter) {
+	for i, pending := range c.waiters {
+		if pending != waiter {
+			continue
+		}
+		copy(c.waiters[i:], c.waiters[i+1:])
+		c.waiters[len(c.waiters)-1] = nil
+		c.waiters = c.waiters[:len(c.waiters)-1]
+		if len(c.waiters) == 0 {
+			c.waiters = nil
+		}
+		return
 	}
 }
 
@@ -571,30 +644,48 @@ func (p *openAIResponsesWSPool) release(conn *openAIResponsesWSConn) {
 	if conn == nil {
 		return
 	}
-	var retired []*websocket.Conn
 	p.mu.Lock()
-	defer func() {
-		p.mu.Unlock()
-		for _, socket := range retired {
-			_ = socket.Close()
-		}
-	}()
+	retired := p.releaseLocked(conn)
+	p.mu.Unlock()
+	for _, socket := range retired {
+		_ = socket.Close()
+	}
+}
+
+// Caller holds p.mu and owns the active lease, or has cleared its cancelled
+// handoff. Returned sockets must be closed after unlocking.
+func (p *openAIResponsesWSPool) releaseLocked(conn *openAIResponsesWSConn) []*websocket.Conn {
 	if conn.dead {
 		p.wakeLocked(conn)
 		p.wakeSpecLocked(conn.spec.id())
-		return
+		return nil
 	}
 	if conn.expired() {
 		if socket := p.retireLocked(conn); socket != nil {
-			retired = append(retired, socket)
+			return []*websocket.Conn{socket}
 		}
-		return
+		return nil
+	}
+	conn.reused = false
+	for len(conn.waiters) > 0 {
+		waiter := conn.waiters[0]
+		conn.waiters[0] = nil
+		conn.waiters = conn.waiters[1:]
+		if len(conn.waiters) == 0 {
+			conn.waiters = nil
+		}
+		if waiter.ctx.Err() != nil {
+			continue
+		}
+		conn.handoff = waiter
+		conn.busy = true
+		waiter.notify()
+		return p.trimAPIIdleLocked(conn.spec)
 	}
 	conn.busy = false
-	conn.reused = false
-	retired = append(retired, p.trimAPIIdleLocked(conn.spec)...)
-	p.wakeLocked(conn)
+	retired := p.trimAPIIdleLocked(conn.spec)
 	p.wakeSpecLocked(conn.spec.id())
+	return retired
 }
 
 func (p *openAIResponsesWSPool) retire(conn *openAIResponsesWSConn) {
@@ -725,11 +816,12 @@ func (p *openAIResponsesWSPool) wakeLocked(conn *openAIResponsesWSConn) {
 	}
 	waiters := conn.waiters
 	conn.waiters = nil
-	for _, ch := range waiters {
-		select {
-		case ch <- struct{}{}:
-		default:
-		}
+	if conn.handoff != nil {
+		waiters = append(waiters, conn.handoff)
+		conn.handoff = nil
+	}
+	for _, waiter := range waiters {
+		waiter.notify()
 	}
 }
 
