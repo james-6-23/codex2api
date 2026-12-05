@@ -201,6 +201,30 @@ func (s openAIResponsesWSSpec) id() string {
 	return key
 }
 
+// An explicit response continuation stays on its producing handshake. A new
+// X-Client-Request-Id is a per-request correlation value, not a new principal;
+// pin only that value to the parent's immutable handshake for this comparison.
+// Every other identity/routing scope and account configuration must still match.
+// Standalone requests and unbound continuations keep the exact scope in id().
+func (s openAIResponsesWSSpec) canContinue(parent openAIResponsesWSSpec) bool {
+	if s.id() == parent.id() {
+		return true
+	}
+	if s.identityMode != auth.ResponsesIdentityModeAPI || s.configID() != parent.configID() {
+		return false
+	}
+	pinned := s
+	pinned.headers = s.headers.Clone()
+	if pinned.headers == nil {
+		pinned.headers = make(http.Header)
+	}
+	deleteHeaderCaseInsensitive(pinned.headers, "X-Client-Request-Id")
+	copyOpenAIResponsesHeaders(pinned.headers, parent.headers, func(name string) bool {
+		return strings.EqualFold(name, "X-Client-Request-Id")
+	})
+	return pinned.id() == parent.id()
+}
+
 type openAIResponsesWSConn struct {
 	spec     openAIResponsesWSSpec
 	conn     *websocket.Conn
@@ -383,7 +407,7 @@ func (p *openAIResponsesWSPool) acquire(ctx context.Context, spec openAIResponse
 		}
 		p.mu.Lock()
 		if prevID != "" {
-			if conn := p.bindings[openAIResponsesWSBindingKey(spec.accountID, prevID)]; conn != nil && conn.spec.id() == spec.id() && !conn.dead {
+			if conn := p.bindings[openAIResponsesWSBindingKey(spec.accountID, prevID)]; conn != nil && !conn.dead && spec.canContinue(conn.spec) {
 				if conn.expired() {
 					socket := p.retireLocked(conn)
 					p.mu.Unlock()

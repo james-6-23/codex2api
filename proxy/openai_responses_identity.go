@@ -56,7 +56,7 @@ func openAIResponsesCallerIdentityHeader(name string) bool {
 	}
 	switch name {
 	case "user-agent", "originator", "version", "x-client-request-id",
-		"session_id", "conversation_id", "session-id", "thread-id",
+		"session_id", "conversation_id", "session-id", "thread-id", "chatgpt-account-id",
 		"x-openai-internal-codex-responses-lite":
 		return true
 	default:

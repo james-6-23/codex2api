@@ -439,7 +439,9 @@ Claude / Grok / Antigravity 等中继型账号不经 Resin，始终按第 2、3 
 
 普通 API 模式下，「Codex 安装标识」与「Codex 身份透传」设置不参与请求构造，但已保存的值不会被清除；切回 Codex 兼容后恢复生效。实际调用方已有的身份标记优先于账号自定义头，不会因选择普通 API 或设置空自定义头而被抹除。其他自定义头继续按原有规则处理。
 
-该模式覆盖此账号的 HTTP/SSE、上游 WebSocket、compact、模型获取和账号测试；Chat Completions 请求转入此账号时也使用该模式。可选的 Sub2API 余额探针复用同一请求头构造逻辑。`responses_upstream_transport` 独立控制传输方式，两种身份模式均可选择 HTTP 或 WebSocket。
+该模式覆盖此账号的 HTTP/SSE、上游 WebSocket、compact、模型获取和账号测试；Chat Completions 请求转入此账号时也使用该模式。可选的 Sub2API 倍率探针复用同一请求头构造逻辑。`responses_upstream_transport` 独立控制传输方式，两种身份模式均可选择 HTTP 或 WebSocket。
+
+普通 API 模式的上游 WebSocket 按实际握手身份隔离独立请求；显式携带 `previous_response_id` 续接父响应时，若其他身份和控制字段不变，仅 `X-Client-Request-Id` 改变，可继续使用父响应的存活连接，并保留其最初的握手头。父连接已经断开、过期或被回收时，仍按现有完整历史回放规则处理。
 
 此设置只控制网关生成的身份信息，不保证 Responses 的所有字段原样透传，也不改变上游认证、模型权限或计费规则。管理 API 字段与默认值见 [OpenAI Responses 中转账号](API.md#openai-responses-中转账号)。
 

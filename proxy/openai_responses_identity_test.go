@@ -117,6 +117,7 @@ func TestOpenAIResponsesAPIIdentityPreservesCallerHeaders(t *testing.T) {
 		"Originator":              "",
 		"Version":                 "",
 		"X-Codex-Installation-Id": "",
+		"Chatgpt-Account-Id":      "account-override",
 		"X-Codex-Beta-Features":   "account-feature",
 		"OpenAI-Organization":     "org-account",
 		"X-Account-Control":       "retained",
@@ -131,6 +132,7 @@ func TestOpenAIResponsesAPIIdentityPreservesCallerHeaders(t *testing.T) {
 		"X-Codex-Turn-Metadata":   {`{"session_id":"actual-session"}`},
 		"Session_id":              {"actual-session"},
 		"Thread-Id":               {"actual-thread"},
+		"Chatgpt-Account-Id":      {"caller-account"},
 		"Openai-Organization":     {"org-caller"},
 		"Openai-Project":          {"project-caller"},
 		"Idempotency-Key":         {"request-one"},
@@ -153,7 +155,8 @@ func TestOpenAIResponsesAPIIdentityPreservesCallerHeaders(t *testing.T) {
 		}
 	}
 	for name, want := range map[string]string{
-		"Authorization": "Bearer upstream-test-key", "OpenAI-Organization": "org-account",
+		"Chatgpt-Account-Id": "caller-account",
+		"Authorization":      "Bearer upstream-test-key", "OpenAI-Organization": "org-account",
 		"OpenAI-Project": "project-caller", "Idempotency-Key": "request-one", "X-Account-Control": "retained",
 	} {
 		if got.Get(name) != want {
@@ -380,6 +383,7 @@ func TestOpenAIResponsesAPIIdentityWebsocketHandshakeAndPoolIsolation(t *testing
 	realCaller := http.Header{
 		"User-Agent": {"codex-tui/0.160.0"}, "Originator": {"codex-tui"}, "Version": {"0.160.0"},
 		"X-Codex-Installation-Id": {"caller-installation"}, "X-Codex-Beta-Features": {"one", "two"},
+		"Chatgpt-Account-Id": {"caller-account"},
 	}
 	const metadata = `{"x-codex-installation-id":"caller-installation","ws_request_header_x_openai_internal_codex_responses_lite":"true"}`
 	plainBody := []byte(`{"model":"gpt-4.1-direct","input":"hello"}`)

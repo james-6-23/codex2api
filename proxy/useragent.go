@@ -149,10 +149,18 @@ func MinimalCodexCLIUserAgentForHeaders() string {
 // Responses accounts in API identity mode use the gateway/caller identity without
 // generated Codex headers. A nil account retains the legacy Codex behavior.
 func ApplyCodexModelDiscoveryHeaders(headers http.Header, account *auth.Account, baseURL, apiKey string) error {
+	return ApplyOpenAIResponsesModelDiscoveryHeaders(headers, account, baseURL, apiKey, account.OpenAIResponsesIdentityMode())
+}
+
+// ApplyOpenAIResponsesModelDiscoveryHeaders uses the request-selected mode even
+// if the live account is edited before discovery, while retaining its other
+// identity settings. Callers previewing replacement credentials must pass a
+// detached account so saved custom headers cannot override those credentials.
+func ApplyOpenAIResponsesModelDiscoveryHeaders(headers http.Header, account *auth.Account, baseURL, apiKey, identityMode string) error {
 	if headers == nil {
 		return nil
 	}
-	if openAIResponsesAPIIdentityEnabled(account) {
+	if auth.NormalizeResponsesIdentityMode(identityMode) == auth.ResponsesIdentityModeAPI {
 		applyOpenAIResponsesAPIIdentityHeaders(headers, account, headers.Clone())
 		return nil
 	}

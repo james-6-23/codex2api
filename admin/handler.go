@@ -4529,6 +4529,7 @@ func (h *Handler) FetchOpenAIResponsesModels(c *gin.Context) {
 	}
 
 	req.APIKey = strings.TrimSpace(req.APIKey)
+	hasExplicitAPIKey := req.APIKey != ""
 	req.ProxyURL = security.SanitizeInput(req.ProxyURL)
 	responsesIdentityMode := auth.ResponsesIdentityModeCodex
 	if req.ResponsesIdentityMode != nil && !auth.IsValidResponsesIdentityMode(*req.ResponsesIdentityMode) {
@@ -4587,15 +4588,14 @@ func (h *Handler) FetchOpenAIResponsesModels(c *gin.Context) {
 
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 20*time.Second)
 	defer cancel()
-	// Reuse the live account's profile when its policy matches. API previews and
-	// unsaved mode changes use a detached account without mutating the runtime pool.
-	// New Codex-mode accounts retain the legacy nil-account discovery identity.
+	// A replacement key must not inherit saved credentials or custom headers,
+	// especially when previewing a different endpoint. Saved-key previews retain
+	// the live identity settings, but use the request-owned mode selected above.
 	var account *auth.Account
-	if req.AccountID > 0 && h.store != nil {
+	if !hasExplicitAPIKey && req.AccountID > 0 && h.store != nil {
 		account = h.store.FindByID(req.AccountID)
 	}
-	if account == nil && responsesIdentityMode == auth.ResponsesIdentityModeAPI ||
-		account != nil && account.OpenAIResponsesIdentityMode() != responsesIdentityMode {
+	if account == nil && responsesIdentityMode == auth.ResponsesIdentityModeAPI {
 		account = &auth.Account{
 			DBID:                  req.AccountID,
 			UpstreamType:          auth.UpstreamOpenAIResponses,
@@ -4604,7 +4604,7 @@ func (h *Handler) FetchOpenAIResponsesModels(c *gin.Context) {
 			ResponsesIdentityMode: responsesIdentityMode,
 		}
 	}
-	models, err := fetchOpenAIResponsesModelIDs(ctx, account, baseURL, req.APIKey, req.ProxyURL, customHeaders)
+	models, err := fetchOpenAIResponsesModelIDsWithIdentityMode(ctx, account, baseURL, req.APIKey, req.ProxyURL, customHeaders, responsesIdentityMode)
 	if err != nil {
 		writeError(c, http.StatusBadGateway, err.Error())
 		return
@@ -4684,13 +4684,9 @@ func (h *Handler) UpdateOpenAIResponsesAccount(c *gin.Context) {
 		writeError(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	responsesIdentityMode := auth.NormalizeResponsesIdentityMode(row.GetCredential(auth.ResponsesIdentityModeCredentialKey))
-	if req.ResponsesIdentityMode != nil {
-		if !auth.IsValidResponsesIdentityMode(*req.ResponsesIdentityMode) {
-			writeError(c, http.StatusBadRequest, "responses_identity_mode 必须是 codex 或 api")
-			return
-		}
-		responsesIdentityMode = auth.NormalizeResponsesIdentityMode(*req.ResponsesIdentityMode)
+	if req.ResponsesIdentityMode != nil && !auth.IsValidResponsesIdentityMode(*req.ResponsesIdentityMode) {
+		writeError(c, http.StatusBadRequest, "responses_identity_mode 必须是 codex 或 api")
+		return
 	}
 	codexClientMetadataMode := auth.NormalizeCodexClientMetadataMode(row.GetCredential("codex_client_metadata_mode"))
 	if req.CodexClientMetadataMode != nil {
@@ -4737,13 +4733,15 @@ func (h *Handler) UpdateOpenAIResponsesAccount(c *gin.Context) {
 		openAIResponsesBalanceQueryURLCredential: balanceQueryURL,
 		"models":                                 models,
 		"model_mapping":                          modelMapping,
-		auth.ResponsesIdentityModeCredentialKey:  responsesIdentityMode,
 		"codex_client_metadata_mode":             codexClientMetadataMode,
 		"codex_passthrough_mode":                 codexPassthroughMode,
 		"responses_upstream_transport":           responsesUpstreamTransport,
 		"plan_type":                              "api",
 		"email":                                  baseURL,
 		"custom_headers":                         cloneCustomHeaders(customHeaders),
+	}
+	if req.ResponsesIdentityMode != nil {
+		credentials[auth.ResponsesIdentityModeCredentialKey] = auth.NormalizeResponsesIdentityMode(*req.ResponsesIdentityMode)
 	}
 	if req.APIKey != "" {
 		credentials["api_key"] = req.APIKey
@@ -4771,6 +4769,10 @@ func (h *Handler) UpdateOpenAIResponsesAccount(c *gin.Context) {
 }
 
 func fetchOpenAIResponsesModelIDs(ctx context.Context, account *auth.Account, baseURL, apiKey, proxyURL string, customHeaders map[string]string) ([]string, error) {
+	return fetchOpenAIResponsesModelIDsWithIdentityMode(ctx, account, baseURL, apiKey, proxyURL, customHeaders, account.OpenAIResponsesIdentityMode())
+}
+
+func fetchOpenAIResponsesModelIDsWithIdentityMode(ctx context.Context, account *auth.Account, baseURL, apiKey, proxyURL string, customHeaders map[string]string, identityMode string) ([]string, error) {
 	endpoint := auth.OpenAIResponsesEndpoint(baseURL, "/v1/models")
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	baseDialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
@@ -4788,7 +4790,7 @@ func fetchOpenAIResponsesModelIDs(ctx context.Context, account *auth.Account, ba
 	}
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Accept", "application/json")
-	if err := proxy.ApplyCodexModelDiscoveryHeaders(req.Header, account, baseURL, apiKey); err != nil {
+	if err := proxy.ApplyOpenAIResponsesModelDiscoveryHeaders(req.Header, account, baseURL, apiKey, identityMode); err != nil {
 		return nil, err
 	}
 	for name, value := range customHeaders {
