@@ -466,12 +466,13 @@ func grokCatalogToRoutingModels(models []GrokModelCatalogItem) []auth.GrokModelR
 			ModelID: model.ID, BaseURL: model.BaseURL, APIBaseURL: model.APIBaseURL,
 			APIBackend: model.APIBackend, ExtraHeaders: extra, SupportedInAPI: model.SupportedInAPI,
 			Hidden: hidden, ContextWindow: model.ContextWindow, MaxCompletionTokens: model.MaxCompletionTokens,
-			SupportsReasoningEffort: model.SupportsReasoningEffort != nil && *model.SupportsReasoningEffort,
-			ReasoningEffort:         model.ReasoningEffort,
-			ReasoningEfforts:        auth.NormalizeGrokReasoningMenu(efforts),
-			SupportsBackendSearch:   model.SupportsBackendSearch != nil && *model.SupportsBackendSearch,
-			StreamToolCalls:         model.StreamToolCalls != nil && *model.StreamToolCalls,
-			FirstSeenAt:             model.FirstSeenAt,
+			SupportsReasoningEffort:     model.SupportsReasoningEffort != nil && *model.SupportsReasoningEffort,
+			ReasoningEffortSupportKnown: model.SupportsReasoningEffort != nil,
+			ReasoningEffort:             model.ReasoningEffort,
+			ReasoningEfforts:            auth.NormalizeGrokReasoningMenu(efforts),
+			SupportsBackendSearch:       model.SupportsBackendSearch != nil && *model.SupportsBackendSearch,
+			StreamToolCalls:             model.StreamToolCalls != nil && *model.StreamToolCalls,
+			FirstSeenAt:                 model.FirstSeenAt,
 		})
 	}
 	return result

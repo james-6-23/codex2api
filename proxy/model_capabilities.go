@@ -157,31 +157,36 @@ func (h *Handler) learnModelCapabilitiesAsync(account *auth.Account, body []byte
 	if account == nil {
 		return
 	}
-	h.learnModelCapabilitiesAsyncAtGeneration(account, account.GetCredentialGeneration(), body)
+	h.learnModelCapabilitiesAsyncAtObservation(account, database.ModelCapabilitySnapshot{
+		AccountID: account.ID(), CredentialGeneration: account.GetCredentialGeneration(), ObservedAt: time.Now().UnixNano(),
+	}, body)
 }
 
-func (h *Handler) learnModelCapabilitiesAsyncAtGeneration(account *auth.Account, generation int64, body []byte) {
+func capabilityLearnKey(db *database.DB, snapshot database.ModelCapabilitySnapshot) string {
+	return fmt.Sprintf("%p:%d:%d", db, snapshot.AccountID, snapshot.CredentialGeneration)
+}
+
+func (h *Handler) learnModelCapabilitiesAsyncAtObservation(account *auth.Account, snapshot database.ModelCapabilitySnapshot, body []byte) {
 	if h == nil || h.db == nil || account == nil || account.IsRelayStyle() {
 		return
 	}
-	models := parseCodexModelCapabilities(body)
-	if len(models) == 0 {
+	snapshot.Models = parseCodexModelCapabilities(body)
+	if len(snapshot.Models) == 0 {
 		return
 	}
-	observed := time.Now()
-	snapshot := database.ModelCapabilitySnapshot{AccountID: account.ID(), CredentialGeneration: generation, ObservedAt: observed.UnixNano(), Models: models}
-	key := fmt.Sprintf("%p:%d:%d", h.db, snapshot.AccountID, snapshot.CredentialGeneration)
+	now := time.Now()
+	key := capabilityLearnKey(h.db, snapshot)
 	hash := sha256.Sum256(body)
 	capabilityLearnCache.Lock()
 	previous := capabilityLearnCache.entries[key]
-	if previous.hash == hash && observed.Before(previous.expires) {
+	if previous.hash == hash && now.Before(previous.expires) {
 		capabilityLearnCache.Unlock()
 		return
 	}
 	if len(capabilityLearnCache.entries) >= 1024 {
 		clear(capabilityLearnCache.entries)
 	}
-	capabilityLearnCache.entries[key] = capabilityLearnEntry{hash: hash, expires: observed.Add(time.Minute)}
+	capabilityLearnCache.entries[key] = capabilityLearnEntry{hash: hash, expires: now.Add(time.Minute)}
 	capabilityLearnCache.Unlock()
 	forget := func() {
 		capabilityLearnCache.Lock()
@@ -214,7 +219,15 @@ func (manifest *CodexModelsManifest) SaveCapabilities(ctx context.Context, db *d
 	if len(snapshot.Models) == 0 {
 		return fmt.Errorf("manifest contains no Codex model capabilities")
 	}
-	return saveModelCapabilitySnapshot(ctx, db, manifest.capabilityAccount, snapshot)
+	if err := saveModelCapabilitySnapshot(ctx, db, manifest.capabilityAccount, snapshot); err != nil {
+		return err
+	}
+	// A manual sync can change the stored descriptor between two identical
+	// client fetches. Let the next observed response publish its fields again.
+	capabilityLearnCache.Lock()
+	delete(capabilityLearnCache.entries, capabilityLearnKey(db, snapshot))
+	capabilityLearnCache.Unlock()
+	return nil
 }
 
 func saveModelCapabilitySnapshot(ctx context.Context, db *database.DB, account *auth.Account, snapshot database.ModelCapabilitySnapshot) error {
@@ -295,17 +308,7 @@ func intersectCodexCapabilities(candidates []map[string]json.RawMessage) map[str
 			for _, raw := range values[1:] {
 				var other []json.RawMessage
 				_ = json.Unmarshal(raw, &other)
-				keys := make(map[string]bool)
-				for _, item := range other {
-					keys[capabilityListKey(item)] = true
-				}
-				next := make([]json.RawMessage, 0, len(shared))
-				for _, item := range shared {
-					if keys[capabilityListKey(item)] {
-						next = append(next, item)
-					}
-				}
-				shared = next
+				shared = intersectCapabilityList(shared, other, capabilityListKey)
 			}
 			result[name], _ = json.Marshal(shared)
 		case "string":
@@ -321,6 +324,21 @@ func intersectCodexCapabilities(candidates []map[string]json.RawMessage) map[str
 		}
 	}
 	return result
+}
+
+// Keep the first declaration's order and descriptions when matching by value.
+func intersectCapabilityList[T any](left, right []T, key func(T) string) []T {
+	keys := make(map[string]bool, len(right))
+	for _, item := range right {
+		keys[key(item)] = true
+	}
+	shared := make([]T, 0, len(left))
+	for _, item := range left {
+		if keys[key(item)] {
+			shared = append(shared, item)
+		}
+	}
+	return shared
 }
 
 func (h *Handler) applyStoredModelCapabilities(ctx context.Context, row *database.APIKeyRow, body []byte) []byte {

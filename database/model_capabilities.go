@@ -16,6 +16,26 @@ type ModelCapabilitySnapshot struct {
 	CredentialGeneration int64
 	ObservedAt           int64
 	Models               map[string]map[string]json.RawMessage
+	reasoning            map[string]reasoningDeclaration
+}
+
+// The Codex manifest merges individual fields across partial observations. The
+// ordinary model list needs the menu and default from a single observation.
+// Keep this private record alongside the model in models_json so older rows
+// and the public capability fields keep their existing representations.
+const reasoningDeclarationKey = "_gateway_reasoning_declaration"
+
+type reasoningDeclaration struct {
+	ObservedAt int64           `json:"observed_at"`
+	Levels     json.RawMessage `json:"levels,omitempty"`
+	Default    json.RawMessage `json:"default,omitempty"`
+}
+
+// ReasoningDeclaration returns the two fields last observed together for this
+// model. Legacy rows contain only merged fields and have no such declaration.
+func (s ModelCapabilitySnapshot) ReasoningDeclaration(model string) (levels, defaultLevel json.RawMessage) {
+	declaration := s.reasoning[strings.ToLower(strings.TrimSpace(model))]
+	return declaration.Levels, declaration.Default
 }
 
 const modelCapabilitiesSchema = `CREATE TABLE IF NOT EXISTS model_capability_snapshots (
@@ -53,38 +73,53 @@ func (db *DB) SaveModelCapabilities(ctx context.Context, snapshot ModelCapabilit
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		old := map[string]map[string]json.RawMessage{}
+		merged := map[string]map[string]json.RawMessage{}
 		if err == nil && oldGeneration == generation {
-			_ = json.Unmarshal([]byte(oldJSON), &old)
-			if oldObserved > snapshot.ObservedAt {
-				// A newer partial observation wins the timestamp, but an older
-				// full observation may still contain fields the newer response
-				// omitted. Preserve those fields without overwriting newer values.
-				for model, fields := range snapshot.Models {
-					if old[model] == nil {
-						old[model] = make(map[string]json.RawMessage)
-					}
-					for name, value := range fields {
-						if _, exists := old[model][name]; !exists {
-							old[model][name] = value
-						}
-					}
-				}
-				snapshot.Models = nil
-				snapshot.ObservedAt = oldObserved
+			if err := json.Unmarshal([]byte(oldJSON), &merged); err != nil {
+				return fmt.Errorf("decode stored model capabilities: %w", err)
 			}
+			if merged == nil {
+				return errors.New("stored model capabilities must be an object")
+			}
+		} else {
+			oldObserved = 0
 		}
 		// Client-version-filtered manifests are partial observations, not deletions.
-		merged := old
 		for model, fields := range snapshot.Models {
-			values := make(map[string]json.RawMessage)
-			for name, value := range old[model] {
-				values[name] = value
+			values := merged[model]
+			var lastObservation int64
+			if values == nil {
+				values = make(map[string]json.RawMessage)
+				merged[model] = values
+			} else if raw := values[reasoningDeclarationKey]; raw != nil {
+				var previous reasoningDeclaration
+				if err := json.Unmarshal(raw, &previous); err != nil {
+					return fmt.Errorf("decode stored reasoning declaration: %w", err)
+				}
+				lastObservation = previous.ObservedAt
+			} else {
+				// A legacy row does not say when this particular model was seen.
+				lastObservation = oldObserved
 			}
+			if snapshot.ObservedAt > lastObservation {
+				declaration := reasoningDeclaration{
+					ObservedAt: snapshot.ObservedAt,
+					Levels:     fields["supported_reasoning_levels"],
+					Default:    fields["default_reasoning_level"],
+				}
+				raw, err := json.Marshal(declaration)
+				if err != nil {
+					return err
+				}
+				values[reasoningDeclarationKey] = raw
+			}
+			// Preserve the existing merge for Codex manifest consumers. An
+			// out-of-order response may fill missing fields but not replace them.
 			for name, value := range fields {
-				values[name] = value
+				if name != reasoningDeclarationKey && (snapshot.ObservedAt >= oldObserved || values[name] == nil) {
+					values[name] = value
+				}
 			}
-			merged[model] = values
 		}
 		if len(merged) > 512 {
 			return fmt.Errorf("model capability snapshot exceeds model limit")
@@ -94,10 +129,22 @@ func (db *DB) SaveModelCapabilities(ctx context.Context, snapshot ModelCapabilit
 			return err
 		}
 		if len(encoded) > 2<<20 {
-			return fmt.Errorf("model capability snapshot exceeds byte limit")
+			// The private copy of reasoning declarations must not prevent an
+			// otherwise valid legacy snapshot from being saved. Under size
+			// pressure the ordinary list simply has no evidence for this account.
+			for _, fields := range merged {
+				delete(fields, reasoningDeclarationKey)
+			}
+			encoded, err = json.Marshal(merged)
+			if err != nil {
+				return err
+			}
+			if len(encoded) > 2<<20 {
+				return fmt.Errorf("model capability snapshot exceeds byte limit")
+			}
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO model_capability_snapshots(account_id,credential_generation,observed_at,models_json)
- VALUES($1,$2,$3,$4) ON CONFLICT(account_id) DO UPDATE SET credential_generation=excluded.credential_generation,observed_at=excluded.observed_at,models_json=excluded.models_json`, snapshot.AccountID, generation, snapshot.ObservedAt, string(encoded))
+ VALUES($1,$2,$3,$4) ON CONFLICT(account_id) DO UPDATE SET credential_generation=excluded.credential_generation,observed_at=excluded.observed_at,models_json=excluded.models_json`, snapshot.AccountID, generation, max(oldObserved, snapshot.ObservedAt), string(encoded))
 		return err
 	})
 }
@@ -127,6 +174,16 @@ func (db *DB) ListModelCapabilities(ctx context.Context, accountIDs []int64) (ma
 				return nil, err
 			}
 			if len(raw) <= 2<<20 && json.Unmarshal([]byte(raw), &snapshot.Models) == nil {
+				snapshot.reasoning = make(map[string]reasoningDeclaration)
+				for model, fields := range snapshot.Models {
+					if declarationJSON, ok := fields[reasoningDeclarationKey]; ok {
+						var declaration reasoningDeclaration
+						if json.Unmarshal(declarationJSON, &declaration) == nil && declaration.ObservedAt > 0 {
+							snapshot.reasoning[model] = declaration
+						}
+						delete(fields, reasoningDeclarationKey)
+					}
+				}
 				result[snapshot.AccountID] = snapshot
 			}
 		}

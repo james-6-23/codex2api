@@ -562,7 +562,16 @@ curl 'https://your-host/v1/images/jobs/42/result' \
 
 **端点:** `GET /v1/models`
 
-**说明:** 获取支持的模型列表。
+**说明:** 获取当前 API Key 可见的模型。第三方客户端可读取每个 `data[]` 条目上的两个可选字段来生成推理强度菜单，无需额外参数。
+
+| 字段 | 含义 |
+| --- | --- |
+| `supported_reasoning_levels` | 可选档位，例如 `[{"effort":"low","description":"Low reasoning"},{"effort":"high","description":"High reasoning"}]`。客户端将选中的 `effort` 用于 Chat Completions 的 `reasoning_effort` 或 Responses 的 `reasoning.effort`。 |
+| `default_reasoning_level` | 已公布档位中的默认项。字段缺失时，客户端可保留“上游默认”，并在调用时省略 Effort。 |
+
+对 Codex 和 Grok，同一模型能路由到多个账号时，只公布各账号共同声明、且网关可按所选值转发的档位。默认值也须一致。若有可路由账号缺少档位记录、凭据已更换或没有共同档位，条目仍然可见，两个字段省略。省略表示网关无法为这个 Key 给出可选菜单；`none` 只有被明确列出时才是可选档位。Antigravity 的分档模型按该 Key 能访问的实际变体生成菜单。
+
+普通列表只读取已有的账号能力记录。升级前的 Codex 快照可能合并了多次观察，需等待各候选账号重新获取清单；也可使用后台已有的逐账号模型同步。之后客户端重新加载模型即可读取已确认的档位。带 `client_version` 的请求继续返回 Codex 专用的 `models[]` 清单。
 
 **响应示例:**
 

@@ -43,6 +43,8 @@ type scopedModelRecord struct {
 	alias   bool
 	// imageInput carries the Kiro channel's image-input contract into the manifest.
 	imageInput bool
+	// A non-Antigravity route may also receive this logical model or fixed tier.
+	mixedReasoningRoutes bool
 }
 
 func stableModelCreated(t time.Time) int64 {
@@ -140,6 +142,10 @@ func exactModelAliases(mappingJSON string, targetExists func(string) bool) []str
 }
 
 func (h *Handler) scopedModelRecords(ctx context.Context, row *database.APIKeyRow, manifest *codexManifestPolicy) map[string]*scopedModelRecord {
+	return h.collectScopedModelRecords(ctx, row, manifest, nil)
+}
+
+func (h *Handler) collectScopedModelRecords(ctx context.Context, row *database.APIKeyRow, manifest *codexManifestPolicy, reasoning *scopedReasoningRoutes) map[string]*scopedModelRecord {
 	records := make(map[string]*scopedModelRecord)
 	if h == nil || h.store == nil || row == nil {
 		return records
@@ -166,6 +172,11 @@ func (h *Handler) scopedModelRecords(ctx context.Context, row *database.APIKeyRo
 		if manifest != nil {
 			manifest.registered[alias] = true
 		}
+	}
+	if reasoning != nil {
+		reasoning.catalog = catalog
+		reasoning.nonSelectable = effortAliases
+		reasoning.grokTargets = make(map[*auth.Account]map[string]struct{})
 	}
 	if manifest != nil {
 		for _, item := range catalog.Items {
@@ -195,6 +206,9 @@ func (h *Handler) scopedModelRecords(ctx context.Context, row *database.APIKeyRo
 			continue
 		}
 		visibleAccounts++
+		if reasoning != nil && account.ModelCatalogEligible() {
+			reasoning.accounts = append(reasoning.accounts, account)
+		}
 		switch {
 		case account.IsGrokAPI():
 			visible := GrokVisibleModelIDsForAccount(account)
@@ -214,6 +228,9 @@ func (h *Handler) scopedModelRecords(ctx context.Context, row *database.APIKeyRo
 				key := strings.ToLower(strings.TrimSpace(id))
 				accountTargets[key] = struct{}{}
 				addTarget(id)
+			}
+			if reasoning != nil {
+				reasoning.grokTargets[account] = accountTargets
 			}
 			for _, alias := range exactModelAliases(account.OpenAIResponsesModelMapping(), func(target string) bool {
 				_, ok := accountTargets[strings.ToLower(strings.TrimSpace(target))]
@@ -452,7 +469,10 @@ func (h *Handler) modelDiscoveryKey(c *gin.Context) *database.APIKeyRow {
 }
 
 func (h *Handler) scopedModels(ctx context.Context, row *database.APIKeyRow) []api.Model {
-	records := h.scopedModelRecords(ctx, row, nil)
+	return scopedModelsFromRecords(h.scopedModelRecords(ctx, row, nil))
+}
+
+func scopedModelsFromRecords(records map[string]*scopedModelRecord) []api.Model {
 	models := make([]api.Model, 0, len(records))
 	for _, record := range records {
 		models = append(models, api.Model{

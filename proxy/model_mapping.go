@@ -232,11 +232,15 @@ func resolveAccountModelMapping(account *auth.Account, model string) (string, bo
 	if account == nil || model == "" {
 		return model, false
 	}
-	accountModels := accountModelMappingTargetModels(account)
-	if len(accountModels) == 0 {
+	rules := parseModelMappingRules(account.OpenAIResponsesModelMapping())
+	if len(rules) == 0 {
 		return model, false
 	}
-	mappedModel, ok := resolveConfiguredModelMapping(model, account.OpenAIResponsesModelMapping(), accountModels)
+	return resolveAccountMappingFromRules(model, rules, accountModelMappingTargetModels(account))
+}
+
+func resolveAccountMappingFromRules(model string, rules []modelMappingRule, accountModels []string) (string, bool) {
+	mappedModel, ok := resolveModelMappingFromRules(model, rules, accountModels)
 	if !ok || mappedModel == "" || !modelIDInList(mappedModel, accountModels) {
 		return model, false
 	}

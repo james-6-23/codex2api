@@ -9833,7 +9833,7 @@ func (h *Handler) ListModels(c *gin.Context) {
 	// middleware (including older embedders); a real key always gets an
 	// isolated, read-only account snapshot.
 	if row := h.modelDiscoveryKey(c); row != nil {
-		api.SendList(c, "list", collapseAntigravityModelChoices(h.scopedModels(ctx, row)))
+		api.SendList(c, "list", h.scopedModelChoices(c, ctx, row))
 		return
 	}
 	modelIDs := h.supportedModelIDs(ctx)
@@ -9850,7 +9850,10 @@ func (h *Handler) ListModels(c *gin.Context) {
 }
 
 func (h *Handler) supportedModelIDs(ctx context.Context) []string {
-	models := SupportedModelIDs(ctx, h.db)
+	return h.supportedModelIDsWithAccounts(SupportedModelIDs(ctx, h.db))
+}
+
+func (h *Handler) supportedModelIDsWithAccounts(models []string) []string {
 	if h != nil && h.store != nil {
 		models = append(models, DaybreakModelIDs(h.store.Accounts(), models)...)
 	}

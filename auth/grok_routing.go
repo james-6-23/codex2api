@@ -38,16 +38,17 @@ const (
 
 // GrokModelRoute 是持久化富目录在运行时所需的最小、只读投影。
 type GrokModelRoute struct {
-	ModelID                 string
-	BaseURL                 string
-	APIBaseURL              string
-	APIBackend              GrokProtocol
-	ExtraHeaders            map[string]string
-	SupportedInAPI          *bool
-	Hidden                  bool
-	ContextWindow           int64
-	MaxCompletionTokens     int64
-	SupportsReasoningEffort bool
+	ModelID                     string
+	BaseURL                     string
+	APIBaseURL                  string
+	APIBackend                  GrokProtocol
+	ExtraHeaders                map[string]string
+	SupportedInAPI              *bool
+	Hidden                      bool
+	ContextWindow               int64
+	MaxCompletionTokens         int64
+	SupportsReasoningEffort     bool
+	ReasoningEffortSupportKnown bool
 	// ReasoningEffort 是目录声明的默认档（reasoning_effort）。请求没带 effort 时不注入。
 	ReasoningEffort string
 	// ReasoningEfforts 是上游 /v1/models 公布的线协议档位。空表示目录没有菜单，
@@ -118,6 +119,9 @@ type GrokResolvedRoute struct {
 	BaseURL      string
 	Protocol     GrokProtocol
 	ExtraHeaders map[string]string
+	// Only the menu declared by this catalog entry, without routing fallbacks.
+	ReasoningEfforts       []string
+	DefaultReasoningEffort string
 	// Native 表示此次选择来自新鲜的同协议成功探针；false 表示按目录 backend
 	// 转换。目录 backend 本身依然是上游原生协议，只是不同于下游入站协议。
 	Native bool
@@ -289,10 +293,15 @@ func (a *Account) GetGrokModelRoute(model string, inbound GrokProtocol, now time
 			}
 		}
 	}
-	return GrokResolvedRoute{
+	resolved := GrokResolvedRoute{
 		ModelID: model, BaseURL: baseURL, Protocol: protocol,
 		ExtraHeaders: cloneGrokHeaders(selected.ExtraHeaders), Native: native,
-	}, true
+	}
+	if !selected.ReasoningEffortSupportKnown || selected.SupportsReasoningEffort {
+		resolved.ReasoningEfforts = selected.ReasoningEfforts
+		resolved.DefaultReasoningEffort = selected.ReasoningEffort
+	}
+	return resolved, true
 }
 
 // GrokAuthKindLocked 与 GrokAuthKind 等价，但要求调用方已持有 a.mu。

@@ -84,6 +84,129 @@ func TestAntigravityModelChoicesKeepUnrelatedModels(t *testing.T) {
 	}
 }
 
+func TestScopedAntigravityChoicesRequireAnAntigravitySource(t *testing.T) {
+	const base = "gemini-3.8-flash"
+	const fixed = base + "-high"
+	for _, tc := range []struct {
+		name    string
+		records map[string]*scopedModelRecord
+		wantID  string
+	}{
+		{"relay fixed ID alone", map[string]*scopedModelRecord{fixed: {backing: modelBackingRelay}}, fixed},
+		{"shared tier", map[string]*scopedModelRecord{fixed: {backing: modelBackingAntigravity | modelBackingRelay}}, base},
+		{"shared logical ID", map[string]*scopedModelRecord{fixed: {backing: modelBackingAntigravity}, base: {backing: modelBackingRelay}}, base},
+		{"wildcard relay", map[string]*scopedModelRecord{fixed: {backing: modelBackingAntigravity, mixedReasoningRoutes: true}}, base},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var models []api.Model
+			for id := range tc.records {
+				models = append(models, api.Model{ID: id})
+			}
+			got := collapseScopedAntigravityModelChoices(models, tc.records)
+			if len(got) != 1 || got[0].ID != tc.wantID || len(got[0].SupportedReasoningLevels) > 0 || got[0].DefaultReasoningLevel != "" {
+				t.Fatalf("unexpected public model capabilities: %+v", got)
+			}
+		})
+	}
+	// Only one suffix belongs to Antigravity. The relay's separate public
+	// model must stay listed after the shorter synthesized base.
+	records := map[string]*scopedModelRecord{
+		fixed:         {backing: modelBackingRelay},
+		base + "-low": {backing: modelBackingAntigravity},
+	}
+	choices := collapseScopedAntigravityModelChoices([]api.Model{{ID: fixed}, {ID: base + "-low"}}, records)
+	if len(choices) != 2 || choices[0].ID != base || choices[1].ID != fixed {
+		t.Fatalf("unexpected model IDs or order: %+v", choices)
+	}
+}
+
+func TestScopedAntigravityChoicesRespectRedirectsAndKeyLimits(t *testing.T) {
+	const base = "gemini-3.8-flash"
+	for _, tc := range []struct {
+		name        string
+		override    bool
+		visible     []string
+		wantLevels  []string
+		wantDefault string
+	}{
+		{"optional redirect", false, []string{"low", "high"}, []string{"low", "high"}, "high"},
+		{"forced redirect", true, []string{"low", "high"}, []string{"high"}, "high"},
+		{"optional redirect denied by key", false, []string{"low"}, []string{"low"}, ""},
+		{"forced redirect denied by key", true, []string{"low"}, nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withAntigravityRedirects(t, auth.AntigravitySettings{
+				ModelRedirects:          map[string]string{base: base + "-high"},
+				RedirectOverridesEffort: tc.override,
+			})
+			records := make(map[string]*scopedModelRecord)
+			var models []api.Model
+			for _, level := range tc.visible {
+				id := base + "-" + level
+				records[id] = &scopedModelRecord{backing: modelBackingAntigravity}
+				models = append(models, api.Model{ID: id})
+			}
+			got := collapseScopedAntigravityModelChoices(models, records)
+			if len(got) != 1 || got[0].ID != base {
+				t.Fatalf("unexpected model list: %+v", got)
+			}
+			var levels []string
+			for _, level := range got[0].SupportedReasoningLevels {
+				levels = append(levels, level.Effort)
+			}
+			if !reflect.DeepEqual(levels, tc.wantLevels) || got[0].DefaultReasoningLevel != tc.wantDefault {
+				t.Fatalf("efforts = %v, default = %q", levels, got[0].DefaultReasoningLevel)
+			}
+		})
+	}
+}
+
+func TestAntigravityOrdinaryListAggregatesTiersWithinTheKeyScope(t *testing.T) {
+	const base = "gemini-4-carbon"
+	store := auth.NewStore(nil, nil, nil)
+	t.Cleanup(store.Stop)
+	for i, tier := range []string{"low", "high"} {
+		store.AddAccount(&auth.Account{DBID: int64(i + 1), UpstreamType: auth.UpstreamAntigravity, AccessToken: "test-token",
+			AntigravityProjectID: "test-project", Models: []string{base + "-" + tier}, GroupIDs: []int64{10}})
+	}
+	store.AddAccount(&auth.Account{DBID: 3, UpstreamType: auth.UpstreamOpenAIResponses, BaseURL: "https://relay.example/v1", APIKey: "test-key",
+		Models: []string{base + "-high"}, GroupIDs: []int64{20}})
+	handler := NewHandler(store, nil, nil, nil)
+	for i, tc := range []struct {
+		name    string
+		groups  []int64
+		wantID  string
+		wantOpt []string
+	}{
+		{"different accounts serve different tiers", []int64{10}, base, []string{"low", "high"}},
+		{"same tier can go to unobserved relay", []int64{10, 20}, base, nil},
+		{"relay alone has fixed model", []int64{20}, base + "-high", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row := &database.APIKeyRow{ID: int64(i + 1), AllowedGroupIDs: tc.groups}
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+			c.Set(contextAPIKeyRow, row)
+			handler.listModelsOrManifest(c)
+			var response api.ModelList
+			if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+				t.Fatal(err)
+			}
+			if recorder.Code != http.StatusOK || len(response.Data) != 1 || response.Data[0].ID != tc.wantID {
+				t.Fatalf("unexpected list: %s", recorder.Body.String())
+			}
+			var got []string
+			for _, item := range response.Data[0].SupportedReasoningLevels {
+				got = append(got, item.Effort)
+			}
+			if !reflect.DeepEqual(got, tc.wantOpt) {
+				t.Fatalf("efforts = %v, want %v", got, tc.wantOpt)
+			}
+		})
+	}
+}
+
 func TestAntigravityPublishedChoicesExcludeInternalAndDuplicateBackings(t *testing.T) {
 	raw := []string{"chat_20706", "chat_23310", "tab_flash_lite_preview", "tab_jump_flash_lite_preview", "gemini-3.6-flash-tiered", "gemini-3.6-flash-low", "gemini-3.6-flash-medium", "gemini-3.6-flash-high", "gemini-3.8-flash-tiered", "gemini-3.1-flash-lite", "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-flash-thinking", "gemini-Future-V4", "gemini-2.5-pro"}
 	var records []api.Model

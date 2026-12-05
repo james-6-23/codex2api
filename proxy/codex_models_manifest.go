@@ -418,19 +418,14 @@ func (h *Handler) learnManifestModelsAsync(manifestBody []byte, accounts ...*aut
 	h.learnManifestModelRegistryAsync(manifestBody)
 }
 
-// learnFetchedManifestAsync carries the credential generation captured before
-// the upstream request into capability persistence. The response body must
-// never be re-associated with a generation read after a token rotation.
+// Preserve the credential generation captured before the upstream request
+// and the time its response was observed, even if persistence is delayed.
 func (h *Handler) learnFetchedManifestAsync(manifest *CodexModelsManifest) {
 	if manifest == nil {
 		return
 	}
 	if manifest.capabilityAccount != nil {
-		h.learnModelCapabilitiesAsyncAtGeneration(
-			manifest.capabilityAccount,
-			manifest.capabilitySnapshot.CredentialGeneration,
-			manifest.Body,
-		)
+		h.learnModelCapabilitiesAsyncAtObservation(manifest.capabilityAccount, manifest.capabilitySnapshot, manifest.Body)
 	}
 	h.learnManifestModelRegistryAsync(manifest.Body)
 }

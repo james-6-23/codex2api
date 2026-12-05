@@ -71,6 +71,48 @@ func TestCodexManifestSaveCapabilitiesUsesObservedGeneration(t *testing.T) {
 	}
 }
 
+func TestReasoningDeclarationOrdersAsyncAndManualManifestObservations(t *testing.T) {
+	db := newTestModelRegistryDB(t)
+	ctx := context.Background()
+	id, err := db.InsertAccount(ctx, "caps", "sync-refresh", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, err := db.GetAccountByID(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	account := &auth.Account{DBID: id, CredentialGeneration: row.CredentialGeneration}
+	manifest := func(at int64, level string) *CodexModelsManifest {
+		return &CodexModelsManifest{
+			Body:              fmt.Appendf(nil, `{"models":[{"slug":"gpt-6.2-sol","supported_reasoning_levels":[%q],"default_reasoning_level":%q}]}`, level, level),
+			capabilityAccount: account,
+			capabilitySnapshot: database.ModelCapabilitySnapshot{
+				AccountID: id, CredentialGeneration: row.CredentialGeneration, ObservedAt: at,
+			},
+		}
+	}
+	h := &Handler{db: db}
+	h.learnFetchedManifestAsync(manifest(10, "high"))
+	if err := manifest(20, "low").SaveCapabilities(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	h.learnFetchedManifestAsync(manifest(30, "high"))
+	h.learnFetchedManifestAsync(manifest(15, "medium"))
+	if !db.DrainBackgroundTasks(5 * time.Second) {
+		t.Fatal("capability writes did not finish")
+	}
+	snapshots, err := db.ListModelCapabilities(ctx, []int64{id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := snapshots[id]
+	levels, defaultLevel := got.ReasoningDeclaration("gpt-6.2-sol")
+	if got.ObservedAt != 30 || string(levels) != `["high"]` || string(defaultLevel) != `"high"` {
+		t.Fatalf("got time %d, levels %s, default %s", got.ObservedAt, levels, defaultLevel)
+	}
+}
+
 func TestStoredModelCapabilitiesRestoreAndScope(t *testing.T) {
 	db := newTestModelRegistryDB(t)
 	ctx := context.Background()
