@@ -326,3 +326,45 @@ func TestResolveKiroEmail(t *testing.T) {
 		})
 	}
 }
+
+// 导入解析需要读取 idToken / id_token 两种命名，
+// 否则 CodeRabbit 指出的「导入链路 idToken 兜底失效」仍会残留。
+func TestParseKiroImportReadsIdToken(t *testing.T) {
+	cases := []struct {
+		name string
+		json string
+		want string
+	}{
+		{
+			name: "camelCase idToken",
+			json: `{"refreshToken":"rt","idToken":"jwt-camel"}`,
+			want: "jwt-camel",
+		},
+		{
+			name: "OAuth2 snake_case id_token",
+			json: `{"refresh_token":"rt","id_token":"jwt-snake"}`,
+			want: "jwt-snake",
+		},
+		{
+			name: "嵌套在 credentials 内",
+			json: `{"credentials":{"refreshToken":"rt","idToken":"jwt-nested"}}`,
+			want: "jwt-nested",
+		},
+		{
+			name: "缺失时为空",
+			json: `{"refreshToken":"rt"}`,
+			want: "",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			items, err := parseKiroImport(tc.json)
+			if err != nil || len(items) != 1 {
+				t.Fatalf("parseKiroImport: err=%v items=%+v", err, items)
+			}
+			if got := items[0].IdToken; got != tc.want {
+				t.Fatalf("IdToken = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

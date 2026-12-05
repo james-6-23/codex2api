@@ -146,6 +146,7 @@ func parseKiroImport(content any) ([]kiroImportCredential, error) {
 		item := kiroImportCredential{
 			Email:         kiroMapString(entry, "email"),
 			AccessToken:   kiroMapString(cred, "accessToken", "access_token"),
+			IdToken:       kiroMapString(cred, "idToken", "id_token"),
 			RefreshToken:  kiroMapString(cred, "refreshToken", "refresh_token"),
 			APIKey:        kiroMapString(cred, "kiroApiKey", "apiKey", "api_key"),
 			ExpiresAt:     kiroParseExpiry(cred["expiresAt"]),
