@@ -343,6 +343,8 @@ export interface ToastState {
 }
 
 export type AccountStatus = 'active' | 'ready' | 'cooldown' | 'error' | 'refreshing' | 'paused' | 'quota_paused' | string
+/** OpenAI Responses 中转账号的请求身份，默认 codex；api 不生成 Codex 身份。 */
+export type ResponsesIdentityMode = 'codex' | 'api'
 export type CodexClientMetadataMode = 'auto' | 'always' | 'off'
 /** OpenAI Responses 中转账号的 Codex 身份透传档位，默认 off（不透传）。 */
 export type CodexPassthroughMode = 'off' | 'auto' | 'always'
@@ -545,6 +547,7 @@ export interface AccountRow {
   models?: string[]
   models_source?: 'manual' | 'upstream'
   model_mapping?: string
+  responses_identity_mode?: ResponsesIdentityMode
   codex_client_metadata_mode?: CodexClientMetadataMode
   codex_passthrough_mode?: CodexPassthroughMode
   responses_upstream_transport?: ResponsesUpstreamTransport
@@ -1211,6 +1214,7 @@ export interface AddOpenAIResponsesAccountRequest {
   balance_query_url?: string
   models: string[]
   model_mapping?: string
+  responses_identity_mode?: ResponsesIdentityMode
   codex_client_metadata_mode?: CodexClientMetadataMode
   codex_passthrough_mode?: CodexPassthroughMode
   responses_upstream_transport?: ResponsesUpstreamTransport
@@ -1225,6 +1229,7 @@ export interface UpdateOpenAIResponsesAccountRequest {
   balance_query_url?: string
   models: string[]
   model_mapping?: string
+  responses_identity_mode?: ResponsesIdentityMode
   codex_client_metadata_mode?: CodexClientMetadataMode
   codex_passthrough_mode?: CodexPassthroughMode
   responses_upstream_transport?: ResponsesUpstreamTransport
@@ -1233,6 +1238,7 @@ export interface UpdateOpenAIResponsesAccountRequest {
 }
 
 export interface FetchOpenAIResponsesModelsRequest {
+  responses_identity_mode?: ResponsesIdentityMode
   account_id?: number
   base_url: string
   api_key: string

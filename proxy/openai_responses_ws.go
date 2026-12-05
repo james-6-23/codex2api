@@ -76,11 +76,12 @@ func prepareOpenAIResponsesWebsocketBody(body []byte) []byte {
 }
 
 type openAIResponsesWSHeaderInput struct {
-	ctx        context.Context
-	account    *auth.Account
-	apiKey     string
-	endpoint   string
-	downstream http.Header
+	identityMode string
+	ctx          context.Context
+	account      *auth.Account
+	apiKey       string
+	endpoint     string
+	downstream   http.Header
 }
 
 func openAIResponsesWebsocketHeadersChecked(input openAIResponsesWSHeaderInput) (http.Header, error) {
@@ -91,7 +92,11 @@ func openAIResponsesWebsocketHeadersChecked(input openAIResponsesWSHeaderInput) 
 	if err != nil {
 		req, _ = http.NewRequestWithContext(input.ctx, http.MethodGet, "https://api.openai.com/v1/responses", nil)
 	}
-	if err := applyOpenAIResponsesRequestHeaders(req, input.account, input.apiKey, input.downstream); err != nil {
+	identityMode := input.identityMode
+	if identityMode == "" {
+		identityMode = input.account.OpenAIResponsesIdentityMode()
+	}
+	if err := applyOpenAIResponsesRequestHeadersForIdentityMode(req, input.account, input.apiKey, input.downstream, identityMode); err != nil {
 		return nil, err
 	}
 	headers := req.Header.Clone()
@@ -115,7 +120,7 @@ func openAIResponsesWSHopHeader(name string) bool {
 	}
 }
 
-func executeOpenAIResponsesWebsocket(ctx context.Context, account *auth.Account, requestBody []byte, proxyURL string, downstream http.Header, baseURL, apiKey string) (*http.Response, error) {
+func executeOpenAIResponsesWebsocket(ctx context.Context, account *auth.Account, requestBody []byte, proxyURL string, downstream http.Header, baseURL, apiKey, identityMode string) (*http.Response, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -127,7 +132,7 @@ func executeOpenAIResponsesWebsocket(ctx context.Context, account *auth.Account,
 		return nil, ErrUpstream(0, "OpenAI Responses WebSocket 地址无效", err)
 	}
 	endpoint := auth.OpenAIResponsesEndpoint(baseURL, "/v1/responses")
-	headers, err := openAIResponsesWebsocketHeadersChecked(openAIResponsesWSHeaderInput{ctx: ctx, account: account, apiKey: apiKey, endpoint: endpoint, downstream: downstream})
+	headers, err := openAIResponsesWebsocketHeadersChecked(openAIResponsesWSHeaderInput{ctx: ctx, account: account, apiKey: apiKey, endpoint: endpoint, downstream: downstream, identityMode: identityMode})
 	if err != nil {
 		return nil, err
 	}
@@ -139,6 +144,7 @@ func executeOpenAIResponsesWebsocket(ctx context.Context, account *auth.Account,
 	record := beginUpstreamTrace(ctx, account, proxyURL, true)
 	resp, err := openAIResponsesWebsocketPool.roundTrip(ctx, openAIResponsesWSSpec{
 		accountID:    account.ID(),
+		identityMode: identityMode,
 		accountBound: accountBound,
 		baseURL:      strings.TrimRight(strings.TrimSpace(baseURL), "/"),
 		keyHash:      openAIResponsesWSKeyHash(apiKey),
@@ -156,6 +162,7 @@ func openAIResponsesWSKeyHash(apiKey string) string {
 }
 
 type openAIResponsesWSSpec struct {
+	identityMode string
 	accountBound bool
 	accountID    int64
 	baseURL      string
@@ -166,7 +173,7 @@ type openAIResponsesWSSpec struct {
 }
 
 func (s openAIResponsesWSSpec) configID() string {
-	key := fmt.Sprintf("%d\n%s\n%s\n%s", s.accountID, s.baseURL, s.keyHash, s.proxyURL)
+	key := fmt.Sprintf("%d\n%s\n%s\n%s\n%s", s.accountID, s.baseURL, s.keyHash, s.proxyURL, auth.NormalizeResponsesIdentityMode(s.identityMode))
 	if s.accountBound {
 		key = "account-bound\n" + key
 	}
@@ -185,6 +192,9 @@ func openAIResponsesWSExcludeScope(headers http.Header) string {
 
 func (s openAIResponsesWSSpec) id() string {
 	key := s.configID()
+	if s.identityMode == auth.ResponsesIdentityModeAPI {
+		key += "\nidentity:" + openAIResponsesWSAPIIdentityScope(s.headers)
+	}
 	if excludeScope := openAIResponsesWSExcludeScope(s.headers); excludeScope != "" {
 		key += "\nexclude:" + excludeScope
 	}
@@ -422,8 +432,8 @@ func (p *openAIResponsesWSPool) acquire(ctx context.Context, spec openAIResponse
 		conn, handshake, err := p.dial(ctx, spec)
 		p.mu.Lock()
 		p.dialing[spec.id()]--
-		if p.dialing[spec.id()] < 0 {
-			p.dialing[spec.id()] = 0
+		if p.dialing[spec.id()] <= 0 {
+			delete(p.dialing, spec.id())
 		}
 		p.wakeSpecLocked(spec.id())
 		p.mu.Unlock()
@@ -535,19 +545,28 @@ func (p *openAIResponsesWSPool) release(conn *openAIResponsesWSConn) {
 	if conn == nil {
 		return
 	}
+	var retired []*websocket.Conn
 	p.mu.Lock()
-	defer p.mu.Unlock()
+	defer func() {
+		p.mu.Unlock()
+		for _, socket := range retired {
+			_ = socket.Close()
+		}
+	}()
 	if conn.dead {
 		p.wakeLocked(conn)
 		p.wakeSpecLocked(conn.spec.id())
 		return
 	}
 	if conn.expired() {
-		p.retireLocked(conn)
+		if socket := p.retireLocked(conn); socket != nil {
+			retired = append(retired, socket)
+		}
 		return
 	}
 	conn.busy = false
 	conn.reused = false
+	retired = append(retired, p.trimAPIIdleLocked(conn.spec)...)
 	p.wakeLocked(conn)
 	p.wakeSpecLocked(conn.spec.id())
 }
@@ -601,10 +620,41 @@ func (p *openAIResponsesWSPool) retireStale(spec openAIResponsesWSSpec) {
 			}
 		}
 	}
+	sockets = append(sockets, p.trimAPIIdleLocked(spec)...)
 	p.mu.Unlock()
 	for _, socket := range sockets {
 		_ = socket.Close()
 	}
+}
+
+// API handshake scopes may contain one-off request IDs. Bound their combined
+// idle cache and retire expired sockets even when that scope is never used again.
+// Active responses and legacy Codex scope behavior are unchanged.
+func (p *openAIResponsesWSPool) trimAPIIdleLocked(spec openAIResponsesWSSpec) []*websocket.Conn {
+	if spec.identityMode != auth.ResponsesIdentityModeAPI {
+		return nil
+	}
+	var retired []*websocket.Conn
+	var idle []*openAIResponsesWSConn
+	for _, conn := range append([]*openAIResponsesWSConn(nil), p.conns...) {
+		if conn.dead || conn.busy || conn.spec.configID() != spec.configID() {
+			continue
+		}
+		if conn.expired() {
+			if socket := p.retireLocked(conn); socket != nil {
+				retired = append(retired, socket)
+			}
+			continue
+		}
+		idle = append(idle, conn)
+	}
+	// Connections are stored in creation order; discard the oldest idle scopes.
+	for i := 0; i < len(idle)-openAIResponsesWSMaxConns; i++ {
+		if socket := p.retireLocked(idle[i]); socket != nil {
+			retired = append(retired, socket)
+		}
+	}
+	return retired
 }
 
 func (p *openAIResponsesWSPool) popIdleLocked(spec openAIResponsesWSSpec) *openAIResponsesWSConn {

@@ -2303,6 +2303,8 @@ func ExecuteRelayStyleProtocolRequest(ctx context.Context, account *auth.Account
 	if len(responsesBody) == 0 {
 		responsesBody = inboundBody
 	}
+	ctx, identityMode := withOpenAIResponsesIdentitySnapshot(ctx, account)
+	responsesBody = preserveOpenAIResponsesAPIMetadata(identityMode, inboundBody, responsesBody)
 	return ExecuteOpenAIResponsesRequest(ctx, account, responsesBody, proxyOverride, headers)
 }
 

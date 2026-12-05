@@ -146,9 +146,14 @@ func MinimalCodexCLIUserAgentForHeaders() string {
 // client policy to GET /v1/models before any request body exists, so the
 // installation ID cannot rely on client_metadata from /v1/responses.
 //
-// account 可为空；身份解析和账号覆盖规则与对话请求保持一致。
+// Responses accounts in API identity mode use the gateway/caller identity without
+// generated Codex headers. A nil account retains the legacy Codex behavior.
 func ApplyCodexModelDiscoveryHeaders(headers http.Header, account *auth.Account, baseURL, apiKey string) error {
 	if headers == nil {
+		return nil
+	}
+	if openAIResponsesAPIIdentityEnabled(account) {
+		applyOpenAIResponsesAPIIdentityHeaders(headers, account, headers.Clone())
 		return nil
 	}
 	identity, err := ResolveCodexMaintenanceIdentity(account, nil)

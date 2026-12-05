@@ -10,6 +10,7 @@
   - [Responses 上下文缓存](#responses-上下文缓存)
   - [调度配置](#调度配置)
   - [代理配置](#代理配置)
+  - [OpenAI Responses 中转账号的请求身份](#openai-responses-中转账号的请求身份)
   - [WebSocket 连接池与 1009 降级](#websocket-连接池与-1009-降级)
 - [API Key 模型周请求次数预算](#api-key-模型周请求次数预算)
 - [模型与价格自动更新](#模型与价格自动更新)
@@ -426,6 +427,21 @@ Claude / Grok / Antigravity 等中继型账号不经 Resin，始终按第 2、3 
 | `skip_warm_tier` | bool | false | 跳过 warm 层级；仅把 warm 提升为 healthy，不覆盖 risky/banned |
 
 账号列表的批量编辑支持分数偏置、基础并发、调度优先级、标签和分组。勾选某个数值字段但保持输入为空时，会发送 `null`，将该字段重置为继承值或默认值；未勾选的字段保持不变。
+
+### OpenAI Responses 中转账号的请求身份
+
+在账号页添加或编辑 OpenAI Responses 中转账号时，可通过「请求身份模式」设置账号凭据字段 `responses_identity_mode`。该设置仅影响此类 API Key 中转账号，Codex OAuth 账号保持原有行为。
+
+| 值 | 界面选项 | 行为 |
+|------|------|------|
+| `codex` | Codex 兼容（默认） | 保持现有 Codex 请求身份构造，并沿用 Codex 安装标识、身份透传设置。已有账号未保存此字段时也使用该模式 |
+| `api` | 普通 API | 不添加网关生成的 Codex 身份头或安装标识 metadata；保留实际调用方携带的身份和 metadata |
+
+普通 API 模式下，「Codex 安装标识」与「Codex 身份透传」设置不参与请求构造，但已保存的值不会被清除；切回 Codex 兼容后恢复生效。实际调用方已有的身份标记优先于账号自定义头，不会因选择普通 API 或设置空自定义头而被抹除。其他自定义头继续按原有规则处理。
+
+该模式覆盖此账号的 HTTP/SSE、上游 WebSocket、compact、模型获取和账号测试；Chat Completions 请求转入此账号时也使用该模式。可选的 Sub2API 余额探针复用同一请求头构造逻辑。`responses_upstream_transport` 独立控制传输方式，两种身份模式均可选择 HTTP 或 WebSocket。
+
+此设置只控制网关生成的身份信息，不保证 Responses 的所有字段原样透传，也不改变上游认证、模型权限或计费规则。管理 API 字段与默认值见 [OpenAI Responses 中转账号](API.md#openai-responses-中转账号)。
 
 ### 分组级基础并发
 
