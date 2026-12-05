@@ -177,7 +177,7 @@ func (h *Handler) forwardNativeImagesRequest(c *gin.Context, inboundEndpoint, se
 			SendAPIKeyLimitError(c, http.StatusTooManyRequests, msg)
 		} else if h.accountPoolConcurrencySaturated(apiKeyID, excluded, eligible, dispatchPolicyForModel(sentModel)) {
 			setConcurrencySaturatedRetryAfter(c)
-			c.JSON(http.StatusServiceUnavailable, concurrencySaturatedError())
+			c.JSON(http.StatusServiceUnavailable, clientErrorH(c, concurrencySaturatedError()))
 		} else {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{"type": ErrorTypeServerError, "code": ErrorCodeNoAvailableAccount, "message": "No eligible Codex OAuth account is available for native Images"}})
 		}

@@ -313,12 +313,13 @@ export function normalizeIntelligenceAnswer(raw: string): string {
 export function previewIntelligenceAnswerMatch(
   question: Pick<IntelligenceQuestion, "match_mode" | "expected_answer">,
   sampleOutput: string,
+  t?: IntelligenceTranslate,
 ): { matched: boolean; error?: string; normalizedOutput: string; normalizedExpected: string } {
   const normalizedOutput = normalizeIntelligenceAnswer(sampleOutput);
   const normalizedExpected = normalizeIntelligenceAnswer(question.expected_answer);
   if (question.match_mode === "regex") {
     if (!question.expected_answer) {
-      return { matched: false, error: "正则为空", normalizedOutput, normalizedExpected };
+      return { matched: false, error: t ? t("intelligenceCheck.questionsSection.regexEmpty") : "正则为空", normalizedOutput, normalizedExpected };
     }
     try {
       const re = new RegExp(question.expected_answer);
@@ -326,14 +327,19 @@ export function previewIntelligenceAnswerMatch(
     } catch (e) {
       return {
         matched: false,
-        error: e instanceof Error ? e.message : "正则表达式语法无效",
+        error:
+          e instanceof Error
+            ? e.message
+            : t
+              ? t("intelligenceCheck.questionsSection.regexInvalid")
+              : "正则表达式语法无效",
         normalizedOutput,
         normalizedExpected,
       };
     }
   }
   if (!normalizedExpected) {
-    return { matched: false, error: "预期答案为空", normalizedOutput, normalizedExpected };
+    return { matched: false, error: t ? t("intelligenceCheck.questionsSection.expectedAnswerEmpty") : "预期答案为空", normalizedOutput, normalizedExpected };
   }
   if (question.match_mode === "contains") {
     return {

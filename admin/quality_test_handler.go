@@ -84,13 +84,13 @@ func (h *Handler) QualityTest(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 128*1024)
 	var req qualityTestRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的测试请求"})
+		writeError(c, http.StatusBadRequest, "无效的测试请求")
 		return
 	}
 	req.Model = strings.TrimSpace(req.Model)
 	req.ReasoningEffort = strings.ToLower(strings.TrimSpace(req.ReasoningEffort))
 	if req.Model == "" || len(req.Model) > 200 || strings.TrimSpace(req.Prompt) == "" || len(req.Prompt) > qualityTestPromptLimit {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "请选择模型，测试提示词不能为空且不能超过 16000 字节"})
+		writeError(c, http.StatusBadRequest, "请选择模型，测试提示词不能为空且不能超过 16000 字节")
 		return
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Minute)
@@ -102,12 +102,12 @@ func (h *Handler) QualityTest(c *gin.Context) {
 func (h *Handler) QualityTestOptions(c *gin.Context) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil || id <= 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的账号 ID"})
+		writeError(c, http.StatusBadRequest, "无效的账号 ID")
 		return
 	}
 	account := h.store.FindByID(id)
 	if account == nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "账号不在运行时池中"})
+		writeError(c, http.StatusNotFound, "账号不在运行时池中")
 		return
 	}
 	c.JSON(http.StatusOK, h.qualityTestOptionsForAccount(c.Request.Context(), account))

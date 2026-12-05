@@ -179,6 +179,14 @@ import type {
 } from './types'
 
 const BASE = '/api/admin'
+
+// Localized request-timeout message; main.tsx wires it to i18n so this module
+// stays importable from plain-node tests.
+let resolveRequestTimeoutMessage: () => string = () => '请求超时，请稍后重试'
+
+export function setRequestTimeoutMessageResolver(resolver: () => string): void {
+  resolveRequestTimeoutMessage = resolver
+}
 export const ADMIN_AUTH_REQUIRED_EVENT = 'codex2api:admin-auth-required'
 const ADMIN_AUTH_RESET_KEY = 'admin_auth_reset_at'
 
@@ -267,7 +275,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
     })
   } catch (err) {
     if (timeoutId !== undefined && err instanceof DOMException && err.name === 'AbortError') {
-      throw new Error('请求超时，请稍后重试')
+      throw new Error(resolveRequestTimeoutMessage())
     }
     throw err
   } finally {

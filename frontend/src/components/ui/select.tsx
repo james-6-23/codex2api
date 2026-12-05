@@ -1,6 +1,7 @@
 import { Check, ChevronDown } from 'lucide-react'
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
 import { selectAutoScrollKey } from '@/lib/selectScroll'
 
@@ -74,7 +75,7 @@ export function Select({
   value,
   onValueChange,
   options,
-  placeholder = '请选择',
+  placeholder,
   disabled = false,
   className,
   compact = false,
@@ -82,6 +83,7 @@ export function Select({
   dropdownMinWidth = 0,
   dropdownFitContent = false,
 }: SelectProps) {
+  const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [position, setPosition] = useState<DropdownPosition | null>(null)
   const [isScrollable, setIsScrollable] = useState(false)
@@ -279,7 +281,7 @@ export function Select({
         }}
       >
         <span className={cn('min-w-0 flex-1', selectedOption?.triggerContent ? 'block' : 'truncate', selectedOption ? 'text-foreground' : 'text-muted-foreground')}>
-          {selectedOption?.triggerContent ?? selectedOption?.triggerLabel ?? selectedOption?.label ?? placeholder}
+          {selectedOption?.triggerContent ?? selectedOption?.triggerLabel ?? selectedOption?.label ?? placeholder ?? t('common.pleaseSelect')}
         </span>
         <ChevronDown className={cn('size-4 shrink-0 text-muted-foreground transition-transform', open && 'rotate-180')} />
       </button>

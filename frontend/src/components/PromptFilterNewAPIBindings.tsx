@@ -11,6 +11,8 @@ import {
   ShieldCheck,
   Trash2,
 } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import { api } from '../api'
 import { useConfirmDialog } from '../hooks/useConfirmDialog'
 import { useToast } from '../hooks/useToast'
@@ -53,8 +55,8 @@ const emptyBindingForm: BindingForm = {
   promptFilterScope: 'inherit',
 }
 
-function apiKeyLabel(apiKey: APIKeyRow): string {
-  return `#${apiKey.id} ${apiKey.name || '未命名 Key'} · ${apiKey.key || '已脱敏'}`
+function apiKeyLabel(apiKey: APIKeyRow, t: TFunction): string {
+  return `#${apiKey.id} ${apiKey.name || t('promptFilter.newapi.bindings.unnamedKey')} · ${apiKey.key || t('promptFilter.newapi.bindings.masked')}`
 }
 
 function BindingSwitch({
@@ -90,6 +92,7 @@ function BindingFormFields({
   apiKeys: APIKeyRow[]
   editing: boolean
 }) {
+  const { t } = useTranslation()
   return (
     <div className="space-y-4">
       <div className="grid gap-4 sm:grid-cols-2">
@@ -98,32 +101,32 @@ function BindingFormFields({
           <Select
             value={form.apiKeyId}
             disabled={editing}
-            placeholder="选择用于接入的 Codex2API Key"
+            placeholder={t('promptFilter.newapi.bindings.selectKeyPlaceholder')}
             onValueChange={(apiKeyId) => setForm({ ...form, apiKeyId })}
-            options={apiKeys.map((apiKey) => ({ value: String(apiKey.id), label: apiKeyLabel(apiKey) }))}
+            options={apiKeys.map((apiKey) => ({ value: String(apiKey.id), label: apiKeyLabel(apiKey, t) }))}
           />
           <span className="block text-xs leading-5 text-muted-foreground">
-            一个 Key 只能绑定一个调用方；未绑定 Key 不接受 NewAPI 签名身份。
+            {t('promptFilter.newapi.bindings.keyHint')}
           </span>
         </label>
         <label className="space-y-1.5">
-          <span className="text-sm font-medium">调用方代码</span>
+          <span className="text-sm font-medium">{t('promptFilter.newapi.bindings.platformCode')}</span>
           <Input
             value={form.platformCode}
-            placeholder="输入唯一接入标识"
+            placeholder={t('promptFilter.newapi.bindings.platformCodePlaceholder')}
             maxLength={32}
             onChange={(event) => setForm({
               ...form,
               platformCode: event.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, ''),
             })}
           />
-          <span className="block text-xs leading-5 text-muted-foreground">仅支持小写字母、数字、下划线和短横线，最长 32 字符且全局唯一。</span>
+          <span className="block text-xs leading-5 text-muted-foreground">{t('promptFilter.newapi.bindings.platformCodeHint')}</span>
         </label>
         <label className="space-y-1.5">
-          <span className="text-sm font-medium">调用方名称</span>
+          <span className="text-sm font-medium">{t('promptFilter.newapi.bindings.platformName')}</span>
           <Input
             value={form.platformName}
-            placeholder="输入便于识别的名称"
+            placeholder={t('promptFilter.newapi.bindings.platformNamePlaceholder')}
             maxLength={255}
             onChange={(event) => setForm({ ...form, platformName: event.target.value })}
           />
@@ -131,31 +134,31 @@ function BindingFormFields({
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
         <BindingSwitch
-          label="启用此绑定"
-          description="关闭后，该 Key 不接受此调用方的签名身份，也不会使用其他 Key 的绑定。"
+          label={t('promptFilter.newapi.bindings.enableLabel')}
+          description={t('promptFilter.newapi.bindings.enableDesc')}
           checked={form.enabled}
           onCheckedChange={(enabled) => setForm({ ...form, enabled })}
         />
         <BindingSwitch
-          label="强制签名身份"
-          description="默认关闭。确认对应 NewAPI 已正确配置此绑定的密钥后再开启，否则请求会因缺少或签名错误而被拒绝。"
+          label={t('promptFilter.newapi.bindings.requireSignedLabel')}
+          description={t('promptFilter.newapi.bindings.requireSignedDesc')}
           checked={form.requireSignedIdentity}
           onCheckedChange={(requireSignedIdentity) => setForm({ ...form, requireSignedIdentity })}
         />
       </div>
       <label className="block space-y-1.5 rounded-lg border border-border/70 bg-muted/20 p-3">
-        <span className="text-sm font-medium">该 Key 的 Prompt 检查范围</span>
+        <span className="text-sm font-medium">{t('promptFilter.newapi.bindings.scopeLabel')}</span>
         <Select
           value={form.promptFilterScope}
           onValueChange={(promptFilterScope) => setForm({ ...form, promptFilterScope: promptFilterScope as PromptFilterScope })}
           options={[
-            { value: 'inherit', label: '继承全局：本地检测 + 远程模型复核' },
-            { value: 'local_only', label: '仅本地检测：跳过远程模型复核' },
-            { value: 'off', label: '完全跳过：不执行 Prompt 检查' },
+            { value: 'inherit', label: t('promptFilter.newapi.bindings.scopeInherit') },
+            { value: 'local_only', label: t('promptFilter.newapi.bindings.scopeLocalOnly') },
+            { value: 'off', label: t('promptFilter.newapi.bindings.scopeOff') },
           ]}
         />
         <span className="block text-xs leading-5 text-muted-foreground">
-          “仅本地检测”仍会执行高危规则、会话关联、审计记录与风险画像；“完全跳过”只保留 API Key 和签名身份校验，适合明确受控的内部调用方。
+          {t('promptFilter.newapi.bindings.scopeHint')}
         </span>
       </label>
     </div>
@@ -163,6 +166,7 @@ function BindingFormFields({
 }
 
 export default function PromptFilterNewAPIBindings() {
+  const { t } = useTranslation()
   const [apiKeys, setAPIKeys] = useState<APIKeyRow[]>([])
   const [bindings, setBindings] = useState<PromptFilterNewAPIBinding[]>([])
   const [loading, setLoading] = useState(true)
@@ -226,7 +230,7 @@ export default function PromptFilterNewAPIBindings() {
 
   const revealSecret = (platformName: string, secret?: string) => {
     if (!secret) {
-      showToast('操作成功，但服务器没有返回一次性密钥，请重新轮换。', 'error')
+      showToast(t('promptFilter.newapi.bindings.secretMissing'), 'error')
       return
     }
     setSecretCopied(false)
@@ -236,14 +240,14 @@ export default function PromptFilterNewAPIBindings() {
   const createBinding = async () => {
     const apiKeyId = Number(createForm.apiKeyId)
     if (!Number.isInteger(apiKeyId) || apiKeyId <= 0 || !createForm.platformCode.trim()) {
-      showToast('请选择 Codex2API Key，并填写调用方代码。', 'error')
+      showToast(t('promptFilter.newapi.bindings.createValidation'), 'error')
       return
     }
     if (createForm.promptFilterScope === 'off') {
       const approved = await confirm({
-        title: '确认让该 Key 跳过全部 Prompt 检查？',
-        description: '该 Key 的请求将不执行本地高危规则和远程模型复核。API Key 鉴权及可选的 NewAPI 签名身份校验仍会保留。',
-        confirmText: '确认完全跳过',
+        title: t('promptFilter.newapi.bindings.skipAllTitle'),
+        description: t('promptFilter.newapi.bindings.skipAllCreateDesc'),
+        confirmText: t('promptFilter.newapi.bindings.skipAllConfirm'),
         tone: 'warning',
       })
       if (!approved) return
@@ -272,22 +276,22 @@ export default function PromptFilterNewAPIBindings() {
     if (!editing || !editForm.platformCode.trim()) return
     if (!editing.require_signed_identity && editForm.requireSignedIdentity) {
       const approved = await confirm({
-        title: '确认开启强制签名身份？',
+        title: t('promptFilter.newapi.bindings.requireSignedTitle'),
         description: (
           <span>
-            必须先在“{editForm.platformName.trim() || editForm.platformCode.trim()}”对应的 NewAPI 配置此绑定的密钥；否则开启后，该 Codex2API Key 的请求会立即返回 401。签名失败属于身份校验错误，不会记为 Prompt 违规，也不会触发违规处罚。
+            {t('promptFilter.newapi.bindings.requireSignedConfirmDesc', { name: editForm.platformName.trim() || editForm.platformCode.trim() })}
           </span>
         ),
-        confirmText: '已配置，确认开启',
+        confirmText: t('promptFilter.newapi.bindings.requireSignedConfirm'),
         tone: 'warning',
       })
       if (!approved) return
     }
     if (editing.prompt_filter_scope !== 'off' && editForm.promptFilterScope === 'off') {
       const approved = await confirm({
-        title: '确认让该 Key 跳过全部 Prompt 检查？',
-        description: '保存后，该 Key 将不再执行本地高危规则和远程模型复核。API Key 鉴权及可选的 NewAPI 签名身份校验仍会保留。',
-        confirmText: '确认完全跳过',
+        title: t('promptFilter.newapi.bindings.skipAllTitle'),
+        description: t('promptFilter.newapi.bindings.skipAllUpdateDesc'),
+        confirmText: t('promptFilter.newapi.bindings.skipAllConfirm'),
         tone: 'warning',
       })
       if (!approved) return
@@ -303,7 +307,7 @@ export default function PromptFilterNewAPIBindings() {
       })
       setEditing(null)
       await load()
-      showToast('审计身份绑定已更新。')
+      showToast(t('promptFilter.newapi.bindings.updated'))
     } catch (updateError) {
       showToast(getErrorMessage(updateError), 'error')
     } finally {
@@ -315,7 +319,7 @@ export default function PromptFilterNewAPIBindings() {
     if (!rotating) return
     const grace = Number(graceSeconds)
     if (!Number.isInteger(grace) || grace < 60 || grace > 86400) {
-      showToast('自动生成新密钥时，宽限秒数必须是 60 到 86400 之间的整数。', 'error')
+      showToast(t('promptFilter.newapi.bindings.graceInvalid'), 'error')
       return
     }
     setSaving(true)
@@ -333,13 +337,13 @@ export default function PromptFilterNewAPIBindings() {
 
   const deleteBinding = async (binding: PromptFilterNewAPIBinding) => {
     const approved = await confirm({
-      title: `删除“${binding.platform_name || binding.platform_code}”绑定？`,
+      title: t('promptFilter.newapi.bindings.deleteTitle', { name: binding.platform_name || binding.platform_code }),
       description: (
         <span>
-          删除后，Key #{binding.api_key_id} 将不再接受 NewAPI 签名身份；请先确认该调用方已停止使用此 Key。
+          {t('promptFilter.newapi.bindings.deleteDesc', { id: binding.api_key_id })}
         </span>
       ),
-      confirmText: '确认删除',
+      confirmText: t('promptFilter.newapi.bindings.deleteConfirm'),
       tone: 'destructive',
       confirmVariant: 'destructive',
     })
@@ -347,7 +351,7 @@ export default function PromptFilterNewAPIBindings() {
     try {
       await api.deletePromptFilterNewAPIBinding(binding.api_key_id)
       await load()
-      showToast('审计身份绑定已删除。')
+      showToast(t('promptFilter.newapi.bindings.deleted'))
     } catch (deleteError) {
       showToast(getErrorMessage(deleteError), 'error')
     }
@@ -358,9 +362,9 @@ export default function PromptFilterNewAPIBindings() {
     try {
       await navigator.clipboard.writeText(secretReveal.secret)
       setSecretCopied(true)
-      showToast('绑定密钥已复制。')
+      showToast(t('promptFilter.newapi.bindings.secretCopied'))
     } catch {
-      showToast('复制失败，请手动选择并复制密钥。', 'error')
+      showToast(t('promptFilter.newapi.bindings.copySecretFailed'), 'error')
     }
   }
 
@@ -382,21 +386,20 @@ export default function PromptFilterNewAPIBindings() {
           <div>
             <div className="flex items-center gap-2">
               <KeyRound className="size-5 text-primary" />
-              <h4 id="newapi-key-bindings-title" className="text-sm font-semibold">按 Codex2API Key 绑定审计身份</h4>
+              <h4 id="newapi-key-bindings-title" className="text-sm font-semibold">{t('promptFilter.newapi.bindings.title')}</h4>
             </div>
             <p className="mt-1 text-sm leading-6 text-muted-foreground">
-              将签名身份与实际请求使用的 Codex2API Key 对应起来，并可为指定 Key 缩小 Prompt 检查范围。
-              全局阈值和审核档位仍由 GuardPipeline 管理，调用方不能通过请求头或元数据修改此策略。
+              {t('promptFilter.newapi.bindings.description')}
             </p>
           </div>
           <div className="flex gap-2">
             <Button variant="outline" size="sm" onClick={() => void load()} disabled={loading}>
               <RefreshCw className={`size-4 ${loading ? 'animate-spin' : ''}`} />
-              刷新
+              {t('common.refresh')}
             </Button>
             <Button size="sm" onClick={openCreate} disabled={loading || availableAPIKeys.length === 0}>
               <Plus className="size-4" />
-              新增绑定
+              {t('promptFilter.newapi.bindings.add')}
             </Button>
           </div>
         </div>
@@ -404,9 +407,9 @@ export default function PromptFilterNewAPIBindings() {
         <div className="flex items-start gap-3 rounded-lg border border-sky-500/25 bg-sky-500/[0.06] p-3">
           <ShieldCheck className="mt-0.5 size-5 shrink-0 text-sky-600 dark:text-sky-300" />
           <div className="text-sm leading-6">
-            <div className="font-medium">绑定后使用该 Key 的审计密钥</div>
+            <div className="font-medium">{t('promptFilter.newapi.bindings.noticeTitle')}</div>
             <div className="text-muted-foreground">
-              签名缺失、调用方代码错误或密钥不匹配时，不会借用其他 Key 的身份，也不会把审计记录关联到错误绑定。
+              {t('promptFilter.newapi.bindings.noticeDesc')}
             </div>
           </div>
         </div>
@@ -414,36 +417,36 @@ export default function PromptFilterNewAPIBindings() {
         {error ? (
           <div className="flex items-center justify-between gap-3 rounded-lg border border-destructive/25 bg-destructive/[0.05] p-3 text-sm text-destructive">
             <span>{error}</span>
-            <Button variant="outline" size="sm" onClick={() => void load()}>重试</Button>
+            <Button variant="outline" size="sm" onClick={() => void load()}>{t('common.retry')}</Button>
           </div>
         ) : null}
 
         {loading ? (
           <div className="flex min-h-28 items-center justify-center gap-2 text-sm text-muted-foreground">
-            <Loader2 className="size-4 animate-spin" />正在读取审计身份绑定…
+            <Loader2 className="size-4 animate-spin" />{t('promptFilter.newapi.bindings.loading')}
           </div>
         ) : bindings.length === 0 ? (
           <div className="rounded-lg border border-dashed border-border p-7 text-center">
-            <div className="text-sm font-medium">还没有按 Key 配置的审计身份</div>
+            <div className="text-sm font-medium">{t('promptFilter.newapi.bindings.emptyTitle')}</div>
             <p className="mt-1 text-xs leading-5 text-muted-foreground">
-              新建后会自动生成 256 位绑定密钥，并且只展示一次。
+              {t('promptFilter.newapi.bindings.emptyDesc')}
             </p>
             <Button className="mt-4" size="sm" onClick={openCreate} disabled={availableAPIKeys.length === 0}>
-              <Plus className="size-4" />新增第一个绑定
+              <Plus className="size-4" />{t('promptFilter.newapi.bindings.addFirst')}
             </Button>
-            {availableAPIKeys.length === 0 ? <p className="mt-2 text-xs text-amber-600">没有可绑定的 API Key，请先新建独立 Key。</p> : null}
+            {availableAPIKeys.length === 0 ? <p className="mt-2 text-xs text-amber-600">{t('promptFilter.newapi.bindings.noAvailableKeys')}</p> : null}
           </div>
         ) : (
             <div className="overflow-x-auto rounded-lg border border-border">
               <table className="w-full min-w-[860px] text-sm">
                 <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
                   <tr>
-                    <th className="px-3 py-2.5 font-medium">调用方</th>
+                    <th className="px-3 py-2.5 font-medium">{t('promptFilter.newapi.bindings.colPlatform')}</th>
                     <th className="px-3 py-2.5 font-medium">Codex2API Key</th>
-                    <th className="px-3 py-2.5 font-medium">状态</th>
-                    <th className="px-3 py-2.5 font-medium">绑定密钥</th>
-                    <th className="px-3 py-2.5 font-medium">更新时间</th>
-                    <th className="px-3 py-2.5 text-right font-medium">操作</th>
+                    <th className="px-3 py-2.5 font-medium">{t('promptFilter.newapi.bindings.colStatus')}</th>
+                    <th className="px-3 py-2.5 font-medium">{t('promptFilter.newapi.bindings.colSecret')}</th>
+                    <th className="px-3 py-2.5 font-medium">{t('promptFilter.newapi.bindings.colUpdatedAt')}</th>
+                    <th className="px-3 py-2.5 text-right font-medium">{t('common.actions')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
@@ -456,29 +459,29 @@ export default function PromptFilterNewAPIBindings() {
                           <div className="mt-0.5 font-mono text-xs text-muted-foreground">{binding.platform_code}</div>
                         </td>
                         <td className="px-3 py-3">
-                          <div className="font-medium">#{binding.api_key_id} {apiKey?.name || 'Key 已删除或不可见'}</div>
+                          <div className="font-medium">#{binding.api_key_id} {apiKey?.name || t('promptFilter.newapi.bindings.keyMissing')}</div>
                           <div className="mt-0.5 font-mono text-xs text-muted-foreground">{apiKey?.key || '—'}</div>
                         </td>
                         <td className="px-3 py-3">
                           <div className="flex flex-wrap gap-1.5">
-                            <Badge variant={binding.enabled ? 'default' : 'outline'}>{binding.enabled ? '已启用' : '已关闭'}</Badge>
+                            <Badge variant={binding.enabled ? 'default' : 'outline'}>{binding.enabled ? t('promptFilter.newapi.bindings.statusEnabled') : t('promptFilter.newapi.bindings.statusDisabled')}</Badge>
                             <Badge variant={binding.require_signed_identity ? 'default' : 'outline'}>
-                              {binding.require_signed_identity ? '强制签名' : '未强制签名'}
+                              {binding.require_signed_identity ? t('promptFilter.newapi.bindings.badgeRequireSigned') : t('promptFilter.newapi.bindings.badgeNotRequireSigned')}
                             </Badge>
                             <Badge variant={binding.prompt_filter_scope === 'off' ? 'destructive' : 'outline'}>
                               {binding.prompt_filter_scope === 'local_only'
-                                ? '仅本地检测'
+                                ? t('promptFilter.newapi.bindings.badgeLocalOnly')
                                 : binding.prompt_filter_scope === 'off'
-                                  ? '跳过 Prompt 检查'
-                                  : '继承全局审核'}
+                                  ? t('promptFilter.newapi.bindings.badgeSkip')
+                                  : t('promptFilter.newapi.bindings.badgeInherit')}
                             </Badge>
                           </div>
                         </td>
                         <td className="px-3 py-3">
-                          <div className="font-mono text-xs">{binding.secret_configured ? binding.secret_masked : '未配置'}</div>
+                          <div className="font-mono text-xs">{binding.secret_configured ? binding.secret_masked : t('promptFilter.newapi.bindings.notConfigured')}</div>
                           {binding.previous_secret_active ? (
                             <div className="mt-1 text-xs text-amber-600">
-                              旧密钥宽限至 {formatBeijingTime(binding.previous_secret_expires_at)}
+                              {t('promptFilter.newapi.bindings.graceUntil', { time: formatBeijingTime(binding.previous_secret_expires_at) })}
                             </div>
                           ) : null}
                         </td>
@@ -486,12 +489,12 @@ export default function PromptFilterNewAPIBindings() {
                         <td className="px-3 py-3">
                           <div className="flex justify-end gap-1.5">
                             <Button variant="outline" size="sm" onClick={() => openEdit(binding)}>
-                              <Pencil className="size-3.5" />编辑
+                              <Pencil className="size-3.5" />{t('common.edit')}
                             </Button>
                             <Button variant="outline" size="sm" onClick={() => { setGraceSeconds('300'); setRotating(binding) }}>
-                              <RefreshCw className="size-3.5" />轮换
+                              <RefreshCw className="size-3.5" />{t('promptFilter.newapi.bindings.rotate')}
                             </Button>
-                            <Button variant="ghost" size="icon" className="text-destructive" aria-label="删除绑定" onClick={() => void deleteBinding(binding)}>
+                            <Button variant="ghost" size="icon" className="text-destructive" aria-label={t('promptFilter.newapi.bindings.deleteAria')} onClick={() => void deleteBinding(binding)}>
                               <Trash2 className="size-4" />
                             </Button>
                           </div>
@@ -508,15 +511,15 @@ export default function PromptFilterNewAPIBindings() {
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
         <DialogContent className="sm:max-w-2xl">
           <DialogHeader>
-            <DialogTitle>新增 Key 审计身份绑定</DialogTitle>
-            <DialogDescription>选择请求实际使用的 Codex2API Key。保存后系统自动生成绑定密钥，并只展示一次。</DialogDescription>
+            <DialogTitle>{t('promptFilter.newapi.bindings.createTitle')}</DialogTitle>
+            <DialogDescription>{t('promptFilter.newapi.bindings.createDesc')}</DialogDescription>
           </DialogHeader>
           <BindingFormFields form={createForm} setForm={setCreateForm} apiKeys={availableAPIKeys} editing={false} />
           <DialogFooter>
-            <Button variant="outline" onClick={() => setCreateOpen(false)}>取消</Button>
+            <Button variant="outline" onClick={() => setCreateOpen(false)}>{t('common.cancel')}</Button>
             <Button onClick={() => void createBinding()} disabled={saving || !createForm.apiKeyId || !createForm.platformCode.trim()}>
               {saving ? <Loader2 className="size-4 animate-spin" /> : <Plus className="size-4" />}
-              创建并生成密钥
+              {t('promptFilter.newapi.bindings.createSubmit')}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -525,15 +528,15 @@ export default function PromptFilterNewAPIBindings() {
       <Dialog open={Boolean(editing)} onOpenChange={(open) => { if (!open && !saving) setEditing(null) }}>
         <DialogContent className="sm:max-w-2xl">
           <DialogHeader>
-            <DialogTitle>编辑审计身份绑定</DialogTitle>
-            <DialogDescription>管理调用方身份及该 Key 的检查范围；全局拦截阈值和审核档位仍由统一 GuardPipeline 管理。</DialogDescription>
+            <DialogTitle>{t('promptFilter.newapi.bindings.editTitle')}</DialogTitle>
+            <DialogDescription>{t('promptFilter.newapi.bindings.editDesc')}</DialogDescription>
           </DialogHeader>
           <BindingFormFields form={editForm} setForm={setEditForm} apiKeys={apiKeys.filter((key) => key.id === editing?.api_key_id)} editing />
           <DialogFooter>
-            <Button variant="outline" onClick={() => setEditing(null)} disabled={saving}>取消</Button>
+            <Button variant="outline" onClick={() => setEditing(null)} disabled={saving}>{t('common.cancel')}</Button>
             <Button onClick={() => void updateBinding()} disabled={saving || !editForm.platformCode.trim()}>
               {saving ? <Loader2 className="size-4 animate-spin" /> : <Check className="size-4" />}
-              保存修改
+              {t('promptFilter.newapi.bindings.saveChanges')}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -542,25 +545,25 @@ export default function PromptFilterNewAPIBindings() {
       <Dialog open={Boolean(rotating)} onOpenChange={(open) => { if (!open && !saving) setRotating(null) }}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>轮换“{rotating?.platform_name || rotating?.platform_code}”绑定密钥</DialogTitle>
-            <DialogDescription>系统会生成新密钥。宽限期内新旧密钥都可验证，便于无中断更新对应的 NewAPI 配置。</DialogDescription>
+            <DialogTitle>{t('promptFilter.newapi.bindings.rotateTitle', { name: rotating?.platform_name || rotating?.platform_code })}</DialogTitle>
+            <DialogDescription>{t('promptFilter.newapi.bindings.rotateDesc')}</DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
             <label className="space-y-1.5">
-              <span className="text-sm font-medium">旧密钥宽限秒数</span>
+              <span className="text-sm font-medium">{t('promptFilter.newapi.bindings.graceLabel')}</span>
               <Input type="number" min={60} max={86400} step={1} value={graceSeconds} onChange={(event) => setGraceSeconds(event.target.value)} />
-              <span className="block text-xs leading-5 text-muted-foreground">建议 300 秒，最少 60 秒；即使浏览器在响应返回前断开，旧密钥仍可用于恢复并重新轮换。</span>
+              <span className="block text-xs leading-5 text-muted-foreground">{t('promptFilter.newapi.bindings.graceHint')}</span>
             </label>
             <div className="flex items-start gap-2 rounded-lg border border-amber-500/25 bg-amber-500/[0.06] p-3 text-sm leading-6">
               <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600" />
-              轮换成功后，明文新密钥只展示一次。请在宽限期结束前更新对应调用方，其他绑定无需改动。
+              {t('promptFilter.newapi.bindings.rotateWarning')}
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setRotating(null)} disabled={saving}>取消</Button>
+            <Button variant="outline" onClick={() => setRotating(null)} disabled={saving}>{t('common.cancel')}</Button>
             <Button onClick={() => void rotateSecret()} disabled={saving}>
               {saving ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
-              确认轮换
+              {t('promptFilter.newapi.bindings.rotateConfirm')}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -573,25 +576,25 @@ export default function PromptFilterNewAPIBindings() {
           onPointerDownOutside={(event) => { event.preventDefault(); requestCloseSecretReveal() }}
         >
           <DialogHeader>
-            <DialogTitle>{secretReveal?.platformName} 绑定密钥</DialogTitle>
-            <DialogDescription>密钥已经保存到 Codex2API 数据库，但明文只在本次响应中展示。列表不会再次回显。</DialogDescription>
+            <DialogTitle>{t('promptFilter.newapi.bindings.secretTitle', { name: secretReveal?.platformName })}</DialogTitle>
+            <DialogDescription>{t('promptFilter.newapi.bindings.secretDesc')}</DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
             <div className="flex gap-2">
               <Input readOnly value={secretReveal?.secret ?? ''} className="font-mono text-xs" />
               <Button variant="outline" onClick={() => void copySecret()}>
                 {secretCopied ? <Check className="size-4" /> : <Copy className="size-4" />}
-                {secretCopied ? '已复制' : '复制密钥'}
+                {secretCopied ? t('promptFilter.newapi.bindings.copied') : t('promptFilter.newapi.bindings.copySecret')}
               </Button>
             </div>
             <div className="rounded-lg border border-amber-500/25 bg-amber-500/[0.06] p-3 text-sm leading-6 text-amber-800 dark:text-amber-200">
-              请把此密钥只配置到“{secretReveal?.platformName}”对应的 NewAPI。关闭后无法重新获取明文，只能再次轮换。
+              {t('promptFilter.newapi.bindings.secretOnlyFor', { name: secretReveal?.platformName })}
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={requestCloseSecretReveal}>关闭</Button>
+            <Button variant="outline" onClick={requestCloseSecretReveal}>{t('common.close')}</Button>
             <Button onClick={() => void copySecret()}>
-              <Copy className="size-4" />{secretCopied ? '已复制' : '复制后配置'}
+              <Copy className="size-4" />{secretCopied ? t('promptFilter.newapi.bindings.copied') : t('promptFilter.newapi.bindings.copyAndConfigure')}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -600,12 +603,12 @@ export default function PromptFilterNewAPIBindings() {
       <Dialog open={secretCloseConfirmOpen} onOpenChange={setSecretCloseConfirmOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>确认关闭密钥窗口？</DialogTitle>
-            <DialogDescription>关闭后将清除本次明文展示，列表不会再次显示。以后只能通过轮换获得新密钥。</DialogDescription>
+            <DialogTitle>{t('promptFilter.newapi.bindings.closeConfirmTitle')}</DialogTitle>
+            <DialogDescription>{t('promptFilter.newapi.bindings.closeConfirmDesc')}</DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setSecretCloseConfirmOpen(false)}>返回复制</Button>
-            <Button variant="destructive" onClick={confirmCloseSecretReveal}>确认关闭</Button>
+            <Button variant="outline" onClick={() => setSecretCloseConfirmOpen(false)}>{t('promptFilter.newapi.bindings.backToCopy')}</Button>
+            <Button variant="destructive" onClick={confirmCloseSecretReveal}>{t('promptFilter.newapi.bindings.closeConfirm')}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

@@ -195,7 +195,7 @@ func (h *Handler) ImportGrokSSO(c *gin.Context) {
 	if err := h.bindImportedAccountGroups(c.Request.Context(), importedGrokAccountIDs(items), groupIDs); err != nil {
 		response["group_bind_error"] = err.Error()
 	}
-	c.JSON(http.StatusOK, response)
+	writeLocalizedJSON(c, http.StatusOK, response)
 }
 
 // importGrokRefreshReq 是 refresh_token 批量导入的请求体（Tokens 每行一个 refresh_token）。
@@ -380,7 +380,7 @@ func (h *Handler) ImportGrokRefreshTokens(c *gin.Context) {
 	if err := h.bindImportedAccountGroups(c.Request.Context(), importedGrokAccountIDs(items), groupIDs); err != nil {
 		response["group_bind_error"] = err.Error()
 	}
-	c.JSON(http.StatusOK, response)
+	writeLocalizedJSON(c, http.StatusOK, response)
 }
 
 // importedGrokAccountIDs 从导入结果里挑出真正新建的账号 ID（跳过重复与失败的条目）。

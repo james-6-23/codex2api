@@ -110,7 +110,7 @@ func (h *Handler) ProbeAccountModels(c *gin.Context) {
 
 	results := h.runProbeModels(c.Request.Context(), account, models, concurrency, nil)
 	available := collectAvailableModels(results)
-	c.JSON(http.StatusOK, gin.H{
+	writeLocalizedJSON(c, http.StatusOK, gin.H{
 		"available": available,
 		"results":   results,
 	})

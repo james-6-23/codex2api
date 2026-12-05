@@ -408,7 +408,7 @@ func (h *Handler) ImportKiroAccounts(c *gin.Context) {
 	if imported > 0 {
 		h.invalidateClaudeCatalogCaches()
 	}
-	c.JSON(http.StatusOK, gin.H{"imported": imported, "failed": len(items) - imported, "results": results})
+	writeLocalizedJSON(c, http.StatusOK, gin.H{"imported": imported, "failed": len(items) - imported, "results": results})
 }
 
 // ExportKiroAccounts 导出为 Kiro Account Manager（默认）或 kiro.rs credentials.json 格式。

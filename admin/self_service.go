@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/codex2api/internal/i18n"
 	"github.com/codex2api/security"
 	"github.com/gin-gonic/gin"
 )
@@ -229,7 +230,7 @@ func (h *Handler) SubmitAccountPortalCode(c *gin.Context) {
 	if _, err := h.upsertSelfServiceAccount(ctx, name, proxyURL, seed, sess.ContactEmail); err != nil {
 		if err == errDuplicateOAuthIdentity {
 			// 已在池中（或已提交待审核）：对提交者返回中性的成功语义，避免探测账号是否存在。
-			c.JSON(http.StatusOK, gin.H{"message": "该账号已在系统中，无需重复提交"})
+			writeMessage(c, http.StatusOK, "该账号已在系统中，无需重复提交")
 			return
 		}
 		writeError(c, http.StatusInternalServerError, "提交失败，请稍后重试")
@@ -244,7 +245,7 @@ func (h *Handler) SubmitAccountPortalCode(c *gin.Context) {
 
 	// 不回显 token / refresh_token；仅告知已进入待审核。
 	c.JSON(http.StatusOK, gin.H{
-		"message": "已提交，等待管理员审核后生效。感谢你的贡献！",
+		"message": i18n.ForRequest(c.Request, "已提交，等待管理员审核后生效。感谢你的贡献！"),
 	})
 }
 

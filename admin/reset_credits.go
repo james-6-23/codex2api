@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/codex2api/auth"
+	"github.com/codex2api/internal/i18n"
 	"github.com/codex2api/proxy"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -163,7 +164,7 @@ func (h *Handler) ResetCredits(c *gin.Context) {
 	// 探针才会更新。抢先返回会让前端刷到旧数据，表现为「点了重置但状态和进度条没变」。
 	refreshed := waitUsageRefreshAfterReset(outcome.UsageRefreshed)
 
-	payload := gin.H{"message": "已重置额度", "usage_refreshed": refreshed}
+	payload := gin.H{"message": i18n.ForRequest(c.Request, "已重置额度"), "usage_refreshed": refreshed}
 	if outcome.Remaining >= 0 {
 		payload["rate_limit_reset_credits"] = outcome.Remaining
 	}

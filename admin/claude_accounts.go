@@ -30,6 +30,7 @@ import (
 
 	"github.com/codex2api/auth"
 	"github.com/codex2api/database"
+	"github.com/codex2api/internal/i18n"
 	"github.com/codex2api/security"
 	"github.com/gin-gonic/gin"
 )
@@ -322,11 +323,11 @@ func (h *Handler) ImportClaudeToken(c *gin.Context) {
 			writeError(c, status, item.Error)
 			return
 		}
-		response := gin.H{"message": "成功添加 Claude 账号", "id": item.ID, "email": item.Email}
+		response := gin.H{"message": i18n.ForRequest(c.Request, "成功添加 Claude 账号"), "id": item.ID, "email": item.Email}
 		if len(item.Warnings) > 0 {
 			response["warnings"] = item.Warnings
 		}
-		c.JSON(http.StatusOK, response)
+		writeLocalizedJSON(c, http.StatusOK, response)
 		return
 	}
 	imported := 0
@@ -335,7 +336,7 @@ func (h *Handler) ImportClaudeToken(c *gin.Context) {
 			imported++
 		}
 	}
-	c.JSON(http.StatusOK, gin.H{
+	writeLocalizedJSON(c, http.StatusOK, gin.H{
 		"total": len(documents), "imported": imported, "failed": len(documents) - imported, "items": items,
 	})
 }
@@ -387,7 +388,7 @@ func (h *Handler) RefreshClaudeModels(c *gin.Context) {
 		}
 	}
 	h.invalidateClaudeCatalogCaches()
-	c.JSON(http.StatusOK, gin.H{"message": "已更新可用模型", "models": models, "count": len(models)})
+	c.JSON(http.StatusOK, gin.H{"message": i18n.ForRequest(c.Request, "已更新可用模型"), "models": models, "count": len(models)})
 }
 
 // RefreshAllClaudeModels 为所有 Claude 账号重新拉取真实可用模型(定价页"模型目录"用)。
@@ -401,7 +402,7 @@ func (h *Handler) RefreshAllClaudeModels(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
-		"message":     "已刷新 Claude 账号可用模型",
+		"message":     i18n.ForRequest(c.Request, "已刷新 Claude 账号可用模型"),
 		"refreshed":   refreshed,
 		"failed":      failed,
 		"model_count": len(h.claudeChannelModels()),
@@ -499,14 +500,14 @@ func (h *Handler) insertClaudeAccount(c *gin.Context, ctx context.Context, name,
 	}
 	security.SecurityAuditLog("CLAUDE_ACCOUNT_ADDED", fmt.Sprintf("account_id=%d ip=%s", created.ID, c.ClientIP()))
 	response := gin.H{
-		"message": "成功添加 Claude 账号",
+		"message": i18n.ForRequest(c.Request, "成功添加 Claude 账号"),
 		"id":      created.ID,
 		"email":   created.Email,
 	}
 	if len(created.Warnings) > 0 {
 		response["warnings"] = created.Warnings
 	}
-	c.JSON(http.StatusOK, response)
+	writeLocalizedJSON(c, http.StatusOK, response)
 }
 
 // createClaudeAccount is the shared insertion path for OAuth and portable

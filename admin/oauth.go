@@ -22,6 +22,7 @@ import (
 
 	"github.com/codex2api/auth"
 	"github.com/codex2api/database"
+	"github.com/codex2api/internal/i18n"
 	"github.com/codex2api/proxy"
 	"github.com/codex2api/security"
 	"github.com/gin-gonic/gin"
@@ -364,7 +365,7 @@ func (h *Handler) ExchangeOAuthCode(c *gin.Context) {
 		message = fmt.Sprintf("OAuth 账号已存在，已更新账号 %d", id)
 	}
 	c.JSON(http.StatusOK, gin.H{
-		"message":   message,
+		"message":   i18n.ForRequest(c.Request, message),
 		"id":        id,
 		"email":     email,
 		"plan_type": planType,
@@ -718,7 +719,7 @@ func (h *Handler) UpdateOAuthAccountCode(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"message":   "OAuth 账号授权参数更新成功",
+		"message":   i18n.ForRequest(c.Request, "OAuth 账号授权参数更新成功"),
 		"id":        id,
 		"email":     email,
 		"plan_type": planType,
@@ -964,14 +965,14 @@ func (h *Handler) PollOAuthCallback(c *gin.Context) {
 
 	sess, ok := globalOAuthStore.get(sessionID)
 	if !ok {
-		writeError(c, http.StatusNotFound, "OAuth 会话不存��或��过期")
+		writeError(c, http.StatusNotFound, "OAuth 会话不存在或已过期")
 		return
 	}
 
 	result, processing := sess.callbackSnapshot()
 	if result != nil {
 		// 回调已完成，返回结果并清理 session
-		c.JSON(http.StatusOK, gin.H{
+		writeLocalizedJSON(c, http.StatusOK, gin.H{
 			"status": "completed",
 			"result": result,
 		})

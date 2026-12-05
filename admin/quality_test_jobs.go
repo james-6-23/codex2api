@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/codex2api/database"
+	"github.com/codex2api/internal/i18n"
 	"github.com/gin-gonic/gin"
 )
 
@@ -23,38 +24,38 @@ func (h *Handler) WaitQualityTests()                     { h.qualityTestWG.Wait(
 
 func (h *Handler) CreateQualityTestJob(c *gin.Context) {
 	if h.db == nil || (h.qualityTestContext != nil && h.qualityTestContext.Err() != nil) {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "检测任务服务不可用"})
+		writeError(c, http.StatusServiceUnavailable, "检测任务服务不可用")
 		return
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 128*1024)
 	var req qualityTestRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的检测请求"})
+		writeError(c, http.StatusBadRequest, "无效的检测请求")
 		return
 	}
 	req.Model = strings.TrimSpace(req.Model)
 	req.ReasoningEffort = strings.ToLower(strings.TrimSpace(req.ReasoningEffort))
 	if req.Model == "" || len(req.Model) > 200 || strings.TrimSpace(req.Prompt) == "" || len(req.Prompt) > qualityTestPromptLimit {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "请选择模型，测试提示词不能为空且不能超过 16000 字节"})
+		writeError(c, http.StatusBadRequest, "请选择模型，测试提示词不能为空且不能超过 16000 字节")
 		return
 	}
 	timeout := time.Duration(req.TimeoutMinutes) * time.Minute
 	if req.TimeoutMinutes != 0 && (timeout < database.QualityTestMinTimeout || timeout > database.QualityTestMaxTimeout) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("超时上限需在 %d-%d 分钟之间", int(database.QualityTestMinTimeout.Minutes()), int(database.QualityTestMaxTimeout.Minutes()))})
+		writeError(c, http.StatusBadRequest, fmt.Sprintf("超时上限需在 %d-%d 分钟之间", int(database.QualityTestMinTimeout.Minutes()), int(database.QualityTestMaxTimeout.Minutes())))
 		return
 	}
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil || id <= 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的账号 ID"})
+		writeError(c, http.StatusBadRequest, "无效的账号 ID")
 		return
 	}
 	account := h.store.FindByID(id)
 	if account == nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "账号不在运行时池中"})
+		writeError(c, http.StatusNotFound, "账号不在运行时池中")
 		return
 	}
 	if err := h.validateQualityTestForAccount(c.Request.Context(), account, req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, err.Error())
 		return
 	}
 	channel := "codex"
@@ -78,7 +79,7 @@ func (h *Handler) CreateQualityTestJob(c *gin.Context) {
 	account.Mu().RUnlock()
 	row, err := h.db.GetAccountByID(c.Request.Context(), id)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "读取账号信息失败"})
+		writeError(c, http.StatusInternalServerError, "读取账号信息失败")
 		return
 	}
 	if row != nil && row.Name != "" {
@@ -92,10 +93,10 @@ func (h *Handler) CreateQualityTestJob(c *gin.Context) {
 	job, err := h.db.CreateQualityTestJob(ctx, database.QualityTestJob{AccountID: id, AccountName: name, PlanType: plan, Channel: channel, Model: req.Model, ReasoningEffort: req.ReasoningEffort, Prompt: req.Prompt, TimeoutMS: timeout.Milliseconds(), PresetKind: presetKind, PresetRef: presetRef, PresetName: presetName})
 	if err != nil {
 		if errors.Is(err, database.ErrQualityTestCapacity) || errors.Is(err, database.ErrQualityTestAccountBusy) {
-			c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+			writeError(c, http.StatusConflict, err.Error())
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "保存检测任务失败"})
+		writeError(c, http.StatusInternalServerError, "保存检测任务失败")
 		return
 	}
 	if presetKind == "custom" {
@@ -110,7 +111,7 @@ func (h *Handler) CreateQualityTestJob(c *gin.Context) {
 		if err := h.db.FinishQualityTest(ctx, *job); err != nil {
 			log.Printf("[quality-test] job=%d admission finalization failed: %v", job.ID, err)
 		}
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "检测任务服务正在关闭"})
+		writeError(c, http.StatusServiceUnavailable, "检测任务服务正在关闭")
 		return
 	}
 	c.JSON(http.StatusAccepted, gin.H{"job": job})
@@ -145,38 +146,38 @@ func (h *Handler) ListQualityTests(c *gin.Context) {
 	}
 	jobs, err := h.db.ListQualityTests(c.Request.Context(), page, size, filter)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "读取检测记录失败"})
+		writeError(c, http.StatusInternalServerError, "读取检测记录失败")
 		return
 	}
-	c.JSON(http.StatusOK, jobs)
+	writeLocalizedJSON(c, http.StatusOK, jobs)
 }
 
 func (h *Handler) GetQualityTest(c *gin.Context) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil || id <= 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的检测记录 ID"})
+		writeError(c, http.StatusBadRequest, "无效的检测记录 ID")
 		return
 	}
 	job, err := h.db.GetQualityTestJob(c.Request.Context(), id)
 	if errors.Is(err, sql.ErrNoRows) {
-		c.JSON(http.StatusNotFound, gin.H{"error": "检测记录不存在"})
+		writeError(c, http.StatusNotFound, "检测记录不存在")
 		return
 	}
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "读取检测记录失败"})
+		writeError(c, http.StatusInternalServerError, "读取检测记录失败")
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"job": job})
+	writeLocalizedJSON(c, http.StatusOK, gin.H{"job": job})
 }
 
 func (h *Handler) CancelQualityTest(c *gin.Context) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil || id <= 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的检测记录 ID"})
+		writeError(c, http.StatusBadRequest, "无效的检测记录 ID")
 		return
 	}
 	if err := h.db.CancelQualityTest(c.Request.Context(), id); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "停止检测失败"})
+		writeError(c, http.StatusInternalServerError, "停止检测失败")
 		return
 	}
 	h.GetQualityTest(c)
@@ -349,6 +350,9 @@ func (h *Handler) runQualityTestJob(parent context.Context, job database.Quality
 			mu.Unlock()
 			return
 		}
+		// In-process call: events are persisted, so keep them in the source
+		// language and translate only when a client reads them back.
+		request.Header.Set(i18n.RequestHeader, i18n.Source)
 		router.ServeHTTP(&qualityJobWriter{header: make(http.Header), emit: emit}, request)
 		if !h.retryQualityTestAttempt(ctx, &mu, &job, &interrupted, &dirty, complete) {
 			return

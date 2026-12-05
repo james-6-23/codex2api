@@ -2238,7 +2238,7 @@ export default function Proxies() {
             </div>
           ) : null}
           <div className="grid gap-4 sm:grid-cols-3">
-            <label className="space-y-1.5"><span className="text-xs font-semibold text-muted-foreground">{t("proxies.riskProfileName")}</span><Input value={riskProfileDraft.name} onChange={(event) => setRiskProfileDraft((current) => ({ ...current, name: event.target.value }))} placeholder="Scamalytics 主账号" /></label>
+            <label className="space-y-1.5"><span className="text-xs font-semibold text-muted-foreground">{t("proxies.riskProfileName")}</span><Input value={riskProfileDraft.name} onChange={(event) => setRiskProfileDraft((current) => ({ ...current, name: event.target.value }))} placeholder={t("proxies.riskProfileNamePlaceholder")} /></label>
             <label className="space-y-1.5"><span className="text-xs font-semibold text-muted-foreground">{t("proxies.riskScamalyticsHost")}</span><Input value={riskProfileDraft.scamalytics_host} onChange={(event) => setRiskProfileDraft((current) => ({ ...current, scamalytics_host: event.target.value }))} placeholder="api11.scamalytics.com" className="font-mono" /></label>
             <label className="space-y-1.5"><span className="text-xs font-semibold text-muted-foreground">{t("proxies.riskScamalyticsUser")}</span><Input value={riskProfileDraft.scamalytics_user} onChange={(event) => setRiskProfileDraft((current) => ({ ...current, scamalytics_user: event.target.value }))} placeholder="username" /></label>
           </div>

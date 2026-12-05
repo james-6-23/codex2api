@@ -17,6 +17,7 @@ import (
 
 	"github.com/codex2api/auth"
 	"github.com/codex2api/database"
+	"github.com/codex2api/internal/i18n"
 	"github.com/codex2api/proxy"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
@@ -192,8 +193,8 @@ func (h *Handler) SyncGrokAccountState(c *gin.Context) {
 	if result.capabilityGeneration > 0 {
 		h.triggerGrokCapabilityProbeForGeneration(id, result.capabilityGeneration)
 	}
-	c.JSON(http.StatusOK, gin.H{
-		"message": "Grok 控制面与模型目录同步完成", "state": result.State,
+	writeLocalizedJSON(c, http.StatusOK, gin.H{
+		"message": i18n.ForRequest(c.Request, "Grok 控制面与模型目录同步完成"), "state": result.State,
 		"models": result.Models, "synced_facts": result.SyncedFacts, "errors": result.Errors,
 	})
 }
@@ -795,7 +796,7 @@ func (h *Handler) ProbeGrokAccountCapabilities(c *gin.Context) {
 		writeGrokAdminError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"message": "Grok 三协议能力探测完成", "state": response.State, "results": response.Results})
+	c.JSON(http.StatusOK, gin.H{"message": i18n.ForRequest(c.Request, "Grok 三协议能力探测完成"), "state": response.State, "results": response.Results})
 }
 
 func accountProbeLock(id int64) chan struct{} {

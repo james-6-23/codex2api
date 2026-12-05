@@ -340,7 +340,7 @@ export default function AntigravityEditModal({
     ? Number(schedulerDraft.scoreBias.trim()) > 0
       ? `+${schedulerDraft.scoreBias.trim()}`
       : schedulerDraft.scoreBias.trim()
-    : `默认 (${editingAccount?.score_bias_effective ?? 0})`;
+    : t("accounts.editModal.defaultWithValue", { value: editingAccount?.score_bias_effective ?? 0 });
   const liveConcurrencyText =
     schedulerDraft?.concurrency.trim() ||
     String(editingAccount?.base_concurrency_effective ?? "-");
@@ -349,7 +349,7 @@ export default function AntigravityEditModal({
     schedulerDraft?.dispatchLimit.trim() &&
     Number(schedulerDraft.dispatchLimit.trim()) > 0
       ? schedulerDraft.dispatchLimit.trim()
-      : "不限";
+      : t("accounts.editModal.unlimited");
 
   return (
     <Modal
@@ -450,7 +450,7 @@ export default function AntigravityEditModal({
           {/* 左侧分类导航 + 固定参数摘要（移动端自动切换为顶部横向胶囊） */}
           <aside className="flex shrink-0 flex-col border-b border-border/70 bg-muted/20 md:w-[224px] md:border-r md:border-b-0">
             <nav
-              aria-label="配置分类"
+              aria-label={t("accounts.editModal.navLabel")}
               className="flex gap-1 overflow-x-auto px-4 py-2.5 md:flex-col md:overflow-visible md:p-3"
             >
               {sectionItems.map((item) => {
@@ -478,7 +478,7 @@ export default function AntigravityEditModal({
                     {item.invalid ? (
                       <span
                         className="size-2 shrink-0 rounded-full bg-destructive"
-                        title="该分区存在参数错误"
+                        title={t("accounts.editModal.sectionInvalid")}
                       />
                     ) : null}
                   </button>
@@ -491,13 +491,13 @@ export default function AntigravityEditModal({
                 <div className="rounded-xl border border-border/70 bg-card p-3 shadow-2xs">
                   <div className="mb-2.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
                     <Activity className="size-3.5 text-primary" />
-                    <span>当前调度参数</span>
+                    <span>{t("accounts.editModal.liveTitle")}</span>
                   </div>
                   <div className="grid grid-cols-2 gap-2">
-                    <SummaryTile label="加权分" value={liveScoreText} />
-                    <SummaryTile label="基础并发" value={liveConcurrencyText} />
-                    <SummaryTile label="优先级" value={livePriorityText} />
-                    <SummaryTile label="调度限次" value={liveDispatchLimitText} />
+                    <SummaryTile label={t("accounts.editModal.scoreBias")} value={liveScoreText} />
+                    <SummaryTile label={t("accountGroups.baseConcurrency")} value={liveConcurrencyText} />
+                    <SummaryTile label={t("accounts.editModal.priority")} value={livePriorityText} />
+                    <SummaryTile label={t("accounts.editModal.dispatchLimit")} value={liveDispatchLimitText} />
                   </div>
                 </div>
               </div>

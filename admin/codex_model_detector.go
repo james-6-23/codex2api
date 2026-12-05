@@ -53,52 +53,52 @@ type codexDetectorEvent struct {
 func (h *Handler) DetectCodexModel(c *gin.Context) {
 	id, err := strconv.ParseInt(strings.TrimSpace(c.Param("id")), 10, 64)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的账号 ID"})
+		writeError(c, http.StatusBadRequest, "无效的账号 ID")
 		return
 	}
 	account := h.store.FindByID(id)
 	if account == nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "账号不存在或不在运行时池中"})
+		writeError(c, http.StatusNotFound, "账号不存在或不在运行时池中")
 		return
 	}
 	if (account.IsRelayStyle() && !account.IsOpenAIResponsesAPI() && !account.IsClaudeOAuth()) || account.IsAntigravityAPI() {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "模型指纹检测仅支持 Codex、Claude 和 OpenAI Responses API 账号"})
+		writeError(c, http.StatusBadRequest, "模型指纹检测仅支持 Codex、Claude 和 OpenAI Responses API 账号")
 		return
 	}
 	if account.IsOpenAIResponsesAPI() {
 		if baseURL, apiKey := account.OpenAIResponsesCredentials(); baseURL == "" || apiKey == "" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "API 渠道账号缺少 Base URL 或 API Key"})
+			writeError(c, http.StatusBadRequest, "API 渠道账号缺少 Base URL 或 API Key")
 			return
 		}
 	} else if !account.IsCodexAgentIdentity() && account.GetAccessToken() == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "账号没有可用的 Access Token，请先刷新"})
+		writeError(c, http.StatusBadRequest, "账号没有可用的 Access Token，请先刷新")
 		return
 	}
 
 	detector, err := h.currentModelTraceDetector(c.Request.Context())
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "ModelTrace 指纹库加载失败"})
+		writeError(c, http.StatusInternalServerError, "ModelTrace 指纹库加载失败")
 		return
 	}
 	model, err := h.connectionTestModelForAccount(c.Request.Context(), account, strings.TrimSpace(c.Query("model")))
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, err.Error())
 		return
 	}
 	concurrency, err := parseCodexDetectorConcurrency(c.Query("concurrency"))
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, err.Error())
 		return
 	}
 	samples, err := parseCodexDetectorSamples(c.Query("samples"))
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, err.Error())
 		return
 	}
 	maxAttempts := samples * codexDetectorAttemptsPerSample
 	challenges, err := detector.GenerateChallenges(maxAttempts)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "ModelTrace 挑战生成失败"})
+		writeError(c, http.StatusInternalServerError, "ModelTrace 挑战生成失败")
 		return
 	}
 

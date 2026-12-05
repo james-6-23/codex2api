@@ -666,8 +666,8 @@ export default function IntelligenceCheck() {
 
   const matchPreview = useMemo(() => {
     if (!question || !sampleOutput.trim()) return null;
-    return previewIntelligenceAnswerMatch(question, sampleOutput);
-  }, [question, sampleOutput]);
+    return previewIntelligenceAnswerMatch(question, sampleOutput, t);
+  }, [question, sampleOutput, t]);
 
   const renderNumericField = (
     key: NumericSettingKey,

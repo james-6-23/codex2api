@@ -664,10 +664,10 @@ export default function AccountDetailSheet({
             <div className="min-w-0 flex-1 space-y-1">
               <div className="font-semibold">
                 {account.status === "error"
-                  ? "账号异常"
+                  ? t("accounts.detailSheet.statusError")
                   : rateWindow
-                    ? `账号处于 ${rateWindow} 限流状态`
-                    : "账号状态告警"}
+                    ? t("accounts.detailSheet.statusRateLimited", { window: rateWindow })
+                    : t("accounts.detailSheet.statusWarning")}
               </div>
               {account.error_message ? (
                 <p className="break-words leading-relaxed opacity-90">
@@ -895,7 +895,7 @@ export default function AccountDetailSheet({
                 onClick={() => setActiveTab("config")}
               >
                 <SlidersHorizontal className="size-3" />
-                去配置
+                {t("accounts.detailSheet.goConfigure")}
               </Button>
             ) : null
           }
@@ -1058,11 +1058,11 @@ export default function AccountDetailSheet({
       {effectiveSplit ? (
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-            调度与快捷配置
+            {t("accounts.detailSheet.configTitle")}
           </h3>
           {totalDirtyCount > 0 ? (
             <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
-              {totalDirtyCount} 项未保存
+              {t("accounts.detailSheet.dirtyCountShort", { count: totalDirtyCount })}
             </span>
           ) : null}
         </div>
@@ -1173,7 +1173,7 @@ export default function AccountDetailSheet({
 
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-border bg-muted/20 px-3.5 py-2.5 text-xs">
         <span className="text-muted-foreground">
-          需要修改账号凭据、重新授权、Base URL 或模型白名单？
+          {t("accounts.detailSheet.editHint")}
         </span>
         <div className="flex items-center gap-1.5">
           {onChannelMonitor ? (
@@ -1184,7 +1184,7 @@ export default function AccountDetailSheet({
               onClick={onChannelMonitor}
             >
               <RadioTower className="size-3 text-emerald-600 dark:text-emerald-400" />
-              渠道监控
+              {t("nav.channelMonitor")}
             </Button>
           ) : null}
           <Button type="button" variant="outline" size="xs" onClick={onEdit}>
@@ -1326,9 +1326,9 @@ export default function AccountDetailSheet({
                   variant={effectiveSplit ? "secondary" : "ghost"}
                   size="icon-sm"
                   onClick={toggleSplitMode}
-                  title={effectiveSplit ? "切换为单栏标签模式" : "展开为双栏并排对照"}
+                  title={effectiveSplit ? t("accounts.detailSheet.splitOff") : t("accounts.detailSheet.splitOn")}
                   aria-label={
-                    effectiveSplit ? "切换为单栏标签模式" : "展开为双栏并排对照"
+                    effectiveSplit ? t("accounts.detailSheet.splitOff") : t("accounts.detailSheet.splitOn")
                   }
                 >
                   <Columns2 className="size-4" />
@@ -1375,7 +1375,7 @@ export default function AccountDetailSheet({
                     />
                   </div>
                   <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
-                    分 {dispatchScore} · 并发 {concurrencyLimit}
+                    {t("accounts.detailSheet.scoreConcurrency", { score: dispatchScore, concurrency: concurrencyLimit })}
                   </span>
                 </div>
 
@@ -1399,12 +1399,12 @@ export default function AccountDetailSheet({
                     ) : (
                       <Unlock className="size-3" />
                     )}
-                    <span>{account.locked ? "已锁定" : "锁定"}</span>
+                    <span>{account.locked ? t("accounts.filterLocked") : t("accounts.lock")}</span>
                   </button>
 
                   <div className="flex items-center gap-1.5">
                     <span className="text-[11px] font-medium text-muted-foreground">
-                      调度
+                      {t("accounts.detailSheet.schedule")}
                     </span>
                     <Switch
                       checked={account.enabled !== false}
@@ -1435,7 +1435,7 @@ export default function AccountDetailSheet({
                         : "text-muted-foreground hover:text-foreground"
                     }`}
                   >
-                    <span>概览与状态</span>
+                    <span>{t("accounts.detailSheet.tabOverview")}</span>
                   </button>
                   <button
                     type="button"
@@ -1448,7 +1448,7 @@ export default function AccountDetailSheet({
                         : "text-muted-foreground hover:text-foreground"
                     }`}
                   >
-                    <span>调度与配置</span>
+                    <span>{t("accounts.detailSheet.tabConfig")}</span>
                     {totalDirtyCount > 0 ? (
                       <span className="inline-flex size-4 items-center justify-center rounded-full bg-amber-500 text-[10px] font-bold text-white">
                         {totalDirtyCount}
@@ -1480,10 +1480,10 @@ export default function AccountDetailSheet({
               <div className="w-full max-w-sm space-y-4 rounded-2xl border border-border bg-card p-5 shadow-2xl">
                 <div className="space-y-1.5">
                   <h4 className="text-sm font-semibold text-foreground">
-                    存在 {totalDirtyCount} 项未保存的配置更改
+                    {t("accounts.detailSheet.dirtyPromptTitle", { count: totalDirtyCount })}
                   </h4>
                   <p className="text-xs leading-relaxed text-muted-foreground">
-                    离开当前账号前，请选择是否保存已修改的调度或冷却配置。
+                    {t("accounts.detailSheet.dirtyPromptDesc")}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center justify-end gap-2">
@@ -1494,7 +1494,7 @@ export default function AccountDetailSheet({
                     disabled={anySaving}
                     onClick={() => void handleDirtyDecision("stay")}
                   >
-                    留在此处
+                    {t("accounts.detailSheet.stay")}
                   </Button>
                   <Button
                     type="button"
@@ -1504,7 +1504,7 @@ export default function AccountDetailSheet({
                     className="text-destructive hover:bg-destructive/10 hover:text-destructive"
                     onClick={() => void handleDirtyDecision("discard")}
                   >
-                    放弃更改
+                    {t("accounts.detailSheet.discard")}
                   </Button>
                   <Button
                     type="button"
@@ -1517,7 +1517,7 @@ export default function AccountDetailSheet({
                     ) : (
                       <Save className="size-3.5" />
                     )}
-                    保存并继续
+                    {t("accounts.detailSheet.saveAndContinue")}
                   </Button>
                 </div>
               </div>
@@ -1532,12 +1532,12 @@ export default function AccountDetailSheet({
                     <>
                       <span className="size-2 shrink-0 rounded-full bg-amber-500" />
                       <span className="truncate font-medium text-foreground">
-                        {totalDirtyCount} 项未保存更改
+                        {t("accounts.detailSheet.dirtyCount", { count: totalDirtyCount })}
                       </span>
                     </>
                   ) : (
                     <span className="truncate text-muted-foreground">
-                      所有配置已同步
+                      {t("accounts.detailSheet.allSynced")}
                     </span>
                   )}
                 </div>
@@ -1549,7 +1549,7 @@ export default function AccountDetailSheet({
                     disabled={anySaving || totalDirtyCount === 0}
                     onClick={resetAllDrafts}
                   >
-                    重置
+                    {t("accounts.detailSheet.reset")}
                   </Button>
                   <Button
                     type="button"
@@ -1562,7 +1562,7 @@ export default function AccountDetailSheet({
                     ) : (
                       <Save className="size-3.5" />
                     )}
-                    保存配置
+                    {t("accounts.quickConfig.saveConfig")}
                   </Button>
                 </div>
               </div>
@@ -1602,10 +1602,10 @@ export default function AccountDetailSheet({
                     onClick={() => setMoreMenuOpen((prev) => !prev)}
                     aria-expanded={moreMenuOpen}
                     aria-haspopup="menu"
-                    title="更多操作"
+                    title={t("accounts.rowActions")}
                   >
                     <MoreHorizontal className="size-4" />
-                    <span>更多</span>
+                    <span>{t("common.more")}</span>
                   </Button>
 
                   {moreMenuOpen ? (
@@ -1649,7 +1649,7 @@ export default function AccountDetailSheet({
                           className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-muted"
                         >
                           <RadioTower className="size-3.5 text-emerald-600 dark:text-emerald-400" />
-                          <span>渠道监控</span>
+                          <span>{t("nav.channelMonitor")}</span>
                         </button>
                       ) : null}
                       {showAuthJson ? (

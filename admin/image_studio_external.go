@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/codex2api/database"
+	"github.com/codex2api/internal/i18n"
 	"github.com/codex2api/proxy"
 	"github.com/codex2api/security"
 	"github.com/gin-gonic/gin"
@@ -484,7 +485,7 @@ func writeExternalImageError(c *gin.Context, status int, message string) {
 	}
 	c.JSON(status, gin.H{
 		"error": gin.H{
-			"message": security.SanitizeInput(message),
+			"message": i18n.ForRequest(c.Request, security.SanitizeInput(message)),
 			"type":    "invalid_request_error",
 		},
 	})

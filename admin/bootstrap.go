@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/codex2api/auth"
 	"github.com/codex2api/database"
+	"github.com/codex2api/internal/i18n"
 	"github.com/codex2api/internal/imagestore"
 	"github.com/codex2api/proxy"
 	"github.com/codex2api/security"
@@ -296,7 +298,7 @@ func (h *Handler) GetBootstrapStatus(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{
 			"needs_bootstrap": false,
 			"source":          "error",
-			"error":           "读取系统设置失败，请检查数据库连接",
+			"error":           i18n.ForRequest(c.Request, "读取系统设置失败，请检查数据库连接"),
 		})
 		return
 	}
@@ -340,7 +342,7 @@ func (h *Handler) PostBootstrap(c *gin.Context) {
 	if peer := c.RemoteIP(); !bootstrapAllowClientIP(peer) {
 		security.SecurityAuditLog("BOOTSTRAP_REJECTED_IP", auditIP)
 		c.JSON(http.StatusForbidden, gin.H{
-			"error": "当前来源 IP (" + peer + ") 不允许执行页面初始化。可任选其一：1) 在 .env 中设置 ADMIN_SECRET 后重建容器，跳过页面初始化直接登录；2) 设置 BOOTSTRAP_ALLOWED_CIDR 环境变量放行该来源网段（如 BOOTSTRAP_ALLOWED_CIDR=203.0.113.0/24）。该判断只看与服务直连的 TCP 对端，不读取 X-Forwarded-For；经反向代理访问时请放行反代所在网段。",
+			"error": i18n.ForRequest(c.Request, fmt.Sprintf("当前来源 IP (%s) 不允许执行页面初始化。可任选其一：1) 在 .env 中设置 ADMIN_SECRET 后重建容器，跳过页面初始化直接登录；2) 设置 BOOTSTRAP_ALLOWED_CIDR 环境变量放行该来源网段（如 BOOTSTRAP_ALLOWED_CIDR=203.0.113.0/24）。该判断只看与服务直连的 TCP 对端，不读取 X-Forwarded-For；经反向代理访问时请放行反代所在网段。", peer)),
 			"code":  "bootstrap_ip_forbidden",
 		})
 		return
@@ -350,7 +352,7 @@ func (h *Handler) PostBootstrap(c *gin.Context) {
 	if envSecret != "" {
 		security.SecurityAuditLog("BOOTSTRAP_REJECTED_ENV", auditIP)
 		c.JSON(http.StatusConflict, gin.H{
-			"error": "ADMIN_SECRET 已通过环境变量配置，无需在页面初始化",
+			"error": i18n.ForRequest(c.Request, "ADMIN_SECRET 已通过环境变量配置，无需在页面初始化"),
 		})
 		return
 	}
@@ -362,19 +364,19 @@ func (h *Handler) PostBootstrap(c *gin.Context) {
 	preCancel()
 	if err != nil {
 		security.SecurityAuditLog("BOOTSTRAP_DB_READ_ERROR", auditIP+" err="+err.Error())
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "读取系统设置失败"})
+		writeError(c, http.StatusInternalServerError, "读取系统设置失败")
 		return
 	}
 	if current != nil && strings.TrimSpace(current.AdminSecret) != "" {
 		security.SecurityAuditLog("BOOTSTRAP_REJECTED_ALREADY_INITIALIZED", auditIP)
 		c.JSON(http.StatusConflict, gin.H{
-			"error": "ADMIN_SECRET 已配置，无法重复初始化。如需重置，请进入「设置」页面使用现有密钥登录后修改。",
+			"error": i18n.ForRequest(c.Request, "ADMIN_SECRET 已配置，无法重复初始化。如需重置，请进入「设置」页面使用现有密钥登录后修改。"),
 		})
 		return
 	}
 	if _, err := EnsureBootstrapToken(); err != nil {
 		security.SecurityAuditLog("BOOTSTRAP_TOKEN_ERROR", auditIP+" err="+err.Error())
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "生成初始化令牌失败"})
+		writeError(c, http.StatusInternalServerError, "生成初始化令牌失败")
 		return
 	}
 
@@ -383,35 +385,35 @@ func (h *Handler) PostBootstrap(c *gin.Context) {
 		BootstrapToken string `json:"bootstrap_token"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "请求体格式错误"})
+		writeError(c, http.StatusBadRequest, "请求体格式错误")
 		return
 	}
 	if !bootstrapTokenMatches(body.BootstrapToken) {
 		if !bootstrapAllowRate() {
 			security.SecurityAuditLog("BOOTSTRAP_RATE_LIMITED", auditIP)
-			c.JSON(http.StatusTooManyRequests, gin.H{"error": "请求过于频繁，请稍后再试"})
+			writeError(c, http.StatusTooManyRequests, "请求过于频繁，请稍后再试")
 			return
 		}
 		security.SecurityAuditLog("BOOTSTRAP_REJECTED_TOKEN", auditIP)
 		c.JSON(http.StatusUnauthorized, gin.H{
-			"error": "初始化令牌无效。请在服务日志中搜索 bootstrap token 获取令牌（例如 docker compose logs codex2api | grep \"bootstrap token\"）；重启服务会生成新令牌。",
+			"error": i18n.ForRequest(c.Request, "初始化令牌无效。请在服务日志中搜索 bootstrap token 获取令牌（例如 docker compose logs codex2api | grep \"bootstrap token\"）；重启服务会生成新令牌。"),
 			"code":  "bootstrap_token_invalid",
 		})
 		return
 	}
 	secret := strings.TrimSpace(body.AdminSecret)
 	if secret == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "管理密钥不能为空"})
+		writeError(c, http.StatusBadRequest, "管理密钥不能为空")
 		return
 	}
 	if utf8.RuneCountInString(secret) < bootstrapMinSecret {
 		c.JSON(http.StatusBadRequest, gin.H{
-			"error": "管理密钥至少 8 位",
+			"error": i18n.ForRequest(c.Request, "管理密钥至少 8 位"),
 		})
 		return
 	}
 	if len(secret) > bootstrapMaxSecret {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "管理密钥过长"})
+		writeError(c, http.StatusBadRequest, "管理密钥过长")
 		return
 	}
 
@@ -425,13 +427,13 @@ func (h *Handler) PostBootstrap(c *gin.Context) {
 	settings, err := h.db.GetSystemSettings(ctx)
 	if err != nil {
 		security.SecurityAuditLog("BOOTSTRAP_DB_READ_ERROR", auditIP+" err="+err.Error())
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "读取系统设置失败"})
+		writeError(c, http.StatusInternalServerError, "读取系统设置失败")
 		return
 	}
 	if settings != nil && strings.TrimSpace(settings.AdminSecret) != "" {
 		security.SecurityAuditLog("BOOTSTRAP_REJECTED_ALREADY_INITIALIZED", auditIP)
 		c.JSON(http.StatusConflict, gin.H{
-			"error": "ADMIN_SECRET 已配置，无法重复初始化。如需重置，请进入「设置」页面使用现有密钥登录后修改。",
+			"error": i18n.ForRequest(c.Request, "ADMIN_SECRET 已配置，无法重复初始化。如需重置，请进入「设置」页面使用现有密钥登录后修改。"),
 		})
 		return
 	}
@@ -445,7 +447,7 @@ func (h *Handler) PostBootstrap(c *gin.Context) {
 
 	if err := h.db.UpdateSystemSettings(ctx, settings); err != nil {
 		security.SecurityAuditLog("BOOTSTRAP_DB_WRITE_ERROR", auditIP+" err="+err.Error())
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "写入系统设置失败"})
+		writeError(c, http.StatusInternalServerError, "写入系统设置失败")
 		return
 	}
 

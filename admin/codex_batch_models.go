@@ -139,7 +139,7 @@ func (h *Handler) BatchCodexModels(c *gin.Context) {
 	if stream {
 		sendSSEJSON(c, state)
 	} else {
-		c.JSON(http.StatusOK, struct {
+		writeLocalizedJSON(c, http.StatusOK, struct {
 			batchOperationEvent
 			Results []batchOperationEvent `json:"results"`
 		}{state, results})

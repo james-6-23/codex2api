@@ -68,7 +68,7 @@ export default function AccountQuickConfigSheet({
             </div>
             <div className="min-w-0">
               <SheetTitle className="text-base font-bold text-foreground">
-                账号指纹与快捷配置
+                {t("accounts.quickConfig.sheetTitle")}
               </SheetTitle>
               <SheetDescription className="truncate text-xs text-muted-foreground">
                 {account.email || account.name || `ID ${account.id}`}
@@ -85,7 +85,7 @@ export default function AccountQuickConfigSheet({
                   {account.email || account.name || `ID ${account.id}`}
                 </div>
                 <div className="text-[11px] text-muted-foreground">
-                  账号 ID: {account.id} · 套餐: {account.plan_type || "Standard"}
+                  {t("accounts.quickConfig.accountMeta", { id: account.id, plan: account.plan_type || "Standard" })}
                 </div>
               </div>
               <Badge variant="outline" className="font-mono text-xs font-semibold">
@@ -120,7 +120,7 @@ export default function AccountQuickConfigSheet({
             ) : (
               <Save className="size-4" />
             )}
-            保存配置
+            {t("accounts.quickConfig.saveConfig")}
           </Button>
         </SheetFooter>
       </SheetContent>

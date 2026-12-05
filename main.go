@@ -23,6 +23,7 @@ import (
 	"github.com/codex2api/cache"
 	"github.com/codex2api/config"
 	"github.com/codex2api/database"
+	"github.com/codex2api/internal/i18n"
 	"github.com/codex2api/internal/imagestore"
 	"github.com/codex2api/internal/version"
 	"github.com/codex2api/proxy"
@@ -49,6 +50,8 @@ func configureCodexIdleUsageObserver(store *auth.Store) {
 // main 加载配置、初始化存储与路由，并启动 Codex2API HTTP 服务。
 func main() {
 	log.SetFlags(log.LstdFlags | log.Lshortfile)
+	// 日志在输出边界按 CODEX_LANG 翻译(默认 zh,保持原样)。
+	log.SetOutput(i18n.NewLogWriter(os.Stderr))
 	log.Println("Codex2API v2 启动中...")
 
 	// 1. 加载配置 (.env)
@@ -56,6 +59,8 @@ func main() {
 	if err != nil {
 		log.Fatalf("加载核心环境配置失败 (请检查 .env 文件): %v", err)
 	}
+	// .env 由 godotenv 写入进程环境,这里重新读取 CODEX_LANG 以便 .env 中的设置生效。
+	i18n.SetDefault(os.Getenv(i18n.EnvVar))
 	proxy.ConfigureDownstreamKeepaliveFromEnv()
 	if err := proxy.ConfigureCodexIdentityTimeFromEnv(); err != nil {
 		log.Fatal(err)

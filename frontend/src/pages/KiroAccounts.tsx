@@ -2601,18 +2601,18 @@ function KiroEditAccountModal({
     ? Number(scoreBias.trim()) > 0
       ? `+${scoreBias.trim()}`
       : scoreBias.trim()
-    : `默认 (${account.score_bias_effective ?? 0})`;
+    : t("accounts.editModal.defaultWithValue", { value: account.score_bias_effective ?? 0 });
   const liveConcurrencyText =
     concurrency.trim() || String(account.base_concurrency_effective ?? "-");
   const livePriorityText = priority.trim() || "0";
   const liveGuardSummary =
     skipWarmTier && keepConcurrency
-      ? "全开"
+      ? t("accounts.editModal.guardAll")
       : skipWarmTier
-        ? "跳过预热"
+        ? t("accounts.editModal.guardSkipWarm")
         : keepConcurrency
-          ? "降级保并发"
-          : "标准";
+          ? t("accounts.editModal.guardKeepConcurrency")
+          : t("accounts.editModal.guardStandard");
 
   return (
     <Modal
@@ -2674,7 +2674,7 @@ function KiroEditAccountModal({
         {/* 左侧分类导航 + 固定调度摘要 */}
         <aside className="flex shrink-0 flex-col border-b border-border/70 bg-muted/20 md:w-[224px] md:border-r md:border-b-0">
           <nav
-            aria-label="配置分类"
+            aria-label={t("accounts.editModal.navLabel")}
             className="flex gap-1 overflow-x-auto px-4 py-2.5 md:flex-col md:overflow-visible md:p-3"
           >
             {sectionItems.map((item) => {
@@ -2702,7 +2702,7 @@ function KiroEditAccountModal({
                   {item.invalid ? (
                     <span
                       className="size-2 shrink-0 rounded-full bg-destructive"
-                      title="该分区存在参数错误"
+                      title={t("accounts.editModal.sectionInvalid")}
                     />
                   ) : null}
                 </button>
@@ -2714,23 +2714,23 @@ function KiroEditAccountModal({
             <div className="rounded-xl border border-border/70 bg-card p-3 shadow-2xs">
               <div className="mb-2.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
                 <Activity className="size-3.5 text-primary" />
-                <span>当前调度参数</span>
+                <span>{t("accounts.editModal.liveTitle")}</span>
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <div className="rounded-lg border border-border/70 bg-muted/25 px-2.5 py-2">
-                  <div className="truncate text-[10px] font-medium text-muted-foreground">加权分</div>
+                  <div className="truncate text-[10px] font-medium text-muted-foreground">{t("accounts.editModal.scoreBias")}</div>
                   <div className="mt-0.5 truncate font-mono text-sm font-semibold tabular-nums text-foreground">{liveScoreText}</div>
                 </div>
                 <div className="rounded-lg border border-border/70 bg-muted/25 px-2.5 py-2">
-                  <div className="truncate text-[10px] font-medium text-muted-foreground">基础并发</div>
+                  <div className="truncate text-[10px] font-medium text-muted-foreground">{t("accountGroups.baseConcurrency")}</div>
                   <div className="mt-0.5 truncate font-mono text-sm font-semibold tabular-nums text-foreground">{liveConcurrencyText}</div>
                 </div>
                 <div className="rounded-lg border border-border/70 bg-muted/25 px-2.5 py-2">
-                  <div className="truncate text-[10px] font-medium text-muted-foreground">优先级</div>
+                  <div className="truncate text-[10px] font-medium text-muted-foreground">{t("accounts.editModal.priority")}</div>
                   <div className="mt-0.5 truncate font-mono text-sm font-semibold tabular-nums text-foreground">{livePriorityText}</div>
                 </div>
                 <div className="rounded-lg border border-border/70 bg-muted/25 px-2.5 py-2">
-                  <div className="truncate text-[10px] font-medium text-muted-foreground">熔断策略</div>
+                  <div className="truncate text-[10px] font-medium text-muted-foreground">{t("accounts.editModal.circuitPolicy")}</div>
                   <div className="mt-0.5 truncate text-xs font-semibold text-foreground">{liveGuardSummary}</div>
                 </div>
               </div>

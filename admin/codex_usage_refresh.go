@@ -72,7 +72,7 @@ func (h *Handler) BatchRefreshCodexUsage(c *gin.Context) {
 	if stream {
 		sendSSEJSON(c, state)
 	} else {
-		c.JSON(http.StatusOK, state)
+		writeLocalizedJSON(c, http.StatusOK, state)
 	}
 }
 

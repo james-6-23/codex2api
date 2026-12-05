@@ -376,7 +376,7 @@ func (h *Handler) AddOpenCodeAccount(c *gin.Context) {
 		writeError(c, status, err.Error())
 		return
 	}
-	c.JSON(http.StatusOK, res)
+	writeLocalizedJSON(c, http.StatusOK, res)
 }
 
 // FetchOpenCodeAccountModels previews the upstream catalog without changing the account.
@@ -856,7 +856,7 @@ func (h *Handler) ImportOpenCodeAccounts(c *gin.Context) {
 			Warnings: res.Warnings,
 		})
 	}
-	c.JSON(http.StatusOK, gin.H{
+	writeLocalizedJSON(c, http.StatusOK, gin.H{
 		"total":      len(entries),
 		"imported":   imported,
 		"duplicates": duplicates,
@@ -1073,7 +1073,7 @@ func (h *Handler) SyncAllOpenCodeAccounts(c *gin.Context) {
 			failed++
 		}
 	}
-	c.JSON(http.StatusOK, gin.H{
+	writeLocalizedJSON(c, http.StatusOK, gin.H{
 		"total":     succeeded + failed,
 		"succeeded": succeeded,
 		"failed":    failed,

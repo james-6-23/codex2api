@@ -31,6 +31,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/codex2api/internal/i18n"
 	"golang.org/x/net/idna"
 
 	"github.com/codex2api/auth"
@@ -1501,7 +1502,7 @@ func (h *Handler) adminAuthMiddleware() gin.HandlerFunc {
 			// fail-closed：拒绝并提示用户配置 ADMIN_SECRET
 			security.SecurityAuditLog("ADMIN_BLOCKED_NO_SECRET", fmt.Sprintf("path=%s ip=%s", c.Request.URL.Path, c.ClientIP()))
 			c.JSON(http.StatusServiceUnavailable, gin.H{
-				"error": "管理接口未初始化：ADMIN_SECRET 尚未配置。请在浏览器访问 /admin/ 完成首次初始化，或在 .env 中设置 ADMIN_SECRET 后重启。",
+				"error": i18n.ForRequest(c.Request, "管理接口未初始化：ADMIN_SECRET 尚未配置。请在浏览器访问 /admin/ 完成首次初始化，或在 .env 中设置 ADMIN_SECRET 后重启。"),
 				"code":  "bootstrap_required",
 			})
 			c.Abort()
@@ -1523,7 +1524,7 @@ func (h *Handler) adminAuthMiddleware() gin.HandlerFunc {
 		if retry := h.adminAuthThrottle.retryAfter(clientIP, time.Now()); retry > 0 {
 			c.Header("Retry-After", strconv.Itoa(int((retry+time.Second-1)/time.Second)))
 			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
-				"error": "认证失败次数过多，请稍后再试",
+				"error": i18n.ForRequest(c.Request, "认证失败次数过多，请稍后再试"),
 			})
 			return
 		}
@@ -1532,7 +1533,7 @@ func (h *Handler) adminAuthMiddleware() gin.HandlerFunc {
 		// 无密钥探测 /api/admin/health，若计数，连续刷新几次登录页就会把本机 IP 锁死。
 		if strings.TrimSpace(adminKey) == "" {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
-				"error": "管理密钥无效或缺失",
+				"error": i18n.ForRequest(c.Request, "管理密钥无效或缺失"),
 			})
 			return
 		}
@@ -1547,13 +1548,13 @@ func (h *Handler) adminAuthMiddleware() gin.HandlerFunc {
 			if blocked := h.adminAuthThrottle.recordFailure(clientIP, time.Now()); blocked > 0 {
 				c.Header("Retry-After", strconv.Itoa(int((blocked+time.Second-1)/time.Second)))
 				c.JSON(http.StatusTooManyRequests, gin.H{
-					"error": "认证失败次数过多，请稍后再试",
+					"error": i18n.ForRequest(c.Request, "认证失败次数过多，请稍后再试"),
 				})
 				c.Abort()
 				return
 			}
 			c.JSON(http.StatusUnauthorized, gin.H{
-				"error": "管理密钥无效或缺失",
+				"error": i18n.ForRequest(c.Request, "管理密钥无效或缺失"),
 			})
 			c.Abort()
 			return
@@ -2731,14 +2732,14 @@ func (h *Handler) UpdateAccountCredit(c *gin.Context) {
 		// 而「发现限流了才去开开关」正是最常见的用法。
 		released := h.store.ReleaseUsageWindowCooldownForCredits(acc)
 		c.JSON(http.StatusOK, gin.H{
-			"message":                  "信用设置已更新",
+			"message":                  i18n.ForRequest(c.Request, "信用设置已更新"),
 			"credit_enabled":           acc.CreditEnabled,
 			"credit_skip_usage_window": acc.CreditSkipUsageWindow,
 			"using_credits":            acc.UsingCredits(),
 			"cooldown_released":        released,
 		})
 	} else {
-		c.JSON(http.StatusOK, gin.H{"message": "信用设置已更新"})
+		writeMessage(c, http.StatusOK, "信用设置已更新")
 	}
 }
 
@@ -3915,7 +3916,7 @@ func (h *Handler) AddAccount(c *gin.Context) {
 	h.scheduleInviteGuideProbes(ctx, newAccountIDs)
 
 	c.JSON(http.StatusOK, gin.H{
-		"message":      msg,
+		"message":      i18n.ForRequest(c.Request, msg),
 		"success":      successCount,
 		"updated":      revivedCount,
 		"duplicate":    duplicateCount,
@@ -4215,7 +4216,7 @@ func (h *Handler) AddATAccount(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"message":      msg,
+		"message":      i18n.ForRequest(c.Request, msg),
 		"success":      successCount,
 		"updated":      updatedCount,
 		"duplicate":    duplicateCount,
@@ -4516,7 +4517,7 @@ func (h *Handler) AddOpenAIResponsesAccount(c *gin.Context) {
 
 	security.SecurityAuditLog("OPENAI_RESPONSES_ACCOUNT_ADDED", fmt.Sprintf("account_id=%d models=%d ip=%s", id, len(models), c.ClientIP()))
 	c.JSON(http.StatusOK, gin.H{
-		"message": "成功添加 OpenAI Responses API 账号",
+		"message": i18n.ForRequest(c.Request, "成功添加 OpenAI Responses API 账号"),
 		"id":      id,
 	})
 }
@@ -4953,7 +4954,7 @@ func (h *Handler) SyncAccountUpstreamModels(c *gin.Context) {
 		if result.capabilityGeneration > 0 {
 			h.triggerGrokCapabilityProbeForGeneration(id, result.capabilityGeneration)
 		}
-		c.JSON(http.StatusOK, gin.H{"models": result.Models, "state": result.State, "errors": result.Errors})
+		writeLocalizedJSON(c, http.StatusOK, gin.H{"models": result.Models, "state": result.State, "errors": result.Errors})
 		return
 	}
 	if account.IsClaudeOAuth() {
@@ -5965,6 +5966,7 @@ func sendSSEJSON(c *gin.Context, event any) bool {
 		log.Printf("序列化 SSE 事件失败: %v", err)
 		return false
 	}
+	data = localizeJSON(c.Request, data)
 	if _, err := fmt.Fprintf(c.Writer, "data: %s\n\n", data); err != nil {
 		log.Printf("写入 SSE 事件失败: %v", err)
 		return false
@@ -6223,7 +6225,7 @@ func (h *Handler) writeImportedAccounts(c *gin.Context, tokens []importToken, se
 			log.Printf("导入: Agent Identity 账号分组绑定失败: %v", err)
 		}
 		response := gin.H{
-			"message":   fmt.Sprintf("导入完成：新增 %d 个，跳过 %d 个，失败 %d 个", agentSuccess, duplicateCount, agentFailed),
+			"message":   i18n.ForRequest(c.Request, fmt.Sprintf("导入完成：新增 %d 个，跳过 %d 个，失败 %d 个", agentSuccess, duplicateCount, agentFailed)),
 			"success":   agentSuccess,
 			"duplicate": duplicateCount,
 			"failed":    agentFailed,
@@ -6236,7 +6238,7 @@ func (h *Handler) writeImportedAccounts(c *gin.Context, tokens []importToken, se
 				response["warning"] = warning
 			}
 		}
-		c.JSON(http.StatusOK, response)
+		writeLocalizedJSON(c, http.StatusOK, response)
 		return
 	}
 
@@ -6892,7 +6894,7 @@ func (h *Handler) EmptyRecycleBin(c *gin.Context) {
 		return
 	}
 	security.SecurityAuditLog("RECYCLE_BIN_EMPTIED", fmt.Sprintf("purged=%d ip=%s", purged, c.ClientIP()))
-	c.JSON(http.StatusOK, gin.H{"message": "回收站已清空", "purged": purged})
+	c.JSON(http.StatusOK, gin.H{"message": i18n.ForRequest(c.Request, "回收站已清空"), "purged": purged})
 }
 
 // BatchDeleteAccounts 批量删除账号；stream=true 时以 SSE 返回实时进度。
@@ -6933,7 +6935,7 @@ func (h *Handler) BatchDeleteAccounts(c *gin.Context) {
 
 	success, fail := h.runBatchDeleteAccounts(c.Request.Context(), ids, nil)
 	c.JSON(http.StatusOK, gin.H{
-		"message": fmt.Sprintf("已删除 %d 个账号，失败 %d 个", success, fail),
+		"message": i18n.ForRequest(c.Request, fmt.Sprintf("已删除 %d 个账号，失败 %d 个", success, fail)),
 		"deleted": success,
 		"success": success,
 		"failed":  fail,
@@ -7168,7 +7170,7 @@ func (h *Handler) BatchUpdateAccounts(c *gin.Context) {
 	success := int64(len(updatedIDs))
 	failed := int64(len(ids)) - success
 	c.JSON(http.StatusOK, gin.H{
-		"message": fmt.Sprintf("已更新 %d 个账号，失败 %d 个", success, failed),
+		"message": i18n.ForRequest(c.Request, fmt.Sprintf("已更新 %d 个账号，失败 %d 个", success, failed)),
 		"success": success,
 		"failed":  failed,
 	})
@@ -7233,7 +7235,7 @@ func (h *Handler) BatchRefreshAccounts(c *gin.Context) {
 
 	success, fail := h.runBatchRefreshAccounts(c.Request.Context(), ids, nil)
 	c.JSON(http.StatusOK, gin.H{
-		"message": fmt.Sprintf("已刷新 %d 个账号，失败 %d 个", success, fail),
+		"message": i18n.ForRequest(c.Request, fmt.Sprintf("已刷新 %d 个账号，失败 %d 个", success, fail)),
 		"success": success,
 		"failed":  fail,
 	})
@@ -7576,7 +7578,7 @@ func (h *Handler) BatchResetStatus(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"message": fmt.Sprintf("已重置 %d 个账号状态", success),
+		"message": i18n.ForRequest(c.Request, fmt.Sprintf("已重置 %d 个账号状态", success)),
 		"success": success,
 		"failed":  fail,
 	})
@@ -7675,7 +7677,7 @@ func (h *Handler) UpdateAccountModelCooldownPolicy(c *gin.Context) {
 	h.store.ApplyAccountModelCooldownPolicyOverride(id, mode, seconds, backoff)
 	effective := h.store.ResolveModelCooldownPolicy(acc)
 	c.JSON(http.StatusOK, gin.H{
-		"message":                   "模型冷却策略已更新",
+		"message":                   i18n.ForRequest(c.Request, "模型冷却策略已更新"),
 		"mode_override":             mode,
 		"seconds_override":          seconds,
 		"backoff_enabled_override":  backoff,
@@ -7717,7 +7719,7 @@ func (h *Handler) ClearAllAccountModelCooldowns(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
-		"message": "账号全部模型冷却已清除",
+		"message": i18n.ForRequest(c.Request, "账号全部模型冷却已清除"),
 		"cleared": h.store.ClearAllModelCooldowns(acc),
 	})
 }
@@ -8753,7 +8755,7 @@ func (h *Handler) ClearUsageLogs(c *gin.Context) {
 	h.chartCacheMu.Lock()
 	h.chartCacheData = make(map[string]*chartCacheEntry)
 	h.chartCacheMu.Unlock()
-	c.JSON(http.StatusOK, gin.H{"message": "日志已清空"})
+	writeMessage(c, http.StatusOK, "日志已清空")
 }
 
 // ==================== API Keys ====================
@@ -9158,7 +9160,7 @@ func (h *Handler) UpdateAPIKey(c *gin.Context) {
 	if update.LimitsSet {
 		savedLimits = update.Limits
 	}
-	c.JSON(http.StatusOK, gin.H{"message": "API Key 已更新", "limits": savedLimits})
+	c.JSON(http.StatusOK, gin.H{"message": i18n.ForRequest(c.Request, "API Key 已更新"), "limits": savedLimits})
 }
 
 // sanitizeAPIKeyLimits 把请求体里来的 limits 归一:负值置 0,空白模型名过滤,字符串小写。
@@ -12092,7 +12094,7 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 	if req.PromptFilterAdvancedConfig != nil {
 		document, err := promptfilter.MergeAdvancedConfigDocument(promptFilterAdvancedRaw, *req.PromptFilterAdvancedConfig)
 		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "prompt_filter_advanced_config JSON 无效: " + err.Error()})
+			writeError(c, http.StatusBadRequest, "prompt_filter_advanced_config JSON 无效: "+err.Error())
 			return
 		}
 		promptFilterAdvancedRaw = document.Raw
@@ -13398,7 +13400,7 @@ func (h *Handler) MigrateAccounts(c *gin.Context) {
 	}
 
 	if len(remoteAccounts) == 0 {
-		c.JSON(http.StatusOK, gin.H{"message": "远程实例没有可迁移的健康账号", "total": 0, "imported": 0, "duplicate": 0, "failed": 0})
+		c.JSON(http.StatusOK, gin.H{"message": i18n.ForRequest(c.Request, "远程实例没有可迁移的健康账号"), "total": 0, "imported": 0, "duplicate": 0, "failed": 0})
 		return
 	}
 
@@ -13723,7 +13725,7 @@ func (h *Handler) cleanAccountTargets(c *gin.Context, targets []*auth.Account, e
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
 	defer cancel()
 	success, _ := h.runCleanAccounts(ctx, targets, eventReason, nil)
-	c.JSON(http.StatusOK, gin.H{"message": fmt.Sprintf("已清理 %d 个账号", success), "cleaned": success})
+	c.JSON(http.StatusOK, gin.H{"message": i18n.ForRequest(c.Request, fmt.Sprintf("已清理 %d 个账号", success)), "cleaned": success})
 }
 
 func (h *Handler) streamCleanAccounts(c *gin.Context, targets []*auth.Account, eventReason string) {
@@ -13890,7 +13892,7 @@ func (h *Handler) AddProxies(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"message":  fmt.Sprintf("成功添加 %d 个代理", inserted),
+		"message":  i18n.ForRequest(c.Request, fmt.Sprintf("成功添加 %d 个代理", inserted)),
 		"inserted": inserted,
 		"total":    len(cleaned),
 	})
@@ -13920,14 +13922,14 @@ func (h *Handler) DeleteProxy(c *gin.Context) {
 	if err := h.applyRetiredProxiesToRuntime(result.DeletedProxyURLs, result.UnboundAccountIDs); err != nil {
 		log.Printf("代理已删除，但代理池刷新失败: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{
-			"error":   "代理已删除，但代理池刷新失败",
+			"error":   i18n.ForRequest(c.Request, "代理已删除，但代理池刷新失败"),
 			"deleted": result.Deleted,
 			"unbound": result.Unbound,
 		})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
-		"message": "代理已删除",
+		"message": i18n.ForRequest(c.Request, "代理已删除"),
 		"deleted": result.Deleted,
 		"unbound": result.Unbound,
 	})
@@ -14005,10 +14007,10 @@ func (h *Handler) UpdateProxy(c *gin.Context) {
 
 	if err := h.reloadProxyPool(); err != nil {
 		log.Printf("代理已更新，但代理池刷新失败: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "代理已更新，但代理池刷新失败"})
+		writeError(c, http.StatusInternalServerError, "代理已更新，但代理池刷新失败")
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"message": "代理已更新"})
+	writeMessage(c, http.StatusOK, "代理已更新")
 }
 
 // BatchDeleteProxies 批量删除代理
@@ -14033,14 +14035,14 @@ func (h *Handler) BatchDeleteProxies(c *gin.Context) {
 	if err := h.applyRetiredProxiesToRuntime(result.DeletedProxyURLs, result.UnboundAccountIDs); err != nil {
 		log.Printf("代理已批量删除，但代理池刷新失败: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{
-			"error":   "代理已删除，但代理池刷新失败",
+			"error":   i18n.ForRequest(c.Request, "代理已删除，但代理池刷新失败"),
 			"deleted": result.Deleted,
 			"unbound": result.Unbound,
 		})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
-		"message": fmt.Sprintf("已删除 %d 个代理", result.Deleted),
+		"message": i18n.ForRequest(c.Request, fmt.Sprintf("已删除 %d 个代理", result.Deleted)),
 		"deleted": result.Deleted,
 		"unbound": result.Unbound,
 	})
@@ -14062,7 +14064,7 @@ func (h *Handler) CleanErrorProxies(c *gin.Context) {
 		if err := h.applyRetiredProxiesToRuntime(result.DeletedProxyURLs, result.UnboundAccountIDs); err != nil {
 			log.Printf("错误代理已清理，但代理池刷新失败: %v", err)
 			c.JSON(http.StatusInternalServerError, gin.H{
-				"error":   "错误代理已清理，但代理池刷新失败",
+				"error":   i18n.ForRequest(c.Request, "错误代理已清理，但代理池刷新失败"),
 				"cleaned": result.Deleted,
 				"unbound": result.Unbound,
 			})
@@ -14071,7 +14073,7 @@ func (h *Handler) CleanErrorProxies(c *gin.Context) {
 	} else if err := h.reloadProxyPool(); err != nil {
 		log.Printf("错误代理已清理，但代理池刷新失败: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{
-			"error":   "错误代理已清理，但代理池刷新失败",
+			"error":   i18n.ForRequest(c.Request, "错误代理已清理，但代理池刷新失败"),
 			"cleaned": result.Deleted,
 			"unbound": result.Unbound,
 		})
@@ -14079,7 +14081,7 @@ func (h *Handler) CleanErrorProxies(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"message": fmt.Sprintf("已清理 %d 个错误代理并解绑 %d 个账号", result.Deleted, result.Unbound),
+		"message": i18n.ForRequest(c.Request, fmt.Sprintf("已清理 %d 个错误代理并解绑 %d 个账号", result.Deleted, result.Unbound)),
 		"cleaned": result.Deleted,
 		"unbound": result.Unbound,
 	})
@@ -14105,7 +14107,7 @@ func (h *Handler) persistProxyTestResult(ctx context.Context, id int64, expected
 
 func respondProxyTestSaveError(c *gin.Context, err error, probeMessage string) {
 	if errors.Is(err, database.ErrProxyTestTargetChanged) {
-		c.JSON(http.StatusConflict, gin.H{"error": "代理在测试期间已被修改，请重新测试"})
+		writeError(c, http.StatusConflict, "代理在测试期间已被修改，请重新测试")
 		return
 	}
 	if strings.TrimSpace(probeMessage) == "" {
@@ -14113,7 +14115,7 @@ func respondProxyTestSaveError(c *gin.Context, err error, probeMessage string) {
 	}
 	log.Printf("同步代理测试结果失败: probe_error=%q err=%v", probeMessage, err)
 	c.JSON(http.StatusInternalServerError, gin.H{
-		"error": fmt.Sprintf("%s；保存测试结果或刷新代理池失败: %v", probeMessage, err),
+		"error": i18n.ForRequest(c.Request, fmt.Sprintf("%s；保存测试结果或刷新代理池失败: %v", probeMessage, err)),
 	})
 }
 
@@ -14146,7 +14148,7 @@ func (h *Handler) TestProxy(c *gin.Context) {
 		}
 		storedURL := row.URL
 		if strings.TrimSpace(storedURL) != proxyURL {
-			c.JSON(http.StatusConflict, gin.H{"error": "代理已被修改，请刷新后重新测试"})
+			writeError(c, http.StatusConflict, "代理已被修改，请刷新后重新测试")
 			return
 		}
 		expectedURL = storedURL
@@ -14172,5 +14174,5 @@ func (h *Handler) TestProxy(c *gin.Context) {
 			return
 		}
 	}
-	c.JSON(http.StatusOK, result)
+	writeLocalizedJSON(c, http.StatusOK, result)
 }

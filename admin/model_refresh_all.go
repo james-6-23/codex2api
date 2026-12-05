@@ -93,7 +93,7 @@ func (h *Handler) RefreshAllModels(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), modelRefreshAllTimeout)
 	defer cancel()
 	if c.Query("stream") != "1" {
-		c.JSON(http.StatusOK, h.runRefreshAllModels(ctx, nil))
+		writeLocalizedJSON(c, http.StatusOK, h.runRefreshAllModels(ctx, nil))
 		return
 	}
 	setupSSE(c)

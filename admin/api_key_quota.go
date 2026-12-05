@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/codex2api/database"
+	"github.com/codex2api/internal/i18n"
 	"github.com/codex2api/security"
 	"github.com/gin-gonic/gin"
 )
@@ -50,7 +51,7 @@ func (h *Handler) ResetAPIKeyQuota(c *gin.Context) {
 
 	h.invalidateResetAPIKeyCaches(ctx, *target)
 	security.SecurityAuditLog("API_KEY_QUOTA_RESET", fmt.Sprintf("id=%d ip=%s", id, c.ClientIP()))
-	c.JSON(http.StatusOK, gin.H{"message": "API Key 累计额度及 5h/7d 用量已重置"})
+	writeMessage(c, http.StatusOK, "API Key 累计额度及 5h/7d 用量已重置")
 }
 
 // ResetAllAPIKeyQuotas renews cumulative and 5h/7d quota periods for all API
@@ -73,7 +74,7 @@ func (h *Handler) ResetAllAPIKeyQuotas(c *gin.Context) {
 	}
 	security.SecurityAuditLog("API_KEY_QUOTA_RESET_ALL", fmt.Sprintf("count=%d ip=%s", len(targets), c.ClientIP()))
 	c.JSON(http.StatusOK, gin.H{
-		"message":     "所有 API Key 累计额度及 5h/7d 用量已重置",
+		"message":     i18n.ForRequest(c.Request, "所有 API Key 累计额度及 5h/7d 用量已重置"),
 		"reset_count": len(targets),
 	})
 }

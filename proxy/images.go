@@ -1159,7 +1159,7 @@ func mediaOnlyModelEndpoints(model string) string {
 func sendImageOnlyModelError(c *gin.Context, model string) {
 	c.JSON(http.StatusServiceUnavailable, gin.H{
 		"error": gin.H{
-			"message": fmt.Sprintf("model %s is only supported on %s", strings.TrimSpace(model), mediaOnlyModelEndpoints(model)),
+			"message": clientMessage(c, fmt.Sprintf("model %s is only supported on %s", strings.TrimSpace(model), mediaOnlyModelEndpoints(model))),
 			"type":    "server_error",
 		},
 	})
@@ -1256,7 +1256,7 @@ func (h *Handler) imagesGenerations(c *gin.Context, native bool) {
 	defer releaseImage()
 	rawBody, err := readRawRequestBody(c)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": "Invalid request: " + err.Error(), "type": "invalid_request_error"}})
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": "Invalid request: " + clientMessage(c, err.Error()), "type": "invalid_request_error"}})
 		return
 	}
 	h.capturePromptRequestIngress(c, rawBody)
@@ -1284,7 +1284,7 @@ func (h *Handler) imagesGenerations(c *gin.Context, native bool) {
 	}
 	logEffectiveModel := usageEffectiveModelForMapping(requestModel, imageModel, !strings.EqualFold(requestModel, imageModel))
 	if err := validateImagesModel(imageModel); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": "Invalid request: " + err.Error(), "type": "invalid_request_error"}})
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": "Invalid request: " + clientMessage(c, err.Error()), "type": "invalid_request_error"}})
 		return
 	}
 
@@ -1363,12 +1363,12 @@ func (h *Handler) imagesEdits(c *gin.Context, native bool) {
 
 func (h *Handler) imagesEditsFromMultipart(c *gin.Context, native bool) {
 	if err := h.captureSignedMultipartIngress(c); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": "Invalid request: " + err.Error(), "type": "invalid_request_error"}})
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": "Invalid request: " + clientMessage(c, err.Error()), "type": "invalid_request_error"}})
 		return
 	}
 	form, err := c.MultipartForm()
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": "Invalid request: " + err.Error(), "type": "invalid_request_error"}})
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": "Invalid request: " + clientMessage(c, err.Error()), "type": "invalid_request_error"}})
 		return
 	}
 	defer func() { _ = form.RemoveAll() }()
@@ -1407,7 +1407,7 @@ func (h *Handler) imagesEditsFromMultipart(c *gin.Context, native bool) {
 	}
 	logEffectiveModel := usageEffectiveModelForMapping(requestModel, imageModel, !strings.EqualFold(requestModel, imageModel))
 	if err := validateImagesModel(imageModel); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": "Invalid request: " + err.Error(), "type": "invalid_request_error"}})
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": "Invalid request: " + clientMessage(c, err.Error()), "type": "invalid_request_error"}})
 		return
 	}
 
@@ -1438,7 +1438,7 @@ func (h *Handler) imagesEditsFromMultipart(c *gin.Context, native bool) {
 	for _, fileHeader := range imageFiles {
 		dataURL, err := multipartFileToDataURL(fileHeader, false)
 		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": "Invalid request: " + err.Error(), "type": "invalid_request_error"}})
+			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": "Invalid request: " + clientMessage(c, err.Error()), "type": "invalid_request_error"}})
 			return
 		}
 		images = append(images, dataURL)
@@ -1448,7 +1448,7 @@ func (h *Handler) imagesEditsFromMultipart(c *gin.Context, native bool) {
 	if maskFiles := form.File["mask"]; len(maskFiles) > 0 && maskFiles[0] != nil {
 		dataURL, err := multipartFileToDataURL(maskFiles[0], false)
 		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": "Invalid request: " + err.Error(), "type": "invalid_request_error"}})
+			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": "Invalid request: " + clientMessage(c, err.Error()), "type": "invalid_request_error"}})
 			return
 		}
 		maskDataURL = dataURL
@@ -1515,7 +1515,7 @@ func buildImagesEditToolFromForm(c *gin.Context, imageModel, maskDataURL string)
 func (h *Handler) imagesEditsFromJSON(c *gin.Context, native bool) {
 	rawBody, err := readRawRequestBody(c)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": "Invalid request: " + err.Error(), "type": "invalid_request_error"}})
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": "Invalid request: " + clientMessage(c, err.Error()), "type": "invalid_request_error"}})
 		return
 	}
 	h.capturePromptRequestIngress(c, rawBody)
@@ -1574,7 +1574,7 @@ func (h *Handler) imagesEditsFromJSON(c *gin.Context, native bool) {
 	}
 	logEffectiveModel := usageEffectiveModelForMapping(requestModel, imageModel, !strings.EqualFold(requestModel, imageModel))
 	if err := validateImagesModel(imageModel); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": "Invalid request: " + err.Error(), "type": "invalid_request_error"}})
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": "Invalid request: " + clientMessage(c, err.Error()), "type": "invalid_request_error"}})
 		return
 	}
 
@@ -1712,7 +1712,7 @@ func (h *Handler) forwardImagesRequest(c *gin.Context, inboundEndpoint, requestM
 		logModel = requestModel
 	}
 	if err := validateResponsesImageGenerationSizes(responsesBody); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": "Invalid request: " + err.Error(), "type": "invalid_request_error"}})
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": "Invalid request: " + clientMessage(c, err.Error()), "type": "invalid_request_error"}})
 		return
 	}
 
@@ -1847,13 +1847,13 @@ func (h *Handler) forwardImagesRequest(c *gin.Context, inboundEndpoint, requestM
 					if stream && writeCommittedResponsesRetryError(c, concurrencySaturatedMessageZH) {
 						return
 					}
-					c.JSON(http.StatusServiceUnavailable, concurrencySaturatedError())
+					c.JSON(http.StatusServiceUnavailable, clientErrorH(c, concurrencySaturatedError()))
 					return
 				}
 				if stream && writeCommittedResponsesRetryError(c, noAvailableAccountMessage("")) {
 					return
 				}
-				c.JSON(http.StatusServiceUnavailable, noAvailableAccountError(""))
+				c.JSON(http.StatusServiceUnavailable, clientErrorH(c, noAvailableAccountError("")))
 				return
 			}
 		}
@@ -1928,7 +1928,7 @@ func (h *Handler) forwardImagesRequest(c *gin.Context, inboundEndpoint, requestM
 			file, err := pipeline.collectResponse(c.Request.Context(), resp.Body)
 			if err != nil {
 				h.store.Release(account)
-				c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"message": "image response spool failed; upstream result may be unknown: " + err.Error()}})
+				c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"message": "image response spool failed; upstream result may be unknown: " + clientMessage(c, err.Error())}})
 				return
 			}
 			defer removePipelineFile(file)
@@ -2116,7 +2116,7 @@ func (h *Handler) forwardImagesRequest(c *gin.Context, inboundEndpoint, requestM
 					return
 				}
 				statusCode, payload := imageErrorResponse(readErr)
-				c.JSON(statusCode, payload)
+				c.JSON(statusCode, clientErrorH(c, payload))
 				return
 			}
 		}
@@ -2196,7 +2196,7 @@ func (h *Handler) forwardImagesRequest(c *gin.Context, inboundEndpoint, requestM
 			} else if !c.Writer.Written() {
 				if claimContinuousRetryTerminal(c, continuousRetryProtocolResponses) {
 					clientStatus, payload := imageErrorResponse(readErr)
-					c.JSON(clientStatus, payload)
+					c.JSON(clientStatus, clientErrorH(c, payload))
 				}
 			}
 			return
@@ -2287,13 +2287,13 @@ func (h *Handler) forwardImagesRequest(c *gin.Context, inboundEndpoint, requestM
 		if stream && writeCommittedResponsesRetryError(c, concurrencySaturatedMessageZH) {
 			return
 		}
-		c.JSON(http.StatusServiceUnavailable, concurrencySaturatedError())
+		c.JSON(http.StatusServiceUnavailable, clientErrorH(c, concurrencySaturatedError()))
 		return
 	}
 	if stream && writeCommittedResponsesRetryError(c, noAvailableAccountMessage("")) {
 		return
 	}
-	c.JSON(http.StatusServiceUnavailable, noAvailableAccountError(""))
+	c.JSON(http.StatusServiceUnavailable, clientErrorH(c, noAvailableAccountError("")))
 }
 
 // buildImageErrorUsageLog builds a usage log entry for a failed image request
@@ -3383,11 +3383,13 @@ func writeImageStreamErrorEvent(c *gin.Context, err error) {
 	frame.WriteString("event: error\n")
 	frame.WriteString("data: ")
 	if localFailure {
-		frame.Write(buildImagesStreamLocalErrorPayload(message))
+		frame.Write(buildImagesStreamLocalErrorPayload(clientMessage(c, message)))
 	} else if imageNoOutputDetails(err) != nil || len(imageResponseFailedPayload(err)) > 0 {
-		frame.Write(imageErrorResponseBody(err))
+		_, payload := imageErrorResponse(err)
+		body, _ := json.Marshal(clientErrorH(c, payload))
+		frame.Write(body)
 	} else {
-		frame.Write(buildImagesStreamErrorPayload(message))
+		frame.Write(buildImagesStreamErrorPayload(clientMessage(c, message)))
 	}
 	frame.WriteString("\n\n")
 	if _, writeErr := c.Writer.Write(frame.Bytes()); writeErr != nil {

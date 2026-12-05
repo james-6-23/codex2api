@@ -11,6 +11,7 @@ import (
 
 	"github.com/codex2api/auth"
 	"github.com/codex2api/database"
+	"github.com/codex2api/internal/i18n"
 	"github.com/codex2api/security"
 	"github.com/gin-gonic/gin"
 )
@@ -195,7 +196,7 @@ func (h *Handler) ImportCodexAgentIdentity(c *gin.Context) {
 
 	security.SecurityAuditLog("CODEX_AGENT_IDENTITY_ADDED", fmt.Sprintf("account_id=%d email=%s ip=%s", id, fields.Email, c.ClientIP()))
 	c.JSON(http.StatusOK, gin.H{
-		"message": "成功导入 Agent Identity 账号",
+		"message": i18n.ForRequest(c.Request, "成功导入 Agent Identity 账号"),
 		"id":      id,
 		"email":   fields.Email,
 	})
@@ -442,7 +443,7 @@ func (h *Handler) BatchImportCodexAgentIdentity(c *gin.Context) {
 	}
 
 	security.SecurityAuditLog("CODEX_AGENT_IDENTITY_FILE_IMPORTED", fmt.Sprintf("total=%d imported=%d ip=%s", len(req.Files), imported, c.ClientIP()))
-	c.JSON(http.StatusOK, gin.H{
+	writeLocalizedJSON(c, http.StatusOK, gin.H{
 		"total":    len(req.Files),
 		"imported": imported,
 		"failed":   len(req.Files) - imported,

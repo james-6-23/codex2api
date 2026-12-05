@@ -227,7 +227,7 @@ func (h *Handler) ImportClaudeSetupTokens(c *gin.Context) {
 		writeError(c, status, items[0].Error)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{
+	writeLocalizedJSON(c, http.StatusOK, gin.H{
 		"total": len(tokens), "imported": imported, "failed": len(tokens) - imported, "items": items,
 	})
 }
