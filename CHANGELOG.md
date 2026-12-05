@@ -1,5 +1,16 @@
 # Changelog
 
+## v3.2.7 - 2026-12-05
+
+### Features
+
+- **Control Chat Completions access globally or per API key (#807, requested by @YXCQU).** Both `/v1/chat/completions` and its unprefixed alias honor the same policy. Each key inherits the global setting by default, and administrators can explicitly allow or block Chat Completions for individual keys. Blocked requests receive HTTP 403 with a pointer to `/v1/responses`. Chat Completions stays enabled on upgrade.
+- **Codex clients can request fewer fields in Responses stream events (#948, requested by @mice33).** The gateway forwards `X-Codex-Exclude-Stream-Fields` over HTTP and WebSocket. Pooled WebSocket connections are reused only when both this header and `X-Codex-Exclude` match, so one client's field preferences cannot carry over to another.
+- **Edit account settings from the details drawer across all six channels.** Quick configuration and account details can appear side by side on wide screens. The drawer tracks unsaved changes and lets administrators save or discard them before leaving. The account editors also group channel-specific settings into sections.
+- **Preview intelligence-check answers while editing a question.** Administrators can search the question bank, filter for enabled questions and try sample output against the selected matching rule before saving.
+- **Find client setup instructions and API examples in the built-in docs.** Setup commands are grouped under macOS/Linux and Windows tabs. The table of contents tracks the current section, and each endpoint groups its parameters and examples together.
+- **Select Japanese or Traditional Chinese in the dashboard.** Both language packs load on demand. Channel monitoring and intelligence checks now use translations throughout, and the language selector remembers the user's choice across visits.
+
 ## v3.2.6 - 2026-12-03
 
 ### Features
