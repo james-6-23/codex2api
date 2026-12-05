@@ -302,7 +302,7 @@ Codex2API separates infrastructure configuration (`.env` / environment variables
 | `CACHE_DRIVER` | `redis` | `redis` or `memory` |
 | `REDIS_ADDR` / `USERNAME` / `PASSWORD` / `DB` / `TLS` | — | Redis connection (`rediss://...` recommended for managed TLS Redis such as Aiven/Upstash) |
 | `TZ` | `UTC` | Container/runtime timezone (e.g. `Asia/Shanghai`) |
-| `CODEX_LANG` | `zh` | Language for server logs and API error/status messages: `zh`, `zh-TW`, `en` or `ja`. The admin UI asks for its own UI language per request (`X-Codex-Lang`); other clients can send `Accept-Language`. Untranslated messages fall back to Chinese (`ja` falls back to English first) |
+| `CODEX_LANG` | `zh` | Language for server logs and API error/status messages: `zh`, `zh-TW`, `en` or `ja`. The admin UI asks for its own UI language per request (`X-Codex-Lang`); downstream API clients opt in with `X-Codex-Lang` (`Accept-Language` is ignored for API responses). Untranslated messages fall back to Chinese (`ja` falls back to English first) |
 
 ### Authentication Priority
 

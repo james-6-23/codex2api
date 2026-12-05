@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/codex2api/internal/i18n"
 	"io"
 	"math"
 	"net"
@@ -18,6 +17,7 @@ import (
 	"time"
 
 	"github.com/codex2api/database"
+	"github.com/codex2api/internal/i18n"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/tidwall/gjson"
@@ -950,7 +950,7 @@ func (h *Handler) GetProxyRiskScoringJob(c *gin.Context) {
 		return
 	}
 	after, _ := strconv.Atoi(strings.TrimSpace(c.Query("after")))
-	c.JSON(http.StatusOK, job.snapshotAfter(after))
+	writeLocalizedJSON(c, http.StatusOK, job.snapshotAfter(after))
 }
 
 func (h *Handler) CancelProxyRiskScoringJob(c *gin.Context) {

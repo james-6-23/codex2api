@@ -376,7 +376,7 @@ func (h *Handler) AddOpenCodeAccount(c *gin.Context) {
 		writeError(c, status, err.Error())
 		return
 	}
-	c.JSON(http.StatusOK, res)
+	writeLocalizedJSON(c, http.StatusOK, res)
 }
 
 // FetchOpenCodeAccountModels previews the upstream catalog without changing the account.

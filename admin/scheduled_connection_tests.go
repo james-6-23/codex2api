@@ -18,6 +18,7 @@ import (
 
 	"github.com/codex2api/auth"
 	"github.com/codex2api/database"
+	"github.com/codex2api/internal/i18n"
 	"github.com/gin-gonic/gin"
 )
 
@@ -354,6 +355,9 @@ func (h *Handler) runScheduledConnectionTestSlot(parent context.Context, id int6
 		result.Error = "创建测试请求失败"
 		return
 	}
+	// In-process call: events are persisted, so keep them in the source
+	// language and translate only when a client reads them back.
+	request.Header.Set(i18n.RequestHeader, i18n.Source)
 	// Reuse exactly one connection-test execution; consume SSE events in process.
 	// No loop, HTTP self-call, pool selector, or quality-job retry is involved.
 	router.ServeHTTP(&qualityJobWriter{header: make(http.Header), emit: func(event testEvent) {

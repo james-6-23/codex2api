@@ -4,7 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"github.com/codex2api/internal/i18n"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -17,6 +17,7 @@ import (
 
 	"github.com/codex2api/auth"
 	"github.com/codex2api/database"
+	"github.com/codex2api/internal/i18n"
 	"github.com/codex2api/internal/imagestore"
 	"github.com/codex2api/proxy"
 	"github.com/codex2api/security"
@@ -341,7 +342,7 @@ func (h *Handler) PostBootstrap(c *gin.Context) {
 	if peer := c.RemoteIP(); !bootstrapAllowClientIP(peer) {
 		security.SecurityAuditLog("BOOTSTRAP_REJECTED_IP", auditIP)
 		c.JSON(http.StatusForbidden, gin.H{
-			"error": i18n.ForRequest(c.Request, "当前来源 IP ("+peer+") 不允许执行页面初始化。可任选其一：1) 在 .env 中设置 ADMIN_SECRET 后重建容器，跳过页面初始化直接登录；2) 设置 BOOTSTRAP_ALLOWED_CIDR 环境变量放行该来源网段（如 BOOTSTRAP_ALLOWED_CIDR=203.0.113.0/24）。该判断只看与服务直连的 TCP 对端，不读取 X-Forwarded-For；经反向代理访问时请放行反代所在网段。"),
+			"error": i18n.ForRequest(c.Request, fmt.Sprintf("当前来源 IP (%s) 不允许执行页面初始化。可任选其一：1) 在 .env 中设置 ADMIN_SECRET 后重建容器，跳过页面初始化直接登录；2) 设置 BOOTSTRAP_ALLOWED_CIDR 环境变量放行该来源网段（如 BOOTSTRAP_ALLOWED_CIDR=203.0.113.0/24）。该判断只看与服务直连的 TCP 对端，不读取 X-Forwarded-For；经反向代理访问时请放行反代所在网段。", peer)),
 			"code":  "bootstrap_ip_forbidden",
 		})
 		return

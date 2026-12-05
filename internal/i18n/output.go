@@ -84,6 +84,31 @@ func ForRequest(r *http.Request, text string) string {
 	return Translate(FromRequest(r), text)
 }
 
+// FromAPIRequest picks the language for gateway (downstream API) responses:
+// X-Codex-Lang, then the server default. Accept-Language is deliberately
+// ignored here — SDKs and GUI clients send it implicitly, and switching the
+// language of API error text under an operator's feet (who may match on it)
+// must be an explicit opt-in.
+func FromAPIRequest(r *http.Request) string {
+	if r != nil {
+		if v := r.Header.Get(RequestHeader); v != "" {
+			if lang, ok := match(v); ok {
+				return lang
+			}
+		}
+	}
+	return Default()
+}
+
+// ForAPIRequest translates gateway output for the language chosen by
+// FromAPIRequest.
+func ForAPIRequest(r *http.Request, text string) string {
+	if !hasCJK(text) {
+		return text
+	}
+	return Translate(FromAPIRequest(r), text)
+}
+
 func parseAcceptLanguage(header string) (string, bool) {
 	if header == "" {
 		return "", false

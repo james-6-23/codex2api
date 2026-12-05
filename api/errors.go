@@ -4,9 +4,9 @@ package api
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/codex2api/internal/i18n"
 	"net/http"
 
+	"github.com/codex2api/internal/i18n"
 	"github.com/gin-gonic/gin"
 )
 
@@ -160,7 +160,7 @@ func SendErrorWithStatus(c *gin.Context, err *APIError, status int) {
 // localizedAPIError returns a copy whose message is in the requested language.
 func localizedAPIError(c *gin.Context, err *APIError) APIError {
 	out := *err
-	out.Message = i18n.ForRequest(c.Request, out.Message)
+	out.Message = i18n.ForAPIRequest(c.Request, out.Message)
 	return out
 }
 

@@ -26,6 +26,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Supported languages. Source is the language the codebase is written in.
@@ -218,24 +219,46 @@ func buildCatalog(entries map[string]string) *catalog {
 		srcSegs, nSrc := parseFormat(src)
 		if nSrc == 0 {
 			c.exact[unescapePercent(src)] = unescapePercent(dst)
+			// "保存失败: " style keys are prefixes the code concatenates a
+			// detail onto (prefix + err.Error()); treat them as "prefix%s".
+			if isPrefixKey(src) {
+				c.addPattern(escapePercent(unescapePercent(src))+"%s", escapePercent(unescapePercent(dst))+"%s")
+			}
 			continue
 		}
 		c.exact[src] = dst
-		p := compilePattern(srcSegs, nSrc, dst)
-		if p == nil {
-			continue
-		}
-		c.patterns = append(c.patterns, p)
-		runes := []rune(p.anchor)
-		if len(runes) >= 2 {
-			k := string(runes[:2])
-			c.byBigram[k] = append(c.byBigram[k], p)
-		} else {
-			c.slow = append(c.slow, p)
-		}
+		c.addCompiled(compilePattern(srcSegs, nSrc, dst))
 	}
 	return c
 }
+
+func (c *catalog) addPattern(src, dst string) {
+	segs, n := parseFormat(src)
+	c.addCompiled(compilePattern(segs, n, dst))
+}
+
+func (c *catalog) addCompiled(p *pattern) {
+	if p == nil {
+		return
+	}
+	c.patterns = append(c.patterns, p)
+	runes := []rune(p.anchor)
+	if len(runes) >= 2 {
+		k := string(runes[:2])
+		c.byBigram[k] = append(c.byBigram[k], p)
+	} else {
+		c.slow = append(c.slow, p)
+	}
+}
+
+// isPrefixKey reports whether a verb-less key ends in a colon, i.e. is a
+// message prefix that callers complete by appending a detail.
+func isPrefixKey(src string) bool {
+	trimmed := strings.TrimRight(src, " ")
+	return hasCJK(src) && (strings.HasSuffix(trimmed, ":") || strings.HasSuffix(trimmed, "："))
+}
+
+func escapePercent(s string) string { return strings.ReplaceAll(s, "%", "%%") }
 
 // verbRe matches a fmt verb, including explicit argument indexes, flags,
 // width and precision. %% is handled separately.
@@ -378,7 +401,7 @@ func (c *catalog) translate(text string, depth int) string {
 		try(p)
 	}
 	if best == nil {
-		return text
+		return c.translateClauses(text, depth)
 	}
 	var out strings.Builder
 	for _, s := range best.target {
@@ -393,4 +416,64 @@ func (c *catalog) translate(text string, depth int) string {
 		out.WriteString(arg)
 	}
 	return out.String()
+}
+
+// clauseSeparators are the full-width separators the codebase uses to append
+// clauses to a message ("成功添加 1 个账号，1 个重复跳过，但分组绑定失败: x").
+var clauseSeparators = map[rune]string{'，': ", ", '；': "; "}
+
+// translateClauses is the fallback for composed messages that match no
+// catalog entry as a whole: it splits text before each full-width separator
+// and translates every clause on its own. A clause is tried with its leading
+// separator first (catalog keys such as "，%d 个失败" carry it), then without.
+// Untranslatable clauses keep their original text and separator.
+func (c *catalog) translateClauses(text string, depth int) string {
+	if depth > maxArgDepth {
+		return text
+	}
+	var clauses []string
+	start := 0
+	for i, r := range text {
+		if _, ok := clauseSeparators[r]; ok && i > start {
+			clauses = append(clauses, text[start:i])
+			start = i
+		}
+	}
+	if len(clauses) == 0 {
+		return text
+	}
+	clauses = append(clauses, text[start:])
+	changed := false
+	var out strings.Builder
+	for i, clause := range clauses {
+		translated := c.translateClause(clause, i > 0, depth+1)
+		if translated != clause {
+			changed = true
+		}
+		out.WriteString(translated)
+	}
+	if !changed {
+		return text
+	}
+	return out.String()
+}
+
+func (c *catalog) translateClause(clause string, leadingSep bool, depth int) string {
+	if !hasCJK(clause) {
+		return clause
+	}
+	// A single clause contains no further separator past its first rune, so
+	// translate cannot re-enter translateClauses for it; depth still bounds it.
+	if out := c.translate(clause, depth); out != clause {
+		return out
+	}
+	if !leadingSep {
+		return clause
+	}
+	sep, size := utf8.DecodeRuneInString(clause)
+	rest := strings.TrimLeft(clause[size:], " ")
+	if out := c.translate(rest, depth); out != rest {
+		return clauseSeparators[sep] + out
+	}
+	return clause
 }

@@ -9728,7 +9728,7 @@ func (h *Handler) sendFinalUpstreamError(c *gin.Context, statusCode int, body []
 
 		message := "账号池额度已耗尽，请稍后重试"
 		if details.message != "" {
-			message = fmt.Sprintf("%s：%s", message, details.message)
+			message = fmt.Sprintf("账号池额度已耗尽，请稍后重试：%s", details.message)
 		}
 
 		errInfo := gin.H{

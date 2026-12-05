@@ -2,14 +2,17 @@ package proxy
 
 import (
 	"net/http"
+	"unicode/utf8"
 
 	"github.com/codex2api/api"
 	"github.com/codex2api/internal/i18n"
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 )
 
 // clientMessage translates a human-readable message into the language the
-// downstream client asked for (X-Codex-Lang / Accept-Language / CODEX_LANG).
+// downstream client asked for (X-Codex-Lang, else CODEX_LANG).
 // Use it only at the point a message is serialized to the client; internal
 // comparisons, logs and upstream payloads must keep the source text.
 func clientMessage(c *gin.Context, msg string) string {
@@ -17,7 +20,7 @@ func clientMessage(c *gin.Context, msg string) string {
 	if c != nil {
 		r = c.Request
 	}
-	return i18n.ForRequest(r, msg)
+	return i18n.ForAPIRequest(r, msg)
 }
 
 // ToGinHFor is ToGinH with the message localized for the request in c. The
@@ -63,4 +66,25 @@ func clientErrorH(c *gin.Context, h gin.H) gin.H {
 		}
 	}
 	return h
+}
+
+// localizeGatewayErrorBody localizes error.message in a remembered
+// {"error":{"message":...}} body. Gateway-generated bodies carry Chinese
+// source text; upstream provider bodies are English and pass through
+// unchanged because clientMessage only touches CJK text. Any other field and
+// the stored body itself are left untouched.
+func localizeGatewayErrorBody(c *gin.Context, body []byte) []byte {
+	msg := gjson.GetBytes(body, "error.message")
+	if msg.Type != gjson.String || !utf8.ValidString(msg.Str) {
+		return body
+	}
+	localized := clientMessage(c, msg.Str)
+	if localized == msg.Str {
+		return body
+	}
+	out, err := sjson.SetBytes(append([]byte(nil), body...), "error.message", localized)
+	if err != nil {
+		return body
+	}
+	return out
 }

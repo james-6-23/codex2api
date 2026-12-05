@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/codex2api/database"
+	"github.com/codex2api/internal/i18n"
 	"github.com/gin-gonic/gin"
 )
 
@@ -148,7 +149,7 @@ func (h *Handler) ListQualityTests(c *gin.Context) {
 		writeError(c, http.StatusInternalServerError, "读取检测记录失败")
 		return
 	}
-	c.JSON(http.StatusOK, jobs)
+	writeLocalizedJSON(c, http.StatusOK, jobs)
 }
 
 func (h *Handler) GetQualityTest(c *gin.Context) {
@@ -166,7 +167,7 @@ func (h *Handler) GetQualityTest(c *gin.Context) {
 		writeError(c, http.StatusInternalServerError, "读取检测记录失败")
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"job": job})
+	writeLocalizedJSON(c, http.StatusOK, gin.H{"job": job})
 }
 
 func (h *Handler) CancelQualityTest(c *gin.Context) {
@@ -349,6 +350,9 @@ func (h *Handler) runQualityTestJob(parent context.Context, job database.Quality
 			mu.Unlock()
 			return
 		}
+		// In-process call: events are persisted, so keep them in the source
+		// language and translate only when a client reads them back.
+		request.Header.Set(i18n.RequestHeader, i18n.Source)
 		router.ServeHTTP(&qualityJobWriter{header: make(http.Header), emit: emit}, request)
 		if !h.retryQualityTestAttempt(ctx, &mu, &job, &interrupted, &dirty, complete) {
 			return

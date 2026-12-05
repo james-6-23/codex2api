@@ -147,3 +147,70 @@ func TestJapaneseFallsBackToEnglish(t *testing.T) {
 		break
 	}
 }
+
+func TestTranslatePrefixKeyAppendsDetail(t *testing.T) {
+	withCatalog(t, LangEN, map[string]string{
+		"保存失败: ":   "Failed to save: ",
+		"部分分组未找到：": "Some groups not found:",
+		"账号不存在":    "account not found",
+	})
+	cases := map[string]string{
+		"保存失败: disk full": "Failed to save: disk full",
+		"保存失败: 账号不存在":     "Failed to save: account not found",
+		"保存失败: ":          "Failed to save: ",
+		"部分分组未找到：a, b":    "Some groups not found:a, b",
+	}
+	for in, want := range cases {
+		if got := Translate(LangEN, in); got != want {
+			t.Errorf("Translate(en, %q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestTranslateComposedClauses(t *testing.T) {
+	withCatalog(t, LangEN, map[string]string{
+		"成功添加 %d 个账号":  "successfully added %d accounts",
+		"，%d 个重复跳过":    ", %d duplicates skipped",
+		"，%d 个失败":      ", %d failed",
+		"，但分组绑定失败: ":   ", but group binding failed: ",
+		"成功添加 Grok 账号": "Grok account added successfully",
+		"分组不存在":        "group not found",
+	})
+	cases := map[string]string{
+		"成功添加 1 个账号，1 个重复跳过":                  "successfully added 1 accounts, 1 duplicates skipped",
+		"成功添加 2 个账号，1 个重复跳过，3 个失败":            "successfully added 2 accounts, 1 duplicates skipped, 3 failed",
+		"成功添加 Grok 账号，但分组绑定失败: database down": "Grok account added successfully, but group binding failed: database down",
+		"成功添加 Grok 账号，但分组绑定失败: 分组不存在":         "Grok account added successfully, but group binding failed: group not found",
+		"成功添加 1 个账号，未知子句":                     "successfully added 1 accounts，未知子句",
+		"完全未知，也不认识":                           "完全未知，也不认识",
+	}
+	for in, want := range cases {
+		if got := Translate(LangEN, in); got != want {
+			t.Errorf("Translate(en, %q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestFromAPIRequestIgnoresAcceptLanguage(t *testing.T) {
+	prev := Default()
+	SetDefault(LangZH)
+	t.Cleanup(func() { SetDefault(prev) })
+
+	r := httptest.NewRequest("POST", "/v1/responses", nil)
+	r.Header.Set("Accept-Language", "en-US,en;q=0.9")
+	if got := FromAPIRequest(r); got != LangZH {
+		t.Errorf("Accept-Language must not switch API language, got %q", got)
+	}
+	r.Header.Set(RequestHeader, "en")
+	if got := FromAPIRequest(r); got != LangEN {
+		t.Errorf("explicit X-Codex-Lang: %q", got)
+	}
+	r.Header.Set(RequestHeader, "klingon")
+	if got := FromAPIRequest(r); got != LangZH {
+		t.Errorf("invalid header falls back to default: %q", got)
+	}
+	SetDefault(LangEN)
+	if got := FromAPIRequest(httptest.NewRequest("GET", "/", nil)); got != LangEN {
+		t.Errorf("CODEX_LANG default: %q", got)
+	}
+}

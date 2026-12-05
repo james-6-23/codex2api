@@ -319,7 +319,7 @@ Codex2API 将**物理基础设施配置**（`.env` / 环境变量）与**运行�
 | `CACHE_DRIVER` | `redis` | 缓存驱动：`redis` 或 `memory` |
 | `REDIS_ADDR` / `USERNAME` / `PASSWORD` / `DB` / `TLS` | — | Redis 连接配置（Aiven / Upstash 等云 Redis 推荐直接使用 `rediss://...`） |
 | `TZ` | `UTC` | 运行时区（如 `Asia/Shanghai`） |
-| `CODEX_LANG` | `zh` | 服务端日志与 API 错误/提示信息的语言：`zh`、`zh-TW`、`en`、`ja`。管理后台按界面语言通过 `X-Codex-Lang` 请求头逐请求选择；其他客户端可发送 `Accept-Language`。未收录的文案回退为中文（`ja` 先回退英文） |
+| `CODEX_LANG` | `zh` | 服务端日志与 API 错误/提示信息的语言：`zh`、`zh-TW`、`en`、`ja`。管理后台按界面语言通过 `X-Codex-Lang` 请求头逐请求选择；下游 API 客户端需显式发送 `X-Codex-Lang`（API 响应不跟随 `Accept-Language`）。未收录的文案回退为中文（`ja` 先回退英文） |
 
 ### 鉴权优先级与默认安全策略
 

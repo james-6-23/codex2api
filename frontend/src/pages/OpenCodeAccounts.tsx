@@ -528,8 +528,11 @@ function OpenCodeModelPicker({
   disabled: boolean;
 }) {
   const { t } = useTranslation();
+  // Only connection inputs may recreate the request source: a language switch
+  // gives `t` a new identity and must not discard an already-fetched catalog.
+  // The translated error text is irrelevant here, so pass an identity `t`.
   const source = useMemo((): OpenCodeModelPreviewRequest | null => {
-    const { headers, error } = parseHeadersText(headersText, t);
+    const { headers, error } = parseHeadersText(headersText, ((key: string) => key) as unknown as TFunction);
     if (error) return null;
     if (apiKey.trim()) {
       return { api_key: apiKey.trim(), mode, base_url: baseURL.trim(), proxy_url: proxyURL.trim(), custom_headers: headers };
@@ -541,7 +544,7 @@ function OpenCodeModelPicker({
       Object.keys(headers).length === Object.keys(savedHeaders).length &&
       Object.entries(headers).every(([name, val]) => savedHeaders[name] === val);
     return matchesSaved ? { account_id: account.id } : null;
-  }, [account, mode, apiKey, baseURL, proxyURL, headersText, t]);
+  }, [account, mode, apiKey, baseURL, proxyURL, headersText]);
   const [models, setModels] = useState<string[] | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);

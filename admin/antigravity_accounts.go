@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/codex2api/internal/i18n"
 	"log"
 	"net/http"
 	"regexp"
@@ -21,6 +20,7 @@ import (
 
 	"github.com/codex2api/auth"
 	"github.com/codex2api/database"
+	"github.com/codex2api/internal/i18n"
 	"github.com/codex2api/proxy"
 	"github.com/codex2api/security"
 	"github.com/gin-gonic/gin"
@@ -1592,7 +1592,8 @@ func (h *Handler) BatchImportAntigravityAccounts(c *gin.Context) {
 			response["proxy_warning"] = warning
 		}
 	}
-	c.JSON(http.StatusOK, response)
+	// items[].error / items[].warning carry per-account source text.
+	writeLocalizedJSON(c, http.StatusOK, response)
 }
 
 func antigravityImportTimeout(accounts int) time.Duration {

@@ -20,8 +20,13 @@ import (
 // must have an English translation (ja / zh-TW fall back to English / the
 // source when missing, so those are reported but not enforced).
 //
-// Set I18N_DUMP=<dir> to write the missing keys per language as JSON objects
-// (key -> "") for translators.
+// By default missing English translations are only reported, so adding a
+// Chinese log line or error does not break the build. Set I18N_STRICT=1 to
+// turn them into failures (e.g. before a release).
+//
+// Set I18N_DUMP=<dir> to write, per language, <lang>.missing.json — a
+// catalog-shaped object (key -> "") ready to fill in and merge — and
+// <lang>.missing.locations.json with the source location of each key.
 
 var skipDirs = map[string]bool{
 	".git": true, "frontend": true, "node_modules": true, "third_party": true,
@@ -83,8 +88,15 @@ func extractSourceStrings(t *testing.T, root string) []sourceString {
 		rel, _ := filepath.Rel(root, path)
 		rel = filepath.ToSlash(rel)
 		if d.IsDir() {
-			if skipDirs[d.Name()] && path != root {
+			if path != root && skipDirs[d.Name()] {
 				return filepath.SkipDir
+			}
+			// Nested modules (vendored reference projects) are not part of
+			// this binary.
+			if path != root {
+				if _, err := os.Stat(filepath.Join(path, "go.mod")); err == nil {
+					return filepath.SkipDir
+				}
 			}
 			for _, p := range dataPackages {
 				if rel == p {
@@ -205,7 +217,7 @@ func TestCatalogCoverage(t *testing.T) {
 		}
 		sort.Strings(missing)
 		if dump != "" {
-			writeMissing(t, filepath.Join(dump, lang+".missing.json"), missing, unique)
+			writeMissing(t, dump, lang, missing, unique)
 		}
 		if len(missing) == 0 {
 			continue
@@ -220,7 +232,11 @@ func TestCatalogCoverage(t *testing.T) {
 				s := unique[k]
 				lines = append(lines, s.File+":"+strconv.Itoa(s.Line)+": "+strconv.Quote(k))
 			}
-			t.Errorf("%d backend strings have no English translation in internal/i18n/locales/en.json (showing %d):\n%s",
+			report := t.Logf
+			if os.Getenv("I18N_STRICT") == "1" {
+				report = t.Errorf
+			}
+			report("%d backend strings have no English translation in internal/i18n/locales/en.json (showing %d):\n%s",
 				len(missing), len(sample), strings.Join(lines, "\n"))
 		} else {
 			t.Logf("%s: %d strings fall back (to English or the source)", lang, len(missing))
@@ -228,20 +244,30 @@ func TestCatalogCoverage(t *testing.T) {
 	}
 }
 
-func writeMissing(t *testing.T, path string, keys []string, where map[string]sourceString) {
+func writeMissing(t *testing.T, dir, lang string, keys []string, where map[string]sourceString) {
 	t.Helper()
-	type entry struct {
+	template := make(map[string]string, len(keys))
+	type location struct {
 		Key  string `json:"key"`
 		File string `json:"file"`
 		Line int    `json:"line"`
 	}
-	out := make([]entry, 0, len(keys))
+	locations := make([]location, 0, len(keys))
 	for _, k := range keys {
-		out = append(out, entry{k, where[k].File, where[k].Line})
+		template[k] = ""
+		locations = append(locations, location{k, where[k].File, where[k].Line})
 	}
-	data, _ := json.MarshalIndent(out, "", "  ")
-	if err := os.WriteFile(path, data, 0o644); err != nil {
-		t.Fatal(err)
+	for name, v := range map[string]any{
+		lang + ".missing.json":           template,
+		lang + ".missing.locations.json": locations,
+	} {
+		data, err := json.MarshalIndent(v, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

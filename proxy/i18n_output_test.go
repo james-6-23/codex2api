@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/codex2api/internal/i18n"
@@ -53,5 +54,60 @@ func TestErrorToGinResponseLocalizesOnlyKnownMessages(t *testing.T) {
 	}
 	if shared.Message != unknown {
 		t.Fatalf("shared error mutated: %q", shared.Message)
+	}
+}
+
+func TestErrorToGinResponseIgnoresAcceptLanguage(t *testing.T) {
+	const msg = "请求体过大"
+	if !i18n.Has(i18n.LangEN, msg) {
+		t.Skipf("%q not in catalog", msg)
+	}
+	gin.SetMode(gin.TestMode)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	c.Request.Header.Set("Accept-Language", "en-US,en;q=0.9")
+	ErrorToGinResponse(c, ErrBadRequest(msg))
+	if !strings.Contains(rec.Body.String(), msg) {
+		t.Fatalf("Accept-Language must not localize gateway errors, got %s", rec.Body.String())
+	}
+}
+
+func TestLocalizeGatewayErrorBody(t *testing.T) {
+	const msg = "请求体过大"
+	if !i18n.Has(i18n.LangEN, msg) {
+		t.Skipf("%q not in catalog", msg)
+	}
+	gin.SetMode(gin.TestMode)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	c.Request.Header.Set(i18n.RequestHeader, "en")
+
+	stored := []byte(`{"error":{"message":"请求体过大","type":"upstream_error","code":"upstream_502"}}`)
+	original := string(stored)
+	out := localizeGatewayErrorBody(c, stored)
+	if string(stored) != original {
+		t.Fatalf("stored body mutated: %s", stored)
+	}
+	var body struct {
+		Error struct {
+			Message string `json:"message"`
+			Code    string `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(out, &body); err != nil {
+		t.Fatalf("decode %s: %v", out, err)
+	}
+	if body.Error.Message != i18n.Translate(i18n.LangEN, msg) || body.Error.Code != "upstream_502" {
+		t.Fatalf("got %+v", body.Error)
+	}
+
+	upstream := []byte(`{"error":{"message":"Rate limit reached","type":"rate_limit"}}`)
+	if got := localizeGatewayErrorBody(c, upstream); string(got) != string(upstream) {
+		t.Fatalf("provider body must pass through, got %s", got)
+	}
+	c.Request.Header.Del(i18n.RequestHeader)
+	if got := localizeGatewayErrorBody(c, stored); string(got) != original && i18n.Default() == i18n.Source {
+		t.Fatalf("source-language request must pass through, got %s", got)
 	}
 }

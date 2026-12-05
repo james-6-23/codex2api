@@ -446,7 +446,7 @@ func writeContinuousRetryLastFailure(c *gin.Context, protocol continuousRetryHTT
 		if contentType == "" {
 			contentType = "application/json"
 		}
-		c.Data(status, contentType, failure.body)
+		c.Data(status, contentType, localizeGatewayErrorBody(c, failure.body))
 		return
 	}
 	c.JSON(status, gin.H{"error": gin.H{"message": message, "type": ErrorTypeUpstreamError, "code": code}})

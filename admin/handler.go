@@ -12,7 +12,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/codex2api/internal/i18n"
 	"io"
 	"log"
 	"math"
@@ -32,6 +31,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/codex2api/internal/i18n"
 	"golang.org/x/net/idna"
 
 	"github.com/codex2api/auth"
