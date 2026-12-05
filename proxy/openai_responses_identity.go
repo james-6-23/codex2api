@@ -2,12 +2,16 @@ package proxy
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/codex2api/auth"
 	"github.com/tidwall/gjson"
@@ -124,13 +128,32 @@ func preserveOpenAIResponsesAPIMetadata(identityMode string, original, prepared 
 	return prepared
 }
 
+// This key belongs only to the process-local connection pool. It is generated
+// once, never persisted or configured, and must not fall back to a predictable
+// value when the operating system cannot supply entropy.
+var openAIResponsesWSIdentityKey = sync.OnceValue(func() [sha256.Size]byte {
+	return newOpenAIResponsesWSIdentityKey(rand.Reader)
+})
+
+func newOpenAIResponsesWSIdentityKey(random io.Reader) [sha256.Size]byte {
+	var key [sha256.Size]byte
+	if _, err := io.ReadFull(random, key[:]); err != nil {
+		panic(fmt.Errorf("create OpenAI Responses WebSocket scope key: %w", err))
+	}
+	return key
+}
+
 // Handshake identity is immutable for a live socket. Keep API callers with
 // different identities or routing controls in different connection scopes.
-// Only a digest is retained in the pool key, never cleartext header values.
+// A process-keyed MAC prevents low-entropy identifiers being guessed from a
+// cache key. This is ephemeral cache partitioning, not password verification;
+// credentials are excluded by the forwarding allowlist.
 func openAIResponsesWSAPIIdentityScope(headers http.Header) string {
 	identity := make(http.Header)
 	copyOpenAIResponsesHeaders(identity, headers, openAIResponsesAPIForwardHeader)
 	encoded, _ := json.Marshal(identity) // map[string][]string cannot fail
-	digest := sha256.Sum256(encoded)
-	return fmt.Sprintf("%x", digest[:])
+	key := openAIResponsesWSIdentityKey()
+	mac := hmac.New(sha256.New, key[:])
+	_, _ = mac.Write(encoded) // hash.Hash.Write cannot fail
+	return fmt.Sprintf("%x", mac.Sum(nil))
 }

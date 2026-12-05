@@ -623,3 +623,70 @@ func TestOpenAIResponsesAPIIdentitySnapshotCoversMetadataAndAccountSwitch(t *tes
 		t.Fatalf("another account inherited API snapshot: headers=%v body=%s", got.headers, got.body)
 	}
 }
+
+func TestOpenAIResponsesAPIIdentityScopeStableAndPrivate(t *testing.T) {
+	headers := http.Header{
+		"User-Agent": {"caller/1.0"}, "X-Client-Request-Id": {"request-123"},
+		"X-Codex-Beta-Features": {"first", "second"},
+	}
+	before := headers.Clone()
+	scope := openAIResponsesWSAPIIdentityScope(headers)
+	if len(scope) != 64 || strings.Contains(scope, "request-123") {
+		t.Fatalf("scope must contain only a fixed-size MAC")
+	}
+
+	// A shared process key is required for concurrent calls to find the same
+	// live socket. Generating a new key per request would break this property.
+	const workers = 32
+	scopes := make(chan string, workers)
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			scopes <- openAIResponsesWSAPIIdentityScope(headers.Clone())
+		}()
+	}
+	wg.Wait()
+	close(scopes)
+	for got := range scopes {
+		if got != scope {
+			t.Fatal("same identity did not retain a stable process scope")
+		}
+	}
+	if !reflect.DeepEqual(headers, before) {
+		t.Fatal("scope computation changed caller headers")
+	}
+
+	// Credentials and cookies must not become inputs even though they share
+	// the http.Header container with allowed identity fields.
+	withCredentials := headers.Clone()
+	withCredentials.Set("Authorization", "Bearer excluded-test-credential")
+	withCredentials.Set("Cookie", "session=excluded-test-cookie")
+	if got := openAIResponsesWSAPIIdentityScope(withCredentials); got != scope {
+		t.Fatal("downstream credentials entered the scope MAC")
+	}
+	changed := headers.Clone()
+	changed.Set("X-Client-Request-Id", "request-456")
+	if got := openAIResponsesWSAPIIdentityScope(changed); got == scope {
+		t.Fatal("different caller identities shared a scope")
+	}
+	changed = headers.Clone()
+	changed["X-Codex-Beta-Features"] = []string{"second", "first"}
+	if got := openAIResponsesWSAPIIdentityScope(changed); got == scope {
+		t.Fatal("distinct repeated header values shared a scope")
+	}
+}
+
+func TestOpenAIResponsesAPIIdentityKeyRequiresFullEntropy(t *testing.T) {
+	for _, size := range []int{0, 1, 31} {
+		t.Run(fmt.Sprintf("available=%d", size), func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Fatal("insufficient entropy returned a key instead of failing closed")
+				}
+			}()
+			_ = newOpenAIResponsesWSIdentityKey(bytes.NewReader(make([]byte, size)))
+		})
+	}
+}
