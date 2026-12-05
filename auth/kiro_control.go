@@ -127,6 +127,7 @@ func kiroManagementGET(ctx context.Context, cred KiroCredential, bearer, proxyUR
 
 // KiroUsageSnapshot 是账号额度快照，存入 credentials.kiro_usage 供账号页展示与冷却截止判断。
 type KiroUsageSnapshot struct {
+	Email             string    `json:"email,omitempty"`
 	SubscriptionTitle string    `json:"subscription_title,omitempty"`
 	SubscriptionType  string    `json:"subscription_type,omitempty"`
 	Used              float64   `json:"used"`
@@ -149,7 +150,11 @@ func (u *KiroUsageSnapshot) Exhausted() bool {
 }
 
 type kiroUsageResponse struct {
-	NextDateReset    *float64 `json:"nextDateReset"`
+	NextDateReset *float64 `json:"nextDateReset"`
+	UserInfo      struct {
+		Email  string `json:"email"`
+		UserID string `json:"userId"`
+	} `json:"userInfo"`
 	SubscriptionInfo struct {
 		SubscriptionTitle string `json:"subscriptionTitle"`
 		Type              string `json:"type"`
@@ -203,7 +208,7 @@ func ParseKiroUsage(raw []byte, now time.Time) (*KiroUsageSnapshot, error) {
 	if err := json.Unmarshal(raw, &parsed); err != nil {
 		return nil, fmt.Errorf("kiro 额度响应无法解析: %w", err)
 	}
-	snapshot := &KiroUsageSnapshot{SubscriptionTitle: parsed.SubscriptionInfo.SubscriptionTitle, SubscriptionType: parsed.SubscriptionInfo.Type, OverageStatus: parsed.OverageConfiguration.OverageStatus, FetchedAt: now.UTC()}
+	snapshot := &KiroUsageSnapshot{Email: strings.TrimSpace(parsed.UserInfo.Email), SubscriptionTitle: parsed.SubscriptionInfo.SubscriptionTitle, SubscriptionType: parsed.SubscriptionInfo.Type, OverageStatus: parsed.OverageConfiguration.OverageStatus, FetchedAt: now.UTC()}
 	index := -1
 	for i, item := range parsed.UsageBreakdownList {
 		if item.ResourceType != nil && strings.EqualFold(*item.ResourceType, "CREDIT") {

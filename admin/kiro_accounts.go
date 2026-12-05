@@ -73,6 +73,7 @@ func kiroUsageForRow(row *database.AccountRow, isKiro bool) json.RawMessage {
 type kiroImportCredential struct {
 	Email         string
 	AccessToken   string
+	IdToken       string
 	RefreshToken  string
 	ExpiresAt     time.Time
 	APIKey        string
@@ -291,6 +292,19 @@ func (h *Handler) createKiroAccount(ctx context.Context, item kiroImportCredenti
 		}
 	} else {
 		warnings = append(warnings, "额度查询失败")
+	}
+	// OAuth 登录链路（Social / 设备码）不带邮箱：优先取额度响应里的 userInfo.email，
+	// 其次从 idToken 解析（Builder ID 的额度查询会失败，此时靠 idToken 兜底）。
+	// 导入链路若已显式提供 email 则不覆盖。
+	if strings.TrimSpace(item.Email) == "" {
+		if usageErr == nil && usage.Email != "" {
+			item.Email = usage.Email
+		} else if email := auth.KiroEmailFromIdToken(item.IdToken); email != "" {
+			item.Email = email
+		}
+		if item.Email != "" {
+			credentials["email"] = item.Email
+		}
 	}
 	if name = strings.TrimSpace(name); name == "" {
 		name = firstKiroValue(item.Email, "kiro")
@@ -540,7 +554,7 @@ func (h *Handler) FinishKiroSocialLogin(c *gin.Context) {
 	if strings.EqualFold(callback.LoginOption, "github") {
 		source = "Github"
 	}
-	item := kiroImportCredential{AccessToken: td.AccessToken, RefreshToken: td.RefreshToken, ExpiresAt: td.ExpiresAt, RawAuthMethod: auth.KiroAuthKindSocial,
+	item := kiroImportCredential{AccessToken: td.AccessToken, IdToken: td.IdToken, RefreshToken: td.RefreshToken, ExpiresAt: td.ExpiresAt, RawAuthMethod: auth.KiroAuthKindSocial,
 		Credential: auth.KiroCredential{LoginSource: source, ProfileARN: td.ProfileARN}}
 	h.respondKiroCreate(c, item, pending.name, pending.proxyURL)
 }
@@ -590,7 +604,7 @@ func (h *Handler) PollKiroDeviceLogin(c *gin.Context) {
 	if pending.device.StartURL != auth.KiroBuilderIDStart {
 		source = "Enterprise"
 	}
-	item := kiroImportCredential{AccessToken: td.AccessToken, RefreshToken: td.RefreshToken, ExpiresAt: td.ExpiresAt, RawAuthMethod: auth.KiroAuthKindIdC, Credential: auth.KiroCredential{
+	item := kiroImportCredential{AccessToken: td.AccessToken, IdToken: td.IdToken, RefreshToken: td.RefreshToken, ExpiresAt: td.ExpiresAt, RawAuthMethod: auth.KiroAuthKindIdC, Credential: auth.KiroCredential{
 		LoginSource: source, Region: pending.device.Region, StartURL: pending.device.StartURL, ClientID: pending.device.ClientID, ClientSecret: pending.device.ClientSecret, ProfileARN: td.ProfileARN,
 	}}
 	h.respondKiroCreate(c, item, pending.name, pending.proxyURL)
