@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/codex2api/internal/i18n"
 	"io"
 	"net/http"
 	"net/url"
@@ -169,7 +170,7 @@ func (h *Handler) ImportFromSub2API(c *gin.Context) {
 
 	if len(tokens) == 0 {
 		c.JSON(http.StatusOK, gin.H{
-			"message":   "没有匹配范围内的可导入账号",
+			"message":   i18n.ForRequest(c.Request, "没有匹配范围内的可导入账号"),
 			"success":   0,
 			"duplicate": 0,
 			"failed":    0,

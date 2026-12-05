@@ -141,7 +141,7 @@ func writeSchedulerQuotaExhaustedErrorForProtocol(c *gin.Context, retryAfterSeco
 			"code":    http.StatusTooManyRequests,
 			"type":    quotaGateReasonPool,
 			"reason":  reason,
-			"message": message,
+			"message": clientMessage(c, message),
 		}})
 	case continuousRetryProtocolGemini:
 		writeGeminiNativeError(c, http.StatusTooManyRequests, message)
@@ -150,7 +150,7 @@ func writeSchedulerQuotaExhaustedErrorForProtocol(c *gin.Context, retryAfterSeco
 			"code":    http.StatusTooManyRequests,
 			"type":    quotaGateReasonPool,
 			"reason":  reason,
-			"message": message,
+			"message": clientMessage(c, message),
 		}})
 	}
 }
@@ -184,11 +184,11 @@ func writeSchedulerQueueError(c *gin.Context, err error, protocol continuousRetr
 		}
 	case continuousRetryProtocolChat:
 		if !writeCommittedChatRetryError(c, message) {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": apiErr})
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": clientAPIError(c, apiErr)})
 		}
 	default:
 		if !writeCommittedResponsesRetryError(c, message) {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": apiErr})
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": clientAPIError(c, apiErr)})
 		}
 	}
 	return true

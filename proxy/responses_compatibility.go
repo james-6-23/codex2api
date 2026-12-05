@@ -60,7 +60,7 @@ func sendResponsesCompatibilityError(c *gin.Context, err *api.APIError) {
 		return
 	}
 	if retryKeepaliveCommitted(c) && strings.Contains(c.Writer.Header().Get("Content-Type"), "text/event-stream") {
-		payload, _ := json.Marshal(gin.H{"type": "response.failed", "response": gin.H{"status": "failed", "error": err}})
+		payload, _ := json.Marshal(gin.H{"type": "response.failed", "response": gin.H{"status": "failed", "error": clientAPIError(c, err)}})
 		_, _ = c.Writer.WriteString("data: " + string(payload) + "\n\n")
 		if flusher, ok := c.Writer.(http.Flusher); ok {
 			flusher.Flush()

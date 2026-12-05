@@ -328,7 +328,7 @@ func ErrorToGinResponse(c *gin.Context, err error) {
 
 	var e *Error
 	if errors.As(err, &e) {
-		c.JSON(e.HTTPStatus, e.ToGinH())
+		c.JSON(e.HTTPStatus, e.ToGinHFor(c))
 		return
 	}
 
@@ -350,7 +350,7 @@ func ErrorToGinResponse(c *gin.Context, err error) {
 		}
 		c.JSON(http.StatusServiceUnavailable, gin.H{
 			"error": gin.H{
-				"message": deactivatedPoolErrorMessage(detail),
+				"message": clientMessage(c, deactivatedPoolErrorMessage(detail)),
 				"type":    "server_error",
 				"code":    "account_pool_deactivated",
 			},
@@ -361,7 +361,7 @@ func ErrorToGinResponse(c *gin.Context, err error) {
 	// Fallback for non-structured errors
 	c.JSON(http.StatusInternalServerError, gin.H{
 		"error": gin.H{
-			"message": err.Error(),
+			"message": clientMessage(c, err.Error()),
 			"type":    ErrorTypeServerError,
 			"code":    ErrorCodeInternalError,
 		},

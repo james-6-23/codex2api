@@ -124,21 +124,21 @@ func scheduledTestDue(config accountScheduledTest, now time.Time) bool {
 func (h *Handler) scheduledTestAccount(c *gin.Context) (*database.AccountRow, bool) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil || id <= 0 {
-		c.JSON(400, gin.H{"error": "账号 ID 无效"})
+		writeError(c, 400, "账号 ID 无效")
 		return nil, false
 	}
 	row, err := h.db.GetAccountByID(c.Request.Context(), id)
 	if errors.Is(err, sql.ErrNoRows) {
-		c.JSON(404, gin.H{"error": "账号不存在"})
+		writeError(c, 404, "账号不存在")
 		return nil, false
 	}
 	if err != nil {
-		c.JSON(500, gin.H{"error": "读取账号失败"})
+		writeError(c, 500, "读取账号失败")
 		return nil, false
 	}
 	upstream := strings.ToLower(strings.TrimSpace(row.GetCredential("upstream_type")))
 	if upstream != "" && upstream != auth.UpstreamOpenAIResponses && upstream != "codex" {
-		c.JSON(400, gin.H{"error": "定时激活仅支持 Codex/Responses 账号"})
+		writeError(c, 400, "定时激活仅支持 Codex/Responses 账号")
 		return nil, false
 	}
 	return row, true
@@ -151,12 +151,12 @@ func (h *Handler) GetScheduledConnectionTests(c *gin.Context) {
 	}
 	config, err := decodeScheduledTestConfig(row.GetCredential(scheduledTestCredentialKey))
 	if err != nil {
-		c.JSON(500, gin.H{"error": err.Error()})
+		writeError(c, 500, err.Error())
 		return
 	}
 	jobs, err := h.db.ListOneShotMaintenanceJobs(c.Request.Context(), row.ID, scheduledTestJobPrefix, 10)
 	if err != nil {
-		c.JSON(500, gin.H{"error": "读取执行记录失败"})
+		writeError(c, 500, "读取执行记录失败")
 		return
 	}
 	records := make([]scheduledTestRecord, 0, len(jobs))
@@ -167,7 +167,7 @@ func (h *Handler) GetScheduledConnectionTests(c *gin.Context) {
 		}
 		records = append(records, record)
 	}
-	c.JSON(200, gin.H{"config": config, "timezone": scheduledTestTimezone, "records": records})
+	writeLocalizedJSON(c, 200, gin.H{"config": config, "timezone": scheduledTestTimezone, "records": records})
 }
 
 func (h *Handler) UpdateScheduledConnectionTests(c *gin.Context) {
@@ -178,30 +178,30 @@ func (h *Handler) UpdateScheduledConnectionTests(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
 	var config accountScheduledTest
 	if err := c.ShouldBindJSON(&config); err != nil {
-		c.JSON(400, gin.H{"error": "测试计划 JSON 无效"})
+		writeError(c, 400, "测试计划 JSON 无效")
 		return
 	}
 	config, err := normalizeScheduledTestConfig(config)
 	if err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
+		writeError(c, 400, err.Error())
 		return
 	}
 	if config.Enabled && config.Model != "" {
 		account := h.store.FindByID(row.ID)
 		if account == nil {
-			c.JSON(409, gin.H{"error": "账号未加载，无法校验测试模型"})
+			writeError(c, 409, "账号未加载，无法校验测试模型")
 			return
 		}
 		model, modelErr := h.connectionTestModelForAccount(c.Request.Context(), account, config.Model)
 		if modelErr != nil {
-			c.JSON(400, gin.H{"error": modelErr.Error()})
+			writeError(c, 400, modelErr.Error())
 			return
 		}
 		config.Model = model
 	}
 	encoded, _ := json.Marshal(config)
 	if err := h.db.UpdateCredentials(c.Request.Context(), row.ID, map[string]interface{}{scheduledTestCredentialKey: string(encoded)}); err != nil {
-		c.JSON(500, gin.H{"error": "保存定时激活失败"})
+		writeError(c, 500, "保存定时激活失败")
 		return
 	}
 	c.JSON(200, config)

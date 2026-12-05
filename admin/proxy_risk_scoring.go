@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/codex2api/internal/i18n"
 	"io"
 	"math"
 	"net"
@@ -265,7 +266,7 @@ func (h *Handler) DeleteProxyRiskScoringProfile(c *gin.Context) {
 		writeInternalError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"message": "评分服务档案已删除"})
+	writeMessage(c, http.StatusOK, "评分服务档案已删除")
 }
 
 type proxyRiskScoringClient struct {
@@ -965,7 +966,7 @@ func (h *Handler) CancelProxyRiskScoringJob(c *gin.Context) {
 	if cancel != nil && status != "completed" && status != "cancelled" {
 		cancel()
 	}
-	c.JSON(http.StatusAccepted, gin.H{"message": "已请求取消评分任务"})
+	writeMessage(c, http.StatusAccepted, "已请求取消评分任务")
 }
 
 func (h *Handler) TestProxyRiskScoringProfile(c *gin.Context) {
@@ -989,10 +990,10 @@ func (h *Handler) TestProxyRiskScoringProfile(c *gin.Context) {
 	}
 	_ = h.db.UpdateProxyRiskScoringQuota(context.Background(), id, remaining, used, resetAt, errorString(err))
 	if err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"success": false, "error": err.Error(), "latency_ms": result.LatencyMS})
+		c.JSON(http.StatusBadGateway, gin.H{"success": false, "error": i18n.ForRequest(c.Request, err.Error()), "latency_ms": result.LatencyMS})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"success": true, "latency_ms": result.LatencyMS, "score": result.Score, "risk_level": result.RiskLevel, "credits_remaining": resultCreditsRemaining(credits), "snapshot": result, "message": "内置 Scamalytics v3 评分引擎连接正常"})
+	c.JSON(http.StatusOK, gin.H{"success": true, "latency_ms": result.LatencyMS, "score": result.Score, "risk_level": result.RiskLevel, "credits_remaining": resultCreditsRemaining(credits), "snapshot": result, "message": i18n.ForRequest(c.Request, "内置 Scamalytics v3 评分引擎连接正常")})
 }
 
 func errorString(err error) string {

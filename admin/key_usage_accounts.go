@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/codex2api/internal/i18n"
 	"log"
 	"net/http"
 	"sort"
@@ -543,5 +544,5 @@ func (h *Handler) ResetPublicKeyUsageAccountCredits(c *gin.Context) {
 		return
 	}
 	refreshed := waitUsageRefreshAfterReset(outcome.UsageRefreshed)
-	c.JSON(http.StatusOK, gin.H{"message": "已重置额度", "usage_refreshed": refreshed, "remaining": outcome.Remaining, "windows_reset": outcome.WindowsReset})
+	c.JSON(http.StatusOK, gin.H{"message": i18n.ForRequest(c.Request, "已重置额度"), "usage_refreshed": refreshed, "remaining": outcome.Remaining, "windows_reset": outcome.WindowsReset})
 }

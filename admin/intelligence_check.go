@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/codex2api/internal/i18n"
 	"net/http"
 	"strconv"
 	"strings"
@@ -28,7 +29,7 @@ func intelligenceAPIError(c *gin.Context, err error) {
 	var conflict *database.IntelligenceCheckTargetConflictError
 	if errors.As(err, &conflict) {
 		c.JSON(http.StatusBadRequest, gin.H{
-			"error": err.Error(), "code": "intelligence_check_target_conflict",
+			"error": i18n.ForRequest(c.Request, err.Error()), "code": "intelligence_check_target_conflict",
 			"target_group_id": conflict.TargetGroupID, "target_group_channel": conflict.TargetGroupChannel,
 			"conflict_count": conflict.ConflictCount, "conflicts": conflict.Conflicts,
 		})
@@ -43,7 +44,7 @@ func intelligenceAPIError(c *gin.Context, err error) {
 	case errors.Is(err, database.ErrIntelligenceCheckUnsupportedAccount), errors.Is(err, database.ErrIntelligenceCheckTargetGroup):
 		status = http.StatusBadRequest
 	}
-	c.JSON(status, gin.H{"error": err.Error()})
+	writeError(c, status, err.Error())
 }
 func (h *Handler) GetIntelligenceSettings(c *gin.Context) {
 	settings, err := h.db.GetIntelligenceCheckSettings(c.Request.Context())
@@ -57,11 +58,11 @@ func (h *Handler) SaveIntelligenceSettings(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2*1024*1024)
 	var settings ic.Settings
 	if err := c.ShouldBindJSON(&settings); err != nil {
-		c.JSON(400, gin.H{"error": "无效的检测配置"})
+		writeError(c, 400, "无效的检测配置")
 		return
 	}
 	if err := ic.ValidateSettings(settings); err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
+		writeError(c, 400, err.Error())
 		return
 	}
 	saved, err := h.db.SaveIntelligenceCheckSettings(c.Request.Context(), settings)
@@ -69,7 +70,7 @@ func (h *Handler) SaveIntelligenceSettings(c *gin.Context) {
 		if errors.Is(err, database.ErrIntelligenceCheckRevisionConflict) || errors.Is(err, database.ErrIntelligenceCheckTargetGroup) {
 			intelligenceAPIError(c, err)
 		} else {
-			c.JSON(400, gin.H{"error": err.Error()})
+			writeError(c, 400, err.Error())
 		}
 		return
 	}
@@ -123,12 +124,12 @@ func (h *Handler) SetIntelligenceAccounts(c *gin.Context) {
 		Enabled    *bool   `json:"enabled"`
 	}
 	if c.ShouldBindJSON(&body) != nil || body.Enabled == nil {
-		c.JSON(400, gin.H{"error": "请提供账号和检测开关"})
+		writeError(c, 400, "请提供账号和检测开关")
 		return
 	}
 	ids, err := intelligenceIDs(body.AccountIDs, 200)
 	if err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
+		writeError(c, 400, err.Error())
 		return
 	}
 	if err = h.db.SetIntelligenceCheckEnabled(c.Request.Context(), ids, *body.Enabled); err != nil {
@@ -145,12 +146,12 @@ func (h *Handler) CreateIntelligenceRuns(c *gin.Context) {
 		AccountIDs []int64 `json:"account_ids"`
 	}
 	if c.ShouldBindJSON(&body) != nil {
-		c.JSON(400, gin.H{"error": "无效的账号集合"})
+		writeError(c, 400, "无效的账号集合")
 		return
 	}
 	ids, err := intelligenceIDs(body.AccountIDs, 200)
 	if err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
+		writeError(c, 400, err.Error())
 		return
 	}
 	settings, err := h.db.GetIntelligenceCheckSettings(c.Request.Context())
@@ -163,18 +164,18 @@ func (h *Handler) CreateIntelligenceRuns(c *gin.Context) {
 		enabledQuestion = enabledQuestion || q.Enabled
 	}
 	if !enabledQuestion {
-		c.JSON(400, gin.H{"error": "请先保存至少一道启用题目"})
+		writeError(c, 400, "请先保存至少一道启用题目")
 		return
 	}
 	for _, id := range ids {
 		account := h.store.FindByID(id)
 		if account == nil {
-			c.JSON(400, gin.H{"error": fmt.Sprintf("账号 %d 不在运行时池中", id)})
+			writeError(c, 400, fmt.Sprintf("账号 %d 不在运行时池中", id))
 			return
 		}
 		model, effort := settings.ModelForChannel(intelligenceAccountChannel(account))
 		if err = h.validateQualityTestForAccount(c.Request.Context(), account, qualityTestRequest{Model: model, ReasoningEffort: effort}); err != nil {
-			c.JSON(400, gin.H{"error": fmt.Sprintf("账号 %d: %s", id, err)})
+			writeError(c, 400, fmt.Sprintf("账号 %d: %s", id, err))
 			return
 		}
 	}
@@ -207,7 +208,7 @@ func (h *Handler) ListIntelligenceRuns(c *gin.Context) {
 func (h *Handler) GetIntelligenceRun(c *gin.Context) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil || id <= 0 {
-		c.JSON(400, gin.H{"error": "无效的检测 ID"})
+		writeError(c, 400, "无效的检测 ID")
 		return
 	}
 	run, err := h.db.GetIntelligenceCheckRun(c.Request.Context(), id)
@@ -223,14 +224,14 @@ func (h *Handler) GetIntelligenceBars(c *gin.Context) {
 	for _, part := range parts {
 		id, err := strconv.ParseInt(part, 10, 64)
 		if err != nil {
-			c.JSON(400, gin.H{"error": "无效的账号 ID"})
+			writeError(c, 400, "无效的账号 ID")
 			return
 		}
 		ids = append(ids, id)
 	}
 	ids, err := intelligenceIDs(ids, 500)
 	if err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
+		writeError(c, 400, err.Error())
 		return
 	}
 	bars, err := h.db.IntelligenceCheckBars(c.Request.Context(), ids)

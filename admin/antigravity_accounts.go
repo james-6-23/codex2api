@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/codex2api/internal/i18n"
 	"log"
 	"net/http"
 	"regexp"
@@ -662,8 +663,8 @@ func (h *Handler) AddAntigravityAccount(c *gin.Context) {
 	h.db.InsertAccountEventAsync(id, "added", "manual_antigravity")
 	security.SecurityAuditLog("ANTIGRAVITY_ACCOUNT_ADDED", fmt.Sprintf("account_id=%d synced=%t ip=%s", id, syncErr == nil, c.ClientIP()))
 	c.JSON(http.StatusOK, gin.H{
-		"message": "成功添加 Antigravity 账号", "id": id, "email": email,
-		"synced": syncErr == nil, "warning": warning, "group_ids": groupIDs,
+		"message": i18n.ForRequest(c.Request, "成功添加 Antigravity 账号"), "id": id, "email": email,
+		"synced": syncErr == nil, "warning": i18n.ForRequest(c.Request, warning), "group_ids": groupIDs,
 	})
 }
 
@@ -725,7 +726,7 @@ func (h *Handler) addAntigravityAPIKeyAccount(c *gin.Context, ctx context.Contex
 		warning = appendAntigravityWarning(warning, "运行时加载失败: "+err.Error())
 	}
 	h.db.InsertAccountEventAsync(id, "added", "manual_antigravity_api_key")
-	c.JSON(http.StatusOK, gin.H{"message": "成功添加 Antigravity API Key", "id": id, "email": "google-api-key", "synced": true, "warning": warning, "group_ids": groupIDs})
+	c.JSON(http.StatusOK, gin.H{"message": i18n.ForRequest(c.Request, "成功添加 Antigravity API Key"), "id": id, "email": "google-api-key", "synced": true, "warning": i18n.ForRequest(c.Request, warning), "group_ids": groupIDs})
 }
 
 type batchUpdateAntigravityModelsRequest struct {
@@ -788,7 +789,7 @@ func (h *Handler) BatchUpdateAntigravityModels(c *gin.Context) {
 		}
 		success++
 	}
-	c.JSON(http.StatusOK, gin.H{"success": success, "failed": failed, "models": publishedModels})
+	writeLocalizedJSON(c, http.StatusOK, gin.H{"success": success, "failed": failed, "models": publishedModels})
 }
 
 // UpdateAntigravityAccount updates editable metadata and optionally replaces
@@ -1063,7 +1064,7 @@ func (h *Handler) UpdateAntigravityAccount(c *gin.Context) {
 	}
 	h.db.InsertAccountEventAsync(id, "updated", "manual_antigravity")
 	security.SecurityAuditLog("ANTIGRAVITY_ACCOUNT_UPDATED", fmt.Sprintf("account_id=%d credential_changed=%t ip=%s", id, credentialsChanged, c.ClientIP()))
-	c.JSON(http.StatusOK, gin.H{"message": "Antigravity 账号设置已更新", "warning": warning})
+	c.JSON(http.StatusOK, gin.H{"message": i18n.ForRequest(c.Request, "Antigravity 账号设置已更新"), "warning": i18n.ForRequest(c.Request, warning)})
 }
 
 func (h *Handler) updateAntigravityAPIKeyAccount(c *gin.Context, ctx context.Context, row *database.AccountRow, req updateAntigravityAccountRequest, groupUpdate database.OptionalInt64Slice) {
@@ -1272,7 +1273,7 @@ func (h *Handler) BatchImportAntigravityAccounts(c *gin.Context) {
 		return
 	}
 	if len(parsedCredentials) == 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"message": "没有可导入的 Antigravity 凭据", "items": parseItems})
+		writeLocalizedJSON(c, http.StatusBadRequest, gin.H{"message": i18n.ForRequest(c.Request, "没有可导入的 Antigravity 凭据"), "items": parseItems})
 		return
 	}
 
@@ -1582,7 +1583,7 @@ func (h *Handler) BatchImportAntigravityAccounts(c *gin.Context) {
 		"total": total, "imported": imported,
 		"synced": synced, "degraded": degraded,
 		"failed": total - imported, "items": items,
-		"group_ids": groupIDs, "warning": groupWarning,
+		"group_ids": groupIDs, "warning": i18n.ForRequest(c.Request, groupWarning),
 	}
 	if req.ImportProxy {
 		response["proxies_imported"] = proxyOutcome.inserted
@@ -1930,7 +1931,7 @@ func (h *Handler) BatchRefreshAntigravityAccounts(c *gin.Context) {
 			success++
 		}
 	}
-	c.JSON(http.StatusOK, gin.H{"success": success, "failed": len(ids) - success, "items": items})
+	writeLocalizedJSON(c, http.StatusOK, gin.H{"success": success, "failed": len(ids) - success, "items": items})
 }
 
 // isAntigravityAccountID 判断账号是否为 Antigravity 账号。禁用的 Antigravity 账号
@@ -2444,5 +2445,5 @@ func (h *Handler) ClearAntigravityQuotaHandler(c *gin.Context) {
 		}
 		items = append(items, item)
 	}
-	c.JSON(http.StatusOK, gin.H{"cleared": cleared, "failed": failed, "items": items})
+	writeLocalizedJSON(c, http.StatusOK, gin.H{"cleared": cleared, "failed": failed, "items": items})
 }

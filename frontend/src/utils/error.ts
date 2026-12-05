@@ -1,4 +1,6 @@
-export function getErrorMessage(error: unknown, fallback = '未知错误'): string {
+import i18n from '../i18n'
+
+export function getErrorMessage(error: unknown, fallback?: string): string {
   if (error instanceof Error && error.message.trim()) {
     return error.message
   }
@@ -16,5 +18,5 @@ export function getErrorMessage(error: unknown, fallback = '未知错误'): stri
     }
   }
 
-  return fallback
+  return fallback ?? i18n.t('accounts.unknownError')
 }

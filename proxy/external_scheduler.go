@@ -322,7 +322,7 @@ func writeOpenAICodedError(c *gin.Context, status int, code, message string) {
 	}
 	c.JSON(status, gin.H{
 		"error": gin.H{
-			"message": message,
+			"message": clientMessage(c, message),
 			"type":    errType,
 			"code":    code,
 		},
@@ -334,7 +334,7 @@ func writeAnthropicCodedError(c *gin.Context, status int, code, message string) 
 		"type": "error",
 		"error": gin.H{
 			"type":    mapHTTPStatusToAnthropicError(status),
-			"message": message,
+			"message": clientMessage(c, message),
 			"code":    code,
 		},
 	})

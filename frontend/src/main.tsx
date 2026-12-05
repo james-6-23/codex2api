@@ -2,14 +2,20 @@ import { StrictMode } from 'react'
 import ReactDOM from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
 import App from './App'
-import { i18nReady } from './i18n'
+import i18n, { i18nReady } from './i18n'
+import { setRequestTimeoutMessageResolver } from './api'
+import { normalizeAppLanguage } from './lib/i18nLanguages'
+import { installRequestLanguage } from './lib/requestLanguage'
 import './index.css'
 
 const rootElement = document.getElementById('root')
 const routerBasename = window.location.pathname.startsWith('/admin') ? '/admin' : undefined
 
+setRequestTimeoutMessageResolver(() => i18n.t('common.requestTimeout'))
+installRequestLanguage(() => normalizeAppLanguage(i18n.language))
+
 if (!rootElement) {
-  throw new Error('未找到 root 节点')
+  throw new Error('Root element #root not found')
 }
 
 async function bootstrap() {

@@ -378,5 +378,5 @@ func (h *Handler) ProbeChannelMonitorNow(c *gin.Context) {
 		writeError(c, status, err.Error())
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"message": "渠道健康与倍率探测完成"})
+	writeMessage(c, http.StatusOK, "渠道健康与倍率探测完成")
 }

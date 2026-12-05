@@ -50,16 +50,28 @@ export function omitOutputGuardFields<T extends object>(settings: T): T {
   return payload
 }
 
+/** 可选翻译函数；未提供时（如 node 测试环境）回退为中文文案。 */
+export type OutputGuardTranslator = (key: string, options?: Record<string, unknown>) => string
+
+function translateOr(
+  translate: OutputGuardTranslator | undefined,
+  key: string,
+  fallback: string,
+  options?: Record<string, unknown>,
+): string {
+  return translate ? translate(key, options) : fallback
+}
+
 export function validateOutputGuardHierarchy(settings: {
   output_guard_max_tool_argument_bytes: number
   output_guard_max_channel_bytes: number
   output_guard_max_request_bytes: number
-}): string | null {
+}, translate?: OutputGuardTranslator): string | null {
   if (settings.output_guard_max_tool_argument_bytes > settings.output_guard_max_channel_bytes) {
-    return '工具参数上限不能大于单通道上限 (tool <= channel)'
+    return translateOr(translate, 'settings.outputGuard.validation.toolGtChannel', '工具参数上限不能大于单通道上限 (tool <= channel)')
   }
   if (settings.output_guard_max_channel_bytes > settings.output_guard_max_request_bytes) {
-    return '单通道上限不能大于单请求上限 (channel <= request)'
+    return translateOr(translate, 'settings.outputGuard.validation.channelGtRequest', '单通道上限不能大于单请求上限 (channel <= request)')
   }
   return null
 }
@@ -69,22 +81,22 @@ export function validateOutputGuardRanges(settings: {
   output_guard_max_tool_argument_deltas?: number
   output_guard_max_channel_bytes?: number
   output_guard_max_request_bytes?: number
-}): string | null {
+}, translate?: OutputGuardTranslator): string | null {
   const tool = settings.output_guard_max_tool_argument_bytes
   if (tool !== undefined && (tool < MIN_OUTPUT_GUARD_TOOL_BYTES || tool > MAX_OUTPUT_GUARD_TOOL_BYTES)) {
-    return `工具参数字节范围必须在 ${MIN_OUTPUT_GUARD_TOOL_BYTES} ~ ${MAX_OUTPUT_GUARD_TOOL_BYTES} 之间`
+    return translateOr(translate, 'settings.outputGuard.validation.toolBytesRange', `工具参数字节范围必须在 ${MIN_OUTPUT_GUARD_TOOL_BYTES} ~ ${MAX_OUTPUT_GUARD_TOOL_BYTES} 之间`, { min: MIN_OUTPUT_GUARD_TOOL_BYTES, max: MAX_OUTPUT_GUARD_TOOL_BYTES })
   }
   const deltas = settings.output_guard_max_tool_argument_deltas
   if (deltas !== undefined && (deltas < MIN_OUTPUT_GUARD_TOOL_DELTAS || deltas > MAX_OUTPUT_GUARD_TOOL_DELTAS)) {
-    return `工具 Delta 次数必须在 ${MIN_OUTPUT_GUARD_TOOL_DELTAS} ~ ${MAX_OUTPUT_GUARD_TOOL_DELTAS} 之间`
+    return translateOr(translate, 'settings.outputGuard.validation.toolDeltasRange', `工具 Delta 次数必须在 ${MIN_OUTPUT_GUARD_TOOL_DELTAS} ~ ${MAX_OUTPUT_GUARD_TOOL_DELTAS} 之间`, { min: MIN_OUTPUT_GUARD_TOOL_DELTAS, max: MAX_OUTPUT_GUARD_TOOL_DELTAS })
   }
   const channel = settings.output_guard_max_channel_bytes
   if (channel !== undefined && (channel < MIN_OUTPUT_GUARD_CHANNEL_BYTES || channel > MAX_OUTPUT_GUARD_CHANNEL_BYTES)) {
-    return `单通道字节范围必须在 ${MIN_OUTPUT_GUARD_CHANNEL_BYTES} ~ ${MAX_OUTPUT_GUARD_CHANNEL_BYTES} 之间`
+    return translateOr(translate, 'settings.outputGuard.validation.channelBytesRange', `单通道字节范围必须在 ${MIN_OUTPUT_GUARD_CHANNEL_BYTES} ~ ${MAX_OUTPUT_GUARD_CHANNEL_BYTES} 之间`, { min: MIN_OUTPUT_GUARD_CHANNEL_BYTES, max: MAX_OUTPUT_GUARD_CHANNEL_BYTES })
   }
   const request = settings.output_guard_max_request_bytes
   if (request !== undefined && (request < MIN_OUTPUT_GUARD_REQUEST_BYTES || request > MAX_OUTPUT_GUARD_REQUEST_BYTES)) {
-    return `单请求字节范围必须在 ${MIN_OUTPUT_GUARD_REQUEST_BYTES} ~ ${MAX_OUTPUT_GUARD_REQUEST_BYTES} 之间`
+    return translateOr(translate, 'settings.outputGuard.validation.requestBytesRange', `单请求字节范围必须在 ${MIN_OUTPUT_GUARD_REQUEST_BYTES} ~ ${MAX_OUTPUT_GUARD_REQUEST_BYTES} 之间`, { min: MIN_OUTPUT_GUARD_REQUEST_BYTES, max: MAX_OUTPUT_GUARD_REQUEST_BYTES })
   }
   return null
 }

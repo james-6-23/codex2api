@@ -4,6 +4,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/codex2api/internal/i18n"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -148,12 +149,19 @@ func HTTPStatusCode(code ErrorCode) int {
 // SendError sends a standardized error response
 func SendError(c *gin.Context, err *APIError) {
 	status := HTTPStatusCode(err.Code)
-	c.JSON(status, ErrorResponse{Error: *err})
+	c.JSON(status, ErrorResponse{Error: localizedAPIError(c, err)})
 }
 
 // SendErrorWithStatus sends an error response with a specific HTTP status
 func SendErrorWithStatus(c *gin.Context, err *APIError, status int) {
-	c.JSON(status, ErrorResponse{Error: *err})
+	c.JSON(status, ErrorResponse{Error: localizedAPIError(c, err)})
+}
+
+// localizedAPIError returns a copy whose message is in the requested language.
+func localizedAPIError(c *gin.Context, err *APIError) APIError {
+	out := *err
+	out.Message = i18n.ForRequest(c.Request, out.Message)
+	return out
 }
 
 // SendValidationError sends a validation error response

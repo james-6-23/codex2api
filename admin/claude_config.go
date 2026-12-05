@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"encoding/json"
+	"github.com/codex2api/internal/i18n"
 	"net/http"
 	"strings"
 	"time"
@@ -55,19 +56,19 @@ func (h *Handler) GetClaudeConfig(c *gin.Context) {
 func (h *Handler) UpdateClaudeConfig(c *gin.Context) {
 	var req claudeGlobalConfigDTO
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+		writeError(c, http.StatusBadRequest, "invalid request body")
 		return
 	}
 
 	mode := auth.NormalizeClaudeFingerprintMode(req.FingerprintMode)
 	if !auth.IsValidClaudeFingerprintMode(req.FingerprintMode) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "fingerprint_mode must be one of: preserve, force"})
+		writeError(c, http.StatusBadRequest, "fingerprint_mode must be one of: preserve, force")
 		return
 	}
 	tz := strings.TrimSpace(req.DefaultTimezone)
 	if tz != "" {
 		if _, err := time.LoadLocation(tz); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "default_timezone must be a valid IANA timezone, e.g. Asia/Shanghai"})
+			writeError(c, http.StatusBadRequest, "default_timezone must be a valid IANA timezone, e.g. Asia/Shanghai")
 			return
 		}
 	}
@@ -80,7 +81,7 @@ func (h *Handler) UpdateClaudeConfig(c *gin.Context) {
 	}
 	clientPolicy, err := auth.NormalizeClaudeClientPolicy(req.ClaudeClientPolicy)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, err.Error())
 		return
 	}
 	security := auth.NormalizeClaudeSecurityConfig(req.ClaudeSecurityConfig)
@@ -102,11 +103,11 @@ func (h *Handler) UpdateClaudeConfig(c *gin.Context) {
 	}
 	raw, err := json.Marshal(cfg)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to encode config"})
+		writeError(c, http.StatusInternalServerError, "failed to encode config")
 		return
 	}
 	if err := h.db.UpdateClaudeConfig(c.Request.Context(), string(raw)); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to persist config"})
+		writeError(c, http.StatusInternalServerError, "failed to persist config")
 		return
 	}
 
@@ -121,7 +122,7 @@ func (h *Handler) UpdateClaudeConfig(c *gin.Context) {
 	h.store.SetClaudeStreamKeepaliveEnabled(streamKeepalive)
 
 	c.JSON(http.StatusOK, gin.H{
-		"message":                         "已保存 ClaudeCode 全局配置",
+		"message":                         i18n.ForRequest(c.Request, "已保存 ClaudeCode 全局配置"),
 		"fingerprint_mode":                mode,
 		"default_timezone":                tz,
 		"session_window_limit":            window,

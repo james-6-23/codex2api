@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"github.com/codex2api/internal/i18n"
 	"net/http"
 	"strings"
 	"sync"
@@ -266,7 +267,7 @@ func (h *Handler) PollGrokDeviceAuth(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"status":  "authorized",
-		"message": message,
+		"message": i18n.ForRequest(c.Request, message),
 		"id":      res.ID,
 		"email":   res.Email,
 		"updated": res.Updated,

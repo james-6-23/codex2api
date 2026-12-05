@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/codex2api/internal/i18n"
 	"math"
 	"net/http"
 	"strconv"
@@ -218,7 +219,7 @@ func (h *Handler) CreateAccountGroup(c *gin.Context) {
 	if h.store != nil {
 		h.store.SetGroupName(id, name)
 	}
-	c.JSON(http.StatusOK, gin.H{"id": id, "message": "分组已创建"})
+	c.JSON(http.StatusOK, gin.H{"id": id, "message": i18n.ForRequest(c.Request, "分组已创建")})
 }
 
 type updateAccountGroupReq struct {

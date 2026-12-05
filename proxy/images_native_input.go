@@ -92,7 +92,7 @@ func prepareNativeImagesJSON(body []byte, sentModel string, edit bool) ([]byte, 
 }
 
 func writeNativeImageInputError(c *gin.Context, err error) {
-	c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"type": "invalid_request_error", "message": err.Error()}})
+	c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"type": "invalid_request_error", "message": clientMessage(c, err.Error())}})
 }
 
 func (h *Handler) handleNativeMultipartEdit(c *gin.Context, form *multipart.Form, files []*multipart.FileHeader, sentModel, requestModel, effectiveModel string) {

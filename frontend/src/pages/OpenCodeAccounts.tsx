@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import {
   AlertTriangle,
   ArrowRight,
@@ -123,33 +124,33 @@ const PROTOCOL_OPTIONS = [
 const MODE_CARD_OPTIONS: Array<{
   value: OpenCodeMode;
   title: string;
-  badge: string;
+  badgeKey: string;
   badgeClassName: string;
   activeCardClassName: string;
   activeCheckClassName: string;
-  description: string;
+  descriptionKey: string;
 }> = [
   {
     value: "go",
     title: "OpenCode Go",
-    badge: "订阅套餐",
+    badgeKey: "accounts.openCode.modeGoBadge",
     badgeClassName:
       "bg-emerald-500/12 text-emerald-700 ring-emerald-500/25 dark:text-emerald-300",
     activeCardClassName:
       "border-emerald-500/60 bg-emerald-500/[0.06] shadow-2xs ring-1 ring-emerald-500/20",
     activeCheckClassName: "border-emerald-600 bg-emerald-600 text-white",
-    description: "支持 5h / 周 / 月三窗口额度自动同步",
+    descriptionKey: "accounts.openCode.modeGoDesc",
   },
   {
     value: "zen",
     title: "OpenCode Zen",
-    badge: "按量付费",
+    badgeKey: "accounts.openCode.modeZenBadge",
     badgeClassName:
       "bg-sky-500/12 text-sky-700 ring-sky-500/25 dark:text-sky-300",
     activeCardClassName:
       "border-sky-500/60 bg-sky-500/[0.06] shadow-2xs ring-1 ring-sky-500/20",
     activeCheckClassName: "border-sky-600 bg-sky-600 text-white",
-    description: "按量计费网关，无需额度窗口同步",
+    descriptionKey: "accounts.openCode.modeZenDesc",
   },
 ];
 
@@ -162,6 +163,7 @@ function OpenCodeModeCards({
   onChange: (next: OpenCodeMode) => void;
   disabled?: boolean;
 }) {
+  const { t } = useTranslation();
   return (
     <div role="radiogroup" className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
       {MODE_CARD_OPTIONS.map((option) => {
@@ -202,10 +204,10 @@ function OpenCodeModeCards({
                 option.badgeClassName,
               )}
             >
-              {option.badge}
+              {t(option.badgeKey)}
             </span>
             <p className="text-[11px] leading-relaxed text-muted-foreground">
-              {option.description}
+              {t(option.descriptionKey)}
             </p>
           </button>
         );
@@ -225,44 +227,45 @@ function FieldLabel({
   optional?: boolean;
   hint?: string;
 }) {
+  const { t } = useTranslation();
   return (
     <div className="mb-1.5 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
       <label className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
         <span>{children}</span>
         {required ? <span className="text-destructive">*</span> : null}
-        {optional ? <span className="font-normal text-muted-foreground/80">可选</span> : null}
+        {optional ? <span className="font-normal text-muted-foreground/80">{t("accounts.openCode.optional")}</span> : null}
       </label>
       {hint ? <span className="text-[11px] text-muted-foreground">{hint}</span> : null}
     </div>
   );
 }
 
-function detectImportSummary(content: string): string | null {
+function detectImportSummary(content: string, t: TFunction): string | null {
   const trimmed = content.trim();
   if (!trimmed) return null;
   if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
     try {
       const parsed = JSON.parse(trimmed);
-      if (Array.isArray(parsed)) return `JSON 数组 · ${parsed.length} 项`;
+      if (Array.isArray(parsed)) return t("accounts.openCode.importSummaryArray", { count: parsed.length });
       if (parsed && typeof parsed === "object") {
         const accounts = (parsed as { accounts?: unknown; data?: unknown }).accounts ?? (parsed as { data?: unknown }).data;
-        if (Array.isArray(accounts)) return `JSON 对象 · ${accounts.length} 条记录`;
-        return "JSON 对象";
+        if (Array.isArray(accounts)) return t("accounts.openCode.importSummaryObjectRecords", { count: accounts.length });
+        return t("accounts.openCode.importSummaryObject");
       }
     } catch {
-      return "JSON 格式未闭合";
+      return t("accounts.openCode.importSummaryInvalid");
     }
   }
   const lines = trimmed.split(/\r?\n/).filter((line) => line.trim() !== "");
-  return `文本列表 · ${lines.length} 行`;
+  return t("accounts.openCode.importSummaryLines", { count: lines.length });
 }
 
 const STATUS_OPTIONS = [
-  { value: "all", label: "全部状态" },
-  { value: "normal", label: "可用" },
-  { value: "rate_limited", label: "限流" },
-  { value: "abnormal", label: "异常" },
-  { value: "disabled", label: "已暂停" },
+  { value: "all", labelKey: "accounts.openCode.statusAll" },
+  { value: "normal", labelKey: "accounts.openCode.statusNormal" },
+  { value: "rate_limited", labelKey: "accounts.openCode.statusRateLimited" },
+  { value: "abnormal", labelKey: "accounts.openCode.statusAbnormal" },
+  { value: "disabled", labelKey: "accounts.openCode.statusDisabled" },
 ];
 
 function downloadNamedBlob(payload: NamedBlob, fallbackName: string): void {
@@ -288,13 +291,14 @@ function barColor(pct: number): string {
 }
 
 function UsageWindowRow({ label, win }: { label: string; win?: OpenCodeUsageWindow }) {
+  const { t } = useTranslation();
   if (!win) return null;
   const pct = Math.max(0, Math.min(100, Number.isFinite(win.percent) ? win.percent : 0));
   const resetHint = win.resets_at ? formatRelativeTime(win.resets_at) : "";
   return (
     <div
       className="flex items-center gap-2 text-[11px] leading-none"
-      title={win.resets_at ? `${label}: ${pct.toFixed(1)}% · 重置 ${formatBeijingTime(win.resets_at)}` : `${label}: ${pct.toFixed(1)}%`}
+      title={win.resets_at ? `${label}: ${pct.toFixed(1)}% · ${t("accounts.openCode.resetAt", { time: formatBeijingTime(win.resets_at) })}` : `${label}: ${pct.toFixed(1)}%`}
     >
       <span className="w-6 shrink-0 text-muted-foreground">{label}</span>
       <div className="h-1.5 w-16 overflow-hidden rounded-full bg-muted">
@@ -307,17 +311,18 @@ function UsageWindowRow({ label, win }: { label: string; win?: OpenCodeUsageWind
 }
 
 function OpenCodeUsageCell({ account }: { account: AccountRow }) {
+  const { t } = useTranslation();
   const mode: OpenCodeMode = account.opencode_mode === "zen" ? "zen" : "go";
   if (mode === "zen") {
     return (
       <span className="inline-flex items-center rounded-md bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
-        按量计费 (Zen)
+        {t("accounts.openCode.zenPayAsYouGo")}
       </span>
     );
   }
   const usage: OpenCodeUsageSnapshot | undefined = account.opencode_usage;
   if (!usage) {
-    return <span className="text-xs text-muted-foreground">未同步</span>;
+    return <span className="text-xs text-muted-foreground">{t("accounts.openCode.notSynced")}</span>;
   }
   if (usage.status !== "ok") {
     return (
@@ -325,15 +330,15 @@ function OpenCodeUsageCell({ account }: { account: AccountRow }) {
         className="inline-flex items-center rounded-md bg-destructive/10 px-2 py-0.5 text-[11px] text-destructive"
         title={usage.last_error || usage.status}
       >
-        {usage.status === "unauthorized" ? "认证失效 (401)" : `同步失败${usage.http_status ? ` (${usage.http_status})` : ""}`}
+        {usage.status === "unauthorized" ? t("accounts.openCode.unauthorized401") : `${t("accounts.openCode.syncFailed")}${usage.http_status ? ` (${usage.http_status})` : ""}`}
       </span>
     );
   }
   return (
     <div className="space-y-1">
       <UsageWindowRow label="5h" win={usage.rolling} />
-      <UsageWindowRow label="周" win={usage.weekly} />
-      <UsageWindowRow label="月" win={usage.monthly} />
+      <UsageWindowRow label={t("accounts.openCode.windowWeek")} win={usage.weekly} />
+      <UsageWindowRow label={t("accounts.openCode.windowMonth")} win={usage.monthly} />
     </div>
   );
 }
@@ -347,6 +352,7 @@ function ProtocolRulesEditor({
   rules: OpenCodeProtocolRule[];
   onChange: (next: OpenCodeProtocolRule[]) => void;
 }) {
+  const { t } = useTranslation();
   const defaults = mode === "zen" ? DEFAULT_ZEN_RULES : DEFAULT_GO_RULES;
   const protocolBadgeTone = (protocol: OpenCodeNativeProtocol) => {
     if (protocol === "responses") {
@@ -366,7 +372,7 @@ function ProtocolRulesEditor({
             <span className="flex size-6 items-center justify-center rounded-md bg-primary/10 text-primary">
               <Network className="size-3.5" />
             </span>
-            <span className="text-sm font-semibold text-foreground">协议分流引擎</span>
+            <span className="text-sm font-semibold text-foreground">{t("accounts.openCode.protocolEngine")}</span>
             <code className="rounded-md border border-border/70 bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
               protocol_rules
             </code>
@@ -378,7 +384,7 @@ function ProtocolRulesEditor({
               size="xs"
               onClick={() => onChange(defaults.map((r) => ({ ...r })))}
             >
-              载入 {mode === "zen" ? "Zen" : "Go"} 默认
+              {t("accounts.openCode.loadDefaults", { mode: mode === "zen" ? "Zen" : "Go" })}
             </Button>
             {rules.length > 0 && (
               <Button
@@ -388,7 +394,7 @@ function ProtocolRulesEditor({
                 className="text-muted-foreground hover:text-foreground"
                 onClick={() => onChange([])}
               >
-                恢复内置
+                {t("accounts.openCode.restoreBuiltin")}
               </Button>
             )}
             <Button
@@ -397,21 +403,21 @@ function ProtocolRulesEditor({
               size="xs"
               onClick={() => onChange([...rules, { pattern: "", protocol: "chat_completions" }])}
             >
-              <Plus className="size-3" /> 添加规则
+              <Plus className="size-3" /> {t("accounts.openCode.addRule")}
             </Button>
           </div>
         </div>
         <p className="text-[11px] leading-relaxed text-muted-foreground">
-          留空时自动执行 {mode === "zen" ? "Zen" : "Go"} 内置分流；自上而下首条命中，支持精确名或末尾{" "}
-          <code className="rounded bg-muted px-1 font-mono text-[10px]">*</code>。
+          {t("accounts.openCode.rulesHint", { mode: mode === "zen" ? "Zen" : "Go" })}{" "}
+          <code className="rounded bg-muted px-1 font-mono text-[10px]">*</code>{t("accounts.openCode.rulesHintEnd")}
         </p>
       </div>
 
       {rules.length === 0 ? (
         <div className="space-y-2 rounded-xl border border-dashed border-border/80 bg-muted/20 p-3">
           <div className="flex items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-            <span>内置分流管线（按序匹配）</span>
-            <span className="font-mono normal-case">{defaults.length} 条预设</span>
+            <span>{t("accounts.openCode.builtinPipeline")}</span>
+            <span className="font-mono normal-case">{t("accounts.openCode.presetCount", { count: defaults.length })}</span>
           </div>
           <div className="flex flex-wrap gap-1.5">
             {defaults.map((r) => (
@@ -427,7 +433,7 @@ function ProtocolRulesEditor({
               </span>
             ))}
             <span className="inline-flex items-center gap-1.5 rounded-lg border border-dashed border-border/80 bg-muted/40 px-2.5 py-1 font-mono text-[11px] text-muted-foreground">
-              <span>兜底 *</span>
+              <span>{t("accounts.openCode.fallbackAll")}</span>
               <ArrowRight className="size-3 opacity-60" />
               <span>chat_completions</span>
             </span>
@@ -450,7 +456,7 @@ function ProtocolRulesEditor({
                   next[idx] = { ...rule, pattern: e.target.value };
                   onChange(next);
                 }}
-                placeholder="例如 grok-* / claude-* / *"
+                placeholder={t("accounts.openCode.rulePatternPlaceholder")}
                 className="h-8 min-w-[140px] flex-1 bg-background font-mono text-xs"
               />
               <ArrowRight className="hidden size-3.5 shrink-0 text-muted-foreground/70 sm:block" />
@@ -470,7 +476,7 @@ function ProtocolRulesEditor({
                 variant="ghost"
                 size="icon-sm"
                 className="size-8 shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                aria-label="删除规则"
+                aria-label={t("accounts.openCode.deleteRule")}
                 onClick={() => onChange(rules.filter((_, i) => i !== idx))}
               >
                 <X className="size-3.5" />
@@ -478,7 +484,7 @@ function ProtocolRulesEditor({
             </div>
           ))}
           <div className="flex items-center justify-between gap-2 rounded-lg border border-dashed border-border/75 bg-muted/15 px-3 py-1.5 font-mono text-[11px] text-muted-foreground">
-            <span>Fallback（未命中上述规则）</span>
+            <span>{t("accounts.openCode.fallbackUnmatched")}</span>
             <span className="inline-flex items-center gap-1">
               <ArrowRight className="size-3" />
               chat_completions
@@ -490,13 +496,13 @@ function ProtocolRulesEditor({
   );
 }
 
-function parseHeadersText(text: string): { headers: Record<string, string>; error: string | null } {
+function parseHeadersText(text: string, t: TFunction): { headers: Record<string, string>; error: string | null } {
   const trimmed = text.trim();
   if (!trimmed) return { headers: {}, error: null };
   try {
     const parsed = JSON.parse(trimmed);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return { headers: {}, error: '自定义请求头必须是 JSON 对象，例如 {"User-Agent":"opencode/1.19.6"}' };
+      return { headers: {}, error: t("accounts.openCode.headersMustBeObject", { example: '{"User-Agent":"opencode/1.19.6"}', interpolation: { escapeValue: false } }) };
     }
     const headers: Record<string, string> = {};
     for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
@@ -504,7 +510,7 @@ function parseHeadersText(text: string): { headers: Record<string, string>; erro
     }
     return { headers, error: null };
   } catch {
-    return { headers: {}, error: "自定义请求头 JSON 格式无效" };
+    return { headers: {}, error: t("accounts.openCode.headersInvalidJson") };
   }
 }
 
@@ -523,7 +529,7 @@ function OpenCodeModelPicker({
 }) {
   const { t } = useTranslation();
   const source = useMemo((): OpenCodeModelPreviewRequest | null => {
-    const { headers, error } = parseHeadersText(headersText);
+    const { headers, error } = parseHeadersText(headersText, t);
     if (error) return null;
     if (apiKey.trim()) {
       return { api_key: apiKey.trim(), mode, base_url: baseURL.trim(), proxy_url: proxyURL.trim(), custom_headers: headers };
@@ -535,7 +541,7 @@ function OpenCodeModelPicker({
       Object.keys(headers).length === Object.keys(savedHeaders).length &&
       Object.entries(headers).every(([name, val]) => savedHeaders[name] === val);
     return matchesSaved ? { account_id: account.id } : null;
-  }, [account, mode, apiKey, baseURL, proxyURL, headersText]);
+  }, [account, mode, apiKey, baseURL, proxyURL, headersText, t]);
   const [models, setModels] = useState<string[] | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -769,10 +775,10 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
 
   const handleAddSingle = async () => {
     if (!addAPIKey.trim()) {
-      showToast("请输入 OpenCode API Key", "warning");
+      showToast(t("accounts.openCode.apiKeyRequired"), "warning");
       return;
     }
-    const { headers, error: headerErr } = parseHeadersText(addCustomHeadersText);
+    const { headers, error: headerErr } = parseHeadersText(addCustomHeadersText, t);
     if (headerErr) {
       showToast(headerErr, "error");
       return;
@@ -794,8 +800,8 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
         custom_headers: Object.keys(headers).length > 0 ? headers : undefined,
         auto_sync: addAutoSync,
       });
-      const warn = res.warnings && res.warnings.length > 0 ? `（提示: ${res.warnings.join("; ")}）` : "";
-      showToast(`已添加 OpenCode 账号 ${res.name}${res.models > 0 ? `，同步 ${res.models} 个模型` : ""}${warn}`, "success");
+      const warn = res.warnings && res.warnings.length > 0 ? t("accounts.openCode.warningSuffix", { warnings: res.warnings.join("; ") }) : "";
+      showToast(`${t("accounts.openCode.addedAccount", { name: res.name })}${res.models > 0 ? t("accounts.openCode.addedModelsSuffix", { count: res.models }) : ""}${warn}`, "success");
       setShowAddModal(false);
       resetAddForm();
       void loadAccounts();
@@ -808,7 +814,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
 
   const handleBatchImport = async () => {
     if (!importContent.trim()) {
-      showToast("请粘贴 API Key 列表或 JSON 导入内容", "warning");
+      showToast(t("accounts.openCode.importContentRequired"), "warning");
       return;
     }
     setAddSubmitting(true);
@@ -821,7 +827,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
         auto_sync: importAutoSync,
       });
       showToast(
-        `导入完成：成功 ${res.imported}，重复 ${res.duplicates}，失败 ${res.failed}`,
+        t("accounts.openCode.importDone", { imported: res.imported, duplicates: res.duplicates, failed: res.failed }),
         res.failed > 0 && res.imported === 0 ? "error" : "success",
       );
       if (res.imported > 0) {
@@ -897,7 +903,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
 
   const handleSaveEdit = async () => {
     if (!editingAccount) return;
-    const { headers, error: headerErr } = parseHeadersText(editCustomHeadersText);
+    const { headers, error: headerErr } = parseHeadersText(editCustomHeadersText, t);
     if (headerErr) {
       showToast(headerErr, "error");
       return;
@@ -923,7 +929,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
         group_ids: editGroupIDs,
         allowed_api_key_ids: editAllowedKeyIDs,
       });
-      showToast("已保存 OpenCode 账号配置", "success");
+      showToast(t("accounts.openCode.savedConfig"), "success");
       setEditingAccount(null);
       void loadAccounts();
     } catch (err) {
@@ -937,8 +943,8 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
     setSyncingId(account.id);
     try {
       const res = await api.syncOpenCodeAccount(account.id);
-      const warn = res.warnings && res.warnings.length > 0 ? `（${res.warnings.join("; ")}）` : "";
-      showToast(`同步完成：${res.models?.length ?? 0} 个模型${warn}`, "success");
+      const warn = res.warnings && res.warnings.length > 0 ? t("accounts.openCode.parenSuffix", { text: res.warnings.join("; ") }) : "";
+      showToast(`${t("accounts.openCode.syncDone", { count: res.models?.length ?? 0 })}${warn}`, "success");
       void loadAccounts();
     } catch (err) {
       showToast(getErrorMessage(err), "error");
@@ -951,7 +957,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
     setSyncingAll(true);
     try {
       const res = await api.syncAllOpenCodeAccounts();
-      showToast(`批量同步完成：成功 ${res.succeeded}，失败 ${res.failed}`, res.failed > 0 && res.succeeded === 0 ? "error" : "success");
+      showToast(t("accounts.openCode.syncAllDone", { succeeded: res.succeeded, failed: res.failed }), res.failed > 0 && res.succeeded === 0 ? "error" : "success");
       void loadAccounts();
     } catch (err) {
       showToast(getErrorMessage(err), "error");
@@ -965,7 +971,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
     try {
       const blob = await api.exportOpenCodeAccounts(ids);
       downloadNamedBlob(blob, "opencode-accounts.json");
-      showToast("已导出 OpenCode 账号", "success");
+      showToast(t("accounts.openCode.exported"), "success");
     } catch (err) {
       showToast(getErrorMessage(err), "error");
     } finally {
@@ -976,7 +982,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
   const handleToggleEnabled = async (account: AccountRow) => {
     try {
       await api.toggleAccountEnabled(account.id, !account.enabled);
-      showToast(account.enabled ? "已暂停调度" : "已恢复调度", "success");
+      showToast(account.enabled ? t("accounts.openCode.schedulingPaused") : t("accounts.openCode.schedulingResumed"), "success");
       void loadAccounts();
     } catch (err) {
       showToast(getErrorMessage(err), "error");
@@ -985,15 +991,15 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
 
   const handleDeleteOne = async (account: AccountRow) => {
     const ok = await confirm({
-      title: "删除 OpenCode 账号",
-      description: `确定删除账号「${accountLabel(account)}」吗？`,
-      confirmText: "删除",
+      title: t("accounts.openCode.deleteTitle"),
+      description: t("accounts.openCode.deleteConfirm", { name: accountLabel(account) }),
+      confirmText: t("common.delete"),
       confirmVariant: "destructive",
     });
     if (!ok) return;
     try {
       await api.deleteAccount(account.id);
-      showToast("已删除账号", "success");
+      showToast(t("accounts.openCode.deleted"), "success");
       void loadAccounts();
     } catch (err) {
       showToast(getErrorMessage(err), "error");
@@ -1004,15 +1010,15 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
     const ids = Array.from(selectedIds);
     if (ids.length === 0) return;
     const ok = await confirm({
-      title: "批量删除 OpenCode 账号",
-      description: `确定删除已选中的 ${ids.length} 个 OpenCode 账号吗？`,
-      confirmText: "删除",
+      title: t("accounts.openCode.batchDeleteTitle"),
+      description: t("accounts.openCode.batchDeleteConfirm", { count: ids.length }),
+      confirmText: t("common.delete"),
       confirmVariant: "destructive",
     });
     if (!ok) return;
     try {
       await api.batchDeleteAccounts(ids);
-      showToast(`已删除 ${ids.length} 个账号`, "success");
+      showToast(t("accounts.openCode.batchDeleted", { count: ids.length }), "success");
       void loadAccounts();
     } catch (err) {
       showToast(getErrorMessage(err), "error");
@@ -1024,7 +1030,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
     if (ids.length === 0) return;
     try {
       await api.batchUpdateAccounts({ ids, enabled });
-      showToast(enabled ? `已启用 ${ids.length} 个账号` : `已暂停 ${ids.length} 个账号`, "success");
+      showToast(enabled ? t("accounts.openCode.batchEnabled", { count: ids.length }) : t("accounts.openCode.batchPaused", { count: ids.length }), "success");
       void loadAccounts();
     } catch (err) {
       showToast(getErrorMessage(err), "error");
@@ -1053,34 +1059,34 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
   }, [addBaseURL, addAnthropicBaseURL, addProtocolRules, addCustomHeadersText]);
 
   const addHeaderError = useMemo(
-    () => (addCustomHeadersText.trim() ? parseHeadersText(addCustomHeadersText).error : null),
-    [addCustomHeadersText],
+    () => (addCustomHeadersText.trim() ? parseHeadersText(addCustomHeadersText, t).error : null),
+    [addCustomHeadersText, t],
   );
   const editHeaderError = useMemo(
-    () => (editCustomHeadersText.trim() ? parseHeadersText(editCustomHeadersText).error : null),
-    [editCustomHeadersText],
+    () => (editCustomHeadersText.trim() ? parseHeadersText(editCustomHeadersText, t).error : null),
+    [editCustomHeadersText, t],
   );
-  const importSummary = useMemo(() => detectImportSummary(importContent), [importContent]);
+  const importSummary = useMemo(() => detectImportSummary(importContent, t), [importContent, t]);
 
   return (
     <div className="space-y-4">
       <PageHeader
-        title="OpenCode 账号池"
-        description="支持 OpenCode Go（订阅三窗口额度）与 Zen（按量），同一 API Key 自动按模型分流 Responses / Chat / Anthropic 三协议"
+        title={t("accounts.openCode.pageTitle")}
+        description={t("accounts.openCode.pageDesc")}
         titleAdornment={headerSlot}
         hideTitle={Boolean(headerSlot)}
         actionsBelow={Boolean(headerSlot)}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="outline" size="sm" onClick={() => setShowGroupManager(true)}>
-              <Sliders className="mr-1.5 size-3.5" /> 分组管理
+              <Sliders className="mr-1.5 size-3.5" /> {t("accounts.openCode.groupManage")}
             </Button>
             <Button variant="outline" size="sm" disabled={syncingAll} onClick={() => void handleSyncAll()}>
               {syncingAll ? <Loader2 className="mr-1.5 size-3.5 animate-spin" /> : <RefreshCw className="mr-1.5 size-3.5" />}
-              同步全部额度/模型
+              {t("accounts.openCode.syncAll")}
             </Button>
             <Button variant="outline" size="sm" disabled={exporting} onClick={() => void handleExport()}>
-              <Download className="mr-1.5 size-3.5" /> 导出
+              <Download className="mr-1.5 size-3.5" /> {t("accounts.export")}
             </Button>
             <Button
               size="sm"
@@ -1089,7 +1095,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
                 setShowAddModal(true);
               }}
             >
-              <Plus className="mr-1.5 size-3.5" /> 添加账号
+              <Plus className="mr-1.5 size-3.5" /> {t("accounts.openCode.addAccount")}
             </Button>
           </div>
         }
@@ -1098,7 +1104,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
       {summary && (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
           <CompactStat
-            label="总账号"
+            label={t("accounts.openCode.statTotal")}
             value={summary.total}
             tone="neutral"
             active={statusFilter === "all" && modeFilter === "all"}
@@ -1109,7 +1115,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
             }}
           />
           <CompactStat
-            label="可用"
+            label={t("accounts.openCode.statusNormal")}
             value={summary.normal}
             tone="success"
             active={statusFilter === "normal"}
@@ -1119,7 +1125,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
             }}
           />
           <CompactStat
-            label="限流"
+            label={t("accounts.openCode.statusRateLimited")}
             value={summary.rate_limited}
             tone="warning"
             active={statusFilter === "rate_limited"}
@@ -1129,7 +1135,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
             }}
           />
           <CompactStat
-            label="异常"
+            label={t("accounts.openCode.statusAbnormal")}
             value={summary.abnormal}
             tone="danger"
             active={statusFilter === "abnormal"}
@@ -1139,7 +1145,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
             }}
           />
           <CompactStat
-            label="Go 订阅"
+            label={t("accounts.openCode.goSubscription")}
             value={goCount}
             tone="neutral"
             active={modeFilter === "go"}
@@ -1149,7 +1155,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
             }}
           />
           <CompactStat
-            label="Zen 按量"
+            label={t("accounts.openCode.zenPayg")}
             value={zenCount}
             tone="neutral"
             active={modeFilter === "zen"}
@@ -1169,7 +1175,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
               <Input
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
-                placeholder="搜索名称 / 邮箱 / 备注…"
+                placeholder={t("accounts.openCode.searchPlaceholder")}
                 className="h-8 pl-8 text-xs"
               />
             </div>
@@ -1181,9 +1187,9 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
                 setPage(1);
               }}
               options={[
-                { value: "all", label: "全部", count: summary?.total ?? total },
-                { value: "go", label: "Go 订阅", count: goCount, dotClassName: "bg-emerald-500" },
-                { value: "zen", label: "Zen 按量", count: zenCount, dotClassName: "bg-sky-500" },
+                { value: "all", label: t("common.all"), count: summary?.total ?? total },
+                { value: "go", label: t("accounts.openCode.goSubscription"), count: goCount, dotClassName: "bg-emerald-500" },
+                { value: "zen", label: t("accounts.openCode.zenPayg"), count: zenCount, dotClassName: "bg-sky-500" },
               ]}
             />
 
@@ -1193,7 +1199,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
                 setStatusFilter(value);
                 setPage(1);
               }}
-              options={STATUS_OPTIONS}
+              options={STATUS_OPTIONS.map((o) => ({ value: o.value, label: t(o.labelKey) }))}
               compact
               className="w-32"
             />
@@ -1214,22 +1220,22 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
 
           {selectedIds.size > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/20 bg-primary/5 px-3 py-2 text-xs">
-              <span className="font-medium">已选中 {selectedIds.size} 个账号</span>
+              <span className="font-medium">{t("accounts.openCode.selectedCount", { count: selectedIds.size })}</span>
               <div className="flex flex-wrap items-center gap-1.5">
                 <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => void handleBatchEnabled(true)}>
-                  <Power className="mr-1 size-3" /> 启用
+                  <Power className="mr-1 size-3" /> {t("accounts.enable")}
                 </Button>
                 <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => void handleBatchEnabled(false)}>
-                  <PowerOff className="mr-1 size-3" /> 暂停
+                  <PowerOff className="mr-1 size-3" /> {t("accounts.openCode.pause")}
                 </Button>
                 <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setShowBatchGroupModal(true)}>
-                  <Sliders className="mr-1 size-3" /> 分配分组
+                  <Sliders className="mr-1 size-3" /> {t("accounts.openCode.assignGroup")}
                 </Button>
                 <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => void handleExport(Array.from(selectedIds))}>
-                  <Download className="mr-1 size-3" /> 导出选中
+                  <Download className="mr-1 size-3" /> {t("accounts.openCode.exportSelected")}
                 </Button>
                 <Button size="sm" variant="destructive" className="h-7 text-xs" onClick={() => void handleBatchDelete()}>
-                  <Trash2 className="mr-1 size-3" /> 删除
+                  <Trash2 className="mr-1 size-3" /> {t("common.delete")}
                 </Button>
               </div>
             </div>
@@ -1239,8 +1245,8 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
             loading={loading && accounts.length === 0}
             isEmpty={!loading && accounts.length === 0}
             emptyIcon={<ChannelLogo channel="opencode" size={28} />}
-            emptyTitle="暂无 OpenCode 账号"
-            emptyDescription="添加 OpenCode Go（订阅）或 Zen（按量）API Key，支持从 Sub2API 导出 JSON 一键导入。"
+            emptyTitle={t("accounts.openCode.emptyTitle")}
+            emptyDescription={t("accounts.openCode.emptyDesc")}
             action={
               <Button
                 size="sm"
@@ -1249,7 +1255,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
                   setShowAddModal(true);
                 }}
               >
-                <Plus className="mr-1.5 size-3.5" /> 添加 OpenCode 账号
+                <Plus className="mr-1.5 size-3.5" /> {t("accounts.openCode.addTitle")}
               </Button>
             }
           >
@@ -1258,14 +1264,14 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
                 <TableHeader>
                   <TableRow>
                     <TableHead className="w-9">
-                      <input type="checkbox" checked={allSelected} onChange={toggleSelectAll} aria-label="全选" />
+                      <input type="checkbox" checked={allSelected} onChange={toggleSelectAll} aria-label={t("accounts.selectAll")} />
                     </TableHead>
-                    <TableHead>账号 / 模式</TableHead>
-                    <TableHead>状态</TableHead>
-                    <TableHead>额度窗口 (Go)</TableHead>
-                    <TableHead>模型 / 路由</TableHead>
-                    <TableHead>代理</TableHead>
-                    <TableHead className="text-right">操作</TableHead>
+                    <TableHead>{t("accounts.openCode.colAccountMode")}</TableHead>
+                    <TableHead>{t("accounts.openCode.colStatus")}</TableHead>
+                    <TableHead>{t("accounts.openCode.colUsage")}</TableHead>
+                    <TableHead>{t("accounts.openCode.colModels")}</TableHead>
+                    <TableHead>{t("accounts.openCode.colProxy")}</TableHead>
+                    <TableHead className="text-right">{t("common.actions")}</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -1329,7 +1335,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
                                       : "bg-sky-500/15 text-sky-700 dark:text-sky-300",
                                   )}
                                 >
-                                  {mode === "go" ? "Go 订阅" : "Zen 按量"}
+                                  {mode === "go" ? t("accounts.openCode.goSubscription") : t("accounts.openCode.zenPayg")}
                                 </span>
                               </div>
                               {acc.base_url ? (
@@ -1350,13 +1356,13 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
                           <div className="space-y-0.5 text-xs">
                             <div className="text-foreground/90">
                               {explicitModels > 0
-                                ? `白名单 ${explicitModels} 个`
+                                ? t("accounts.openCode.allowlistCount", { count: explicitModels })
                                 : catalogModels > 0
-                                  ? `目录 ${catalogModels} 个`
-                                  : "默认目录"}
+                                  ? t("accounts.openCode.catalogCount", { count: catalogModels })
+                                  : t("accounts.openCode.defaultCatalog")}
                             </div>
                             <div className="text-[11px] text-muted-foreground">
-                              {customRuleCount > 0 ? `自定义规则 ${customRuleCount} 条` : `内置 ${mode === "zen" ? "Zen" : "Go"} 协议分流`}
+                              {customRuleCount > 0 ? t("accounts.openCode.customRuleCount", { count: customRuleCount }) : t("accounts.openCode.builtinRouting", { mode: mode === "zen" ? "Zen" : "Go" })}
                             </div>
                           </div>
                         </TableCell>
@@ -1374,7 +1380,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
                               size="icon"
                               className="h-7 w-7"
                               disabled={syncingId === acc.id}
-                              title="同步模型与额度"
+                              title={t("accounts.openCode.syncModelsUsage")}
                               onClick={() => void handleSyncOne(acc)}
                             >
                               <RefreshCw className={cn("size-3.5", syncingId === acc.id && "animate-spin")} />
@@ -1383,7 +1389,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
                               variant="ghost"
                               size="icon"
                               className="h-7 w-7"
-                              title="测试连通性"
+                              title={t("accounts.openCode.testConnection")}
                               onClick={() => setTestingAccount(acc)}
                             >
                               <Zap className="size-3.5" />
@@ -1392,7 +1398,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
                               variant="ghost"
                               size="icon"
                               className="h-7 w-7"
-                              title="编辑配置"
+                              title={t("accounts.openCode.editConfig")}
                               onClick={() => void openEditModal(acc)}
                             >
                               <Pencil className="size-3.5" />
@@ -1401,7 +1407,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
                               variant="ghost"
                               size="icon"
                               className="h-7 w-7"
-                              title={acc.enabled ? "暂停调度" : "恢复调度"}
+                              title={acc.enabled ? t("accounts.openCode.pauseScheduling") : t("accounts.openCode.resumeScheduling")}
                               onClick={() => void handleToggleEnabled(acc)}
                             >
                               {acc.enabled ? <PowerOff className="size-3.5 text-amber-600" /> : <Power className="size-3.5 text-emerald-600" />}
@@ -1410,7 +1416,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
                               variant="ghost"
                               size="icon"
                               className="h-7 w-7 text-muted-foreground hover:text-destructive"
-                              title="删除"
+                              title={t("common.delete")}
                               onClick={() => void handleDeleteOne(acc)}
                             >
                               <Trash2 className="size-3.5" />
@@ -1453,7 +1459,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
             <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg border border-border/80 bg-muted/50 shadow-2xs">
               <ChannelLogo channel="opencode" size={16} />
             </span>
-            <span>添加 OpenCode 账号</span>
+            <span>{t("accounts.openCode.addTitle")}</span>
           </span>
         }
         contentClassName="sm:max-w-[680px]"
@@ -1471,23 +1477,23 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
               />
               <span className="text-xs text-muted-foreground">
                 {addTab === "single"
-                  ? `添加时立即同步模型${addMode === "go" ? "与 Go 额度" : ""}`
-                  : "导入时立即同步模型与 Go 额度"}
+                  ? (addMode === "go" ? t("accounts.openCode.autoSyncAddGo") : t("accounts.openCode.autoSyncAdd"))
+                  : t("accounts.openCode.autoSyncImport")}
               </span>
             </label>
             <div className="flex items-center justify-end gap-2">
               <Button variant="outline" size="sm" disabled={addSubmitting} onClick={() => setShowAddModal(false)}>
-                取消
+                {t("common.cancel")}
               </Button>
               {addTab === "single" ? (
                 <Button size="sm" disabled={addSubmitting || addModels?.length === 0} onClick={() => void handleAddSingle()}>
                   {addSubmitting ? <Loader2 className="mr-1.5 size-3.5 animate-spin" /> : null}
-                  保存并添加
+                  {t("accounts.openCode.saveAndAdd")}
                 </Button>
               ) : (
                 <Button size="sm" disabled={addSubmitting} onClick={() => void handleBatchImport()}>
                   {addSubmitting ? <Loader2 className="mr-1.5 size-3.5 animate-spin" /> : null}
-                  开始导入
+                  {t("accounts.openCode.startImport")}
                 </Button>
               )}
             </div>
@@ -1505,7 +1511,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
               label: (
                 <>
                   <KeyRound className="size-3.5" />
-                  <span>单个添加</span>
+                  <span>{t("accounts.openCode.tabSingle")}</span>
                 </>
               ),
             },
@@ -1514,7 +1520,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
               label: (
                 <>
                   <Upload className="size-3.5" />
-                  <span>批量导入 / Sub2API JSON</span>
+                  <span>{t("accounts.openCode.tabImport")}</span>
                 </>
               ),
             },
@@ -1526,12 +1532,12 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
             {/* 基础凭据 */}
             <section className="space-y-3.5 rounded-xl border border-border/75 bg-card p-4 shadow-2xs">
               <div>
-                <FieldLabel>接入模式</FieldLabel>
+                <FieldLabel>{t("accounts.openCode.accessMode")}</FieldLabel>
                 <OpenCodeModeCards value={addMode} onChange={setAddMode} disabled={addSubmitting} />
               </div>
 
               <div>
-                <FieldLabel required hint="支持 OpenCode Go / Zen Key">
+                <FieldLabel required hint={t("accounts.openCode.apiKeyHint")}>
                   API Key
                 </FieldLabel>
                 <div className="relative">
@@ -1547,7 +1553,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
                     type="button"
                     tabIndex={-1}
                     onClick={() => setShowAddAPIKey((prev) => !prev)}
-                    aria-label={showAddAPIKey ? "隐藏 API Key" : "显示 API Key"}
+                    aria-label={showAddAPIKey ? t("accounts.openCode.hideApiKey") : t("accounts.openCode.showApiKey")}
                     className="absolute inset-y-0 right-0 flex w-9 items-center justify-center text-muted-foreground transition-colors hover:text-foreground"
                   >
                     {showAddAPIKey ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
@@ -1557,16 +1563,16 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
-                  <FieldLabel optional>名称</FieldLabel>
+                  <FieldLabel optional>{t("common.name")}</FieldLabel>
                   <Input
                     value={addName}
                     onChange={(e) => setAddName(e.target.value)}
-                    placeholder="默认按模式与 Key 后缀生成"
+                    placeholder={t("accounts.openCode.namePlaceholder")}
                     className="h-9 text-xs"
                   />
                 </div>
                 <div>
-                  <FieldLabel optional>备注邮箱</FieldLabel>
+                  <FieldLabel optional>{t("accounts.openCode.noteEmail")}</FieldLabel>
                   <Input
                     value={addEmail}
                     onChange={(e) => setAddEmail(e.target.value)}
@@ -1582,10 +1588,10 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
                   <Globe className="size-3.5 text-muted-foreground" />
-                  <span>网络代理</span>
-                  <span className="font-normal text-muted-foreground/80">可选</span>
+                  <span>{t("accounts.openCode.networkProxy")}</span>
+                  <span className="font-normal text-muted-foreground/80">{t("accounts.openCode.optional")}</span>
                 </div>
-                <span className="text-[11px] text-muted-foreground">可手填测试或直接从代理池绑定</span>
+                <span className="text-[11px] text-muted-foreground">{t("accounts.openCode.proxyHint")}</span>
               </div>
               <ProxyField value={addProxyURL} onChange={setAddProxyURL} proxies={proxies} label="" />
             </section>
@@ -1608,14 +1614,14 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
                   <SlidersHorizontal className="size-3.5 shrink-0 text-muted-foreground" />
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-xs font-semibold text-foreground">高级配置</span>
+                      <span className="text-xs font-semibold text-foreground">{t("accounts.openCode.advanced")}</span>
                       {addAdvancedCount > 0 ? (
                         <span className="inline-flex items-center rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary">
-                          已自定义 {addAdvancedCount} 项
+                          {t("accounts.openCode.advancedCustomized", { count: addAdvancedCount })}
                         </span>
                       ) : (
                         <span className="text-[11px] text-muted-foreground">
-                          Base URL、协议路由、自定义请求头
+                          {t("accounts.openCode.advancedSummary")}
                         </span>
                       )}
                     </div>
@@ -1633,7 +1639,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
                 <div className="space-y-4 border-t border-border/70 bg-muted/10 px-4 py-4">
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div>
-                      <FieldLabel optional>自定义 Base URL</FieldLabel>
+                      <FieldLabel optional>{t("accounts.openCode.customBaseUrl")}</FieldLabel>
                       <Input
                         value={addBaseURL}
                         onChange={(e) => setAddBaseURL(e.target.value)}
@@ -1655,8 +1661,8 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
                   <ProtocolRulesEditor mode={addMode} rules={addProtocolRules} onChange={setAddProtocolRules} />
 
                   <div>
-                    <FieldLabel optional hint="JSON 对象，支持覆盖 User-Agent">
-                      自定义请求头
+                    <FieldLabel optional hint={t("accounts.openCode.headersHintAdd")}>
+                      {t("accounts.openCode.customHeaders")}
                     </FieldLabel>
                     <Input
                       value={addCustomHeadersText}
@@ -1677,7 +1683,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
           <div className="space-y-4">
             {/* 默认接入模式 */}
             <section className="space-y-2.5 rounded-xl border border-border/75 bg-card p-4 shadow-2xs">
-              <FieldLabel hint="JSON 条目未指定模式时生效">默认接入模式</FieldLabel>
+              <FieldLabel hint={t("accounts.openCode.defaultModeHint")}>{t("accounts.openCode.defaultMode")}</FieldLabel>
               <OpenCodeModeCards value={importMode} onChange={setImportMode} disabled={addSubmitting} />
             </section>
 
@@ -1685,7 +1691,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
             <section className="space-y-2.5 rounded-xl border border-border/75 bg-card p-4 shadow-2xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <label className="text-xs font-semibold text-foreground">导入内容</label>
+                  <label className="text-xs font-semibold text-foreground">{t("accounts.openCode.importContent")}</label>
                   {importSummary ? (
                     <span className="inline-flex items-center rounded-md bg-muted px-2 py-0.5 font-mono text-[10px] font-medium text-muted-foreground">
                       {importSummary}
@@ -1708,7 +1714,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
                       className="h-7 px-2 text-[11px] text-muted-foreground hover:text-foreground"
                       onClick={() => setImportContent("")}
                     >
-                      清空
+                      {t("accounts.openCode.clear")}
                     </Button>
                   ) : null}
                   <Button
@@ -1718,7 +1724,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
                     className="h-7 px-2.5 text-xs"
                     onClick={() => importFileRef.current?.click()}
                   >
-                    <FolderOpen className="mr-1.5 size-3.5" /> 选择文件
+                    <FolderOpen className="mr-1.5 size-3.5" /> {t("accounts.openCode.chooseFile")}
                   </Button>
                 </div>
               </div>
@@ -1727,13 +1733,13 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
                 value={importContent}
                 onChange={(e) => setImportContent(e.target.value)}
                 className={TEXTAREA_CLASS}
-                placeholder={`粘贴 API Key 列表或导出的 JSON 内容…\n\n示例：\nsk-xxxxxxxx\n账号A,sk-yyyyyyyy`}
+                placeholder={t("accounts.openCode.importPlaceholder")}
               />
 
               <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-                <span className="text-muted-foreground/80">支持格式：</span>
-                <span className="rounded-md border border-border/60 bg-muted/40 px-2 py-0.5">每行 Key 或 名称,Key</span>
-                <span className="rounded-md border border-border/60 bg-muted/40 px-2 py-0.5">OpenCode 导出 JSON</span>
+                <span className="text-muted-foreground/80">{t("accounts.openCode.supportedFormats")}</span>
+                <span className="rounded-md border border-border/60 bg-muted/40 px-2 py-0.5">{t("accounts.openCode.formatLines")}</span>
+                <span className="rounded-md border border-border/60 bg-muted/40 px-2 py-0.5">{t("accounts.openCode.formatExport")}</span>
                 <span className="rounded-md border border-border/60 bg-muted/40 px-2 py-0.5">
                   Sub2API JSON (<code className="font-mono text-[10px]">opencode_go</code>)
                 </span>
@@ -1745,14 +1751,14 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
                   <Globe className="size-3.5 text-muted-foreground" />
-                  <span>默认代理与端点</span>
-                  <span className="font-normal text-muted-foreground/80">可选</span>
+                  <span>{t("accounts.openCode.defaultProxyEndpoint")}</span>
+                  <span className="font-normal text-muted-foreground/80">{t("accounts.openCode.optional")}</span>
                 </div>
-                <span className="text-[11px] text-muted-foreground">导入项未单独指定时回落</span>
+                <span className="text-[11px] text-muted-foreground">{t("accounts.openCode.defaultProxyHint")}</span>
               </div>
               <ProxyField value={importProxyURL} onChange={setImportProxyURL} proxies={proxies} label="" />
               <div>
-                <FieldLabel optional>默认 Base URL</FieldLabel>
+                <FieldLabel optional>{t("accounts.openCode.defaultBaseUrl")}</FieldLabel>
                 <Input
                   value={importBaseURL}
                   onChange={(e) => setImportBaseURL(e.target.value)}
@@ -1787,7 +1793,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-base font-semibold tracking-tight text-foreground">
-                    OpenCode 网关配置工作台
+                    {t("accounts.openCode.editTitle")}
                   </span>
                   <span className="inline-flex items-center rounded-md border border-border/80 bg-muted/60 px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground">
                     ID {editingAccount.id}
@@ -1800,7 +1806,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
                         : "bg-emerald-500/12 text-emerald-700 ring-emerald-500/25 dark:text-emerald-300",
                     )}
                   >
-                    {editMode === "zen" ? "Zen · 按量网关" : "Go · 订阅网关"}
+                    {editMode === "zen" ? t("accounts.openCode.zenGateway") : t("accounts.openCode.goGateway")}
                   </span>
                 </div>
                 <p className="mt-0.5 truncate text-xs font-normal text-muted-foreground">
@@ -1809,7 +1815,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
               </div>
             </div>
           ) : (
-            "编辑账号"
+            t("accounts.openCode.editAccount")
           )
         }
         contentClassName="sm:max-w-[980px]"
@@ -1826,24 +1832,24 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
                 ) : editModels?.length === 0 ? (
                   <span className="inline-flex items-center gap-1.5 font-medium text-destructive">
                     <AlertTriangle className="size-3.5 shrink-0" />
-                    <span className="truncate">请至少选择 1 个可用模型或切换为「使用全部模型」</span>
+                    <span className="truncate">{t("accounts.openCode.selectAtLeastOneModel")}</span>
                   </span>
                 ) : (
                   <span className="hidden truncate text-muted-foreground sm:inline">
-                    左侧控制网关连接与访问边界，右侧实时编排模型目录与协议分流
+                    {t("accounts.openCode.editFooterHint")}
                   </span>
                 )}
               </div>
               <div className="flex shrink-0 items-center gap-2">
                 <Button variant="outline" disabled={editSaving} onClick={closeEditModal}>
-                  取消
+                  {t("common.cancel")}
                 </Button>
                 <Button
                   disabled={editSaving || Boolean(editHeaderError) || editModels?.length === 0}
                   onClick={() => void handleSaveEdit()}
                 >
                   {editSaving ? <Loader2 className="size-3.5 animate-spin" /> : null}
-                  保存修改
+                  {t("accounts.openCode.saveChanges")}
                 </Button>
               </div>
             </div>
@@ -1852,7 +1858,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
       >
         {editLoading ? (
           <div className="flex min-h-56 items-center justify-center gap-2 p-6 text-sm text-muted-foreground">
-            <Loader2 className="size-4 animate-spin" /> 正在加载 OpenCode 网关配置…
+            <Loader2 className="size-4 animate-spin" /> {t("accounts.openCode.loadingConfig")}
           </div>
         ) : (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -1873,17 +1879,17 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
                       editMode === "zen" ? "bg-sky-500" : "bg-emerald-500",
                     )}
                   />
-                  <span>{editMode === "zen" ? "Zen 按量" : "Go 订阅"}</span>
+                  <span>{editMode === "zen" ? t("accounts.openCode.zenPayg") : t("accounts.openCode.goSubscription")}</span>
                 </span>
                 <ArrowRight className="size-3 text-muted-foreground/70" />
                 <span className="inline-flex items-center gap-1.5 rounded-lg border border-border/80 bg-background px-2.5 py-1 font-mono text-foreground shadow-2xs">
                   <Sparkles className="size-3 text-primary" />
                   <span>
                     {editModels === null
-                      ? "全部模型"
+                      ? t("accounts.openCode.allModels")
                       : editModels.length === 0
-                        ? "未选模型"
-                        : `白名单 ${editModels.length}`}
+                        ? t("accounts.openCode.noModelsSelected")
+                        : t("accounts.openCode.allowlistN", { count: editModels.length })}
                   </span>
                 </span>
                 <ArrowRight className="size-3 text-muted-foreground/70" />
@@ -1891,23 +1897,23 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
                   <Network className="size-3 text-primary" />
                   <span>
                     {editProtocolRules.length > 0
-                      ? `自定义 ${editProtocolRules.length} 条分流`
-                      : `内置 ${editMode === "zen" ? "Zen" : "Go"} 分流`}
+                      ? t("accounts.openCode.customRoutes", { count: editProtocolRules.length })
+                      : t("accounts.openCode.builtinRoutes", { mode: editMode === "zen" ? "Zen" : "Go" })}
                   </span>
                 </span>
                 <ArrowRight className="size-3 text-muted-foreground/70" />
                 <span className="inline-flex items-center gap-1.5 rounded-lg border border-border/80 bg-background px-2.5 py-1 text-foreground shadow-2xs">
                   <Globe className="size-3 text-muted-foreground" />
                   <span className="max-w-[160px] truncate font-mono">
-                    {editProxyURL.trim() ? "经代理出口" : "直连上游"}
+                    {editProxyURL.trim() ? t("accounts.openCode.viaProxy") : t("accounts.openCode.directUpstream")}
                   </span>
                 </span>
                 <span className="ml-auto hidden items-center gap-1.5 rounded-lg border border-border/70 bg-muted/40 px-2.5 py-1 text-muted-foreground lg:inline-flex">
                   <ShieldCheck className="size-3 text-primary" />
                   <span>
                     {editAllowedKeyIDs.length > 0
-                      ? `限定 ${editAllowedKeyIDs.length} 个 API Key`
-                      : "全部 API Key 可用"}
+                      ? t("accounts.openCode.restrictedKeys", { count: editAllowedKeyIDs.length })
+                      : t("accounts.openCode.allKeysAllowed")}
                   </span>
                 </span>
               </div>
@@ -1920,29 +1926,29 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
                 <section className="space-y-3 rounded-xl border border-border/75 bg-card p-3.5 shadow-2xs">
                   <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                     <UserRound className="size-3.5 text-primary" />
-                    <span>网关模式与身份</span>
+                    <span>{t("accounts.openCode.modeIdentity")}</span>
                   </div>
                   <OpenCodeModeCards value={editMode} onChange={setEditMode} disabled={editSaving} />
                   <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-1">
                     <div>
-                      <FieldLabel>名称</FieldLabel>
+                      <FieldLabel>{t("common.name")}</FieldLabel>
                       <Input value={editName} onChange={(e) => setEditName(e.target.value)} className="h-9 text-xs" />
                     </div>
                     <div>
-                      <FieldLabel optional>备注邮箱</FieldLabel>
+                      <FieldLabel optional>{t("accounts.openCode.noteEmail")}</FieldLabel>
                       <Input value={editEmail} onChange={(e) => setEditEmail(e.target.value)} className="h-9 text-xs" />
                     </div>
                   </div>
                   <div className="border-t border-border/50 pt-2.5">
-                    <FieldLabel optional hint="留空保持不变">
-                      更换 API Key
+                    <FieldLabel optional hint={t("accounts.openCode.keepUnchangedHint")}>
+                      {t("accounts.openCode.replaceApiKey")}
                     </FieldLabel>
                     <div className="relative">
                       <Input
                         type={showEditAPIKey ? "text" : "password"}
                         value={editAPIKey}
                         onChange={(e) => setEditAPIKey(e.target.value)}
-                        placeholder="留空不修改"
+                        placeholder={t("accounts.openCode.leaveBlankNoChange")}
                         autoComplete="off"
                         className="h-9 pr-9 font-mono text-xs"
                       />
@@ -1950,7 +1956,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
                         type="button"
                         tabIndex={-1}
                         onClick={() => setShowEditAPIKey((prev) => !prev)}
-                        aria-label={showEditAPIKey ? "隐藏 API Key" : "显示 API Key"}
+                        aria-label={showEditAPIKey ? t("accounts.openCode.hideApiKey") : t("accounts.openCode.showApiKey")}
                         className="absolute inset-y-0 right-0 flex w-9 items-center justify-center text-muted-foreground transition-colors hover:text-foreground"
                       >
                         {showEditAPIKey ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
@@ -1962,7 +1968,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
                 <section className="space-y-3 rounded-xl border border-border/75 bg-card p-3.5 shadow-2xs">
                   <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                     <Globe className="size-3.5 text-primary" />
-                    <span>双协议端点与代理</span>
+                    <span>{t("accounts.openCode.endpointsProxy")}</span>
                   </div>
                   <div className="space-y-2.5">
                     <div>
@@ -1996,34 +2002,34 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
                 <section className="space-y-3 rounded-xl border border-border/75 bg-card p-3.5 shadow-2xs">
                   <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                     <FolderOpen className="size-3.5 text-primary" />
-                    <span>分组与访问边界</span>
+                    <span>{t("accounts.openCode.groupsAccess")}</span>
                   </div>
                   <div className="space-y-2.5">
                     <div>
-                      <FieldLabel>所属分组</FieldLabel>
+                      <FieldLabel>{t("accounts.openCode.groups")}</FieldLabel>
                       <AccountGroupMultiSelect
                         groups={openCodeGroups}
                         value={editGroupIDs}
                         onChange={setEditGroupIDs}
-                        placeholder="选择分组"
-                        emptyLabel="暂无 OpenCode 分组"
-                        selectedLabel={`已选 ${editGroupIDs.length} 个分组`}
+                        placeholder={t("accounts.groupsPlaceholder")}
+                        emptyLabel={t("accounts.openCode.noGroups")}
+                        selectedLabel={t("accounts.openCode.selectedGroups", { count: editGroupIDs.length })}
                       />
                     </div>
                     <div>
-                      <FieldLabel optional hint="留空不限">
-                        限定 API Keys
+                      <FieldLabel optional hint={t("accounts.openCode.blankNoLimit")}>
+                        {t("accounts.openCode.restrictApiKeys")}
                       </FieldLabel>
                       <APIKeyMultiSelect
                         options={apiKeys}
                         value={editAllowedKeyIDs}
                         disabled={false}
                         onChange={setEditAllowedKeyIDs}
-                        allLabel="全部 API Key"
-                        selectedLabel={`已选 ${editAllowedKeyIDs.length} 个 Key`}
-                        placeholder="选择允许使用的 API Key"
-                        emptyLabel="暂无 API Key"
-                        emptyHint="可先在 API Keys 页面创建"
+                        allLabel={t("accounts.openCode.allApiKeys")}
+                        selectedLabel={t("accounts.openCode.selectedKeys", { count: editAllowedKeyIDs.length })}
+                        placeholder={t("accounts.openCode.selectAllowedKeys")}
+                        emptyLabel={t("accounts.openCode.noApiKeys")}
+                        emptyHint={t("accounts.openCode.noApiKeysHint")}
                       />
                     </div>
                   </div>
@@ -2038,10 +2044,10 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
                       <span className="flex size-6 items-center justify-center rounded-md bg-primary/10 text-primary">
                         <Sparkles className="size-3.5" />
                       </span>
-                      <span>上游模型目录与白名单</span>
+                      <span>{t("accounts.openCode.upstreamCatalog")}</span>
                     </div>
                     <span className="rounded-md bg-muted px-2 py-0.5 font-mono text-[11px] font-medium text-muted-foreground">
-                      {editModels === null ? "全部放行" : `${editModels.length} 个已选`}
+                      {editModels === null ? t("accounts.openCode.allowAll") : t("accounts.openCode.selectedModels", { count: editModels.length })}
                     </span>
                   </div>
                   <OpenCodeModelPicker
@@ -2071,7 +2077,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
                       <span className="flex size-6 items-center justify-center rounded-md bg-primary/10 text-primary">
                         <ArrowRightLeft className="size-3.5" />
                       </span>
-                      <span>高级覆盖（映射 & 请求头）</span>
+                      <span>{t("accounts.openCode.advancedOverrides")}</span>
                     </div>
                     <div className="inline-flex rounded-lg border border-border/70 bg-muted/45 p-0.5 text-xs">
                       <button
@@ -2084,7 +2090,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
                             : "text-muted-foreground hover:text-foreground",
                         )}
                       >
-                        模型映射
+                        {t("accounts.openCode.modelMapping")}
                       </button>
                       <button
                         type="button"
@@ -2096,7 +2102,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
                             : "text-muted-foreground hover:text-foreground",
                         )}
                       >
-                        <span>自定义请求头</span>
+                        <span>{t("accounts.openCode.customHeaders")}</span>
                         {editHeaderError ? (
                           <span className="size-1.5 rounded-full bg-destructive" />
                         ) : null}
@@ -2106,8 +2112,8 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
 
                   {editAdvancedTab === "mapping" ? (
                     <div className="space-y-1.5">
-                      <FieldLabel optional hint="JSON 对象，将客户端模型名改写为上游模型名">
-                        账号级模型映射
+                      <FieldLabel optional hint={t("accounts.openCode.mappingHint")}>
+                        {t("accounts.openCode.accountModelMapping")}
                       </FieldLabel>
                       <Input
                         value={editModelMapping}
@@ -2118,8 +2124,8 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
                     </div>
                   ) : (
                     <div className="space-y-1.5">
-                      <FieldLabel optional hint="JSON 对象，随上游出站请求附加">
-                        自定义请求头
+                      <FieldLabel optional hint={t("accounts.openCode.headersHintEdit")}>
+                        {t("accounts.openCode.customHeaders")}
                       </FieldLabel>
                       <textarea
                         value={editCustomHeadersText}
@@ -2171,7 +2177,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
             <section className="space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                  OpenCode 网关与协议分流
+                  {t("accounts.openCode.detailTitle")}
                 </h3>
                 <Button
                   type="button"
@@ -2187,7 +2193,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
                       syncingId === liveDetailAccount.id && "animate-spin",
                     )}
                   />
-                  同步模型与额度
+                  {t("accounts.openCode.syncModelsUsage")}
                 </Button>
               </div>
               <div
@@ -2200,26 +2206,26 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
               >
                 <div className="grid grid-cols-2 gap-2">
                   <div className="rounded-lg border border-border/70 bg-background/80 px-2.5 py-2">
-                    <div className="text-[10px] text-muted-foreground">接入模式</div>
+                    <div className="text-[10px] text-muted-foreground">{t("accounts.openCode.accessMode")}</div>
                     <div className="mt-0.5 font-semibold text-foreground">
-                      {detailMode === "zen" ? "Zen · 按量网关" : "Go · 订阅网关"}
+                      {detailMode === "zen" ? t("accounts.openCode.zenGateway") : t("accounts.openCode.goGateway")}
                     </div>
                   </div>
                   <div className="rounded-lg border border-border/70 bg-background/80 px-2.5 py-2">
-                    <div className="text-[10px] text-muted-foreground">模型目录</div>
+                    <div className="text-[10px] text-muted-foreground">{t("accounts.openCode.modelCatalog")}</div>
                     <div className="mt-0.5 font-mono font-semibold text-foreground">
                       {(liveDetailAccount.models?.length ?? 0) > 0
-                        ? `白名单 ${liveDetailAccount.models?.length}`
+                        ? t("accounts.openCode.allowlistN", { count: liveDetailAccount.models?.length ?? 0 })
                         : (liveDetailAccount.opencode_catalog_models?.length ?? 0) > 0
-                          ? `目录 ${liveDetailAccount.opencode_catalog_models?.length}`
-                          : "默认全部"}
+                          ? t("accounts.openCode.catalogN", { count: liveDetailAccount.opencode_catalog_models?.length ?? 0 })
+                          : t("accounts.openCode.defaultAll")}
                     </div>
                   </div>
                 </div>
 
                 {liveDetailAccount.opencode_anthropic_base_url ? (
                   <div className="flex items-start justify-between gap-3 text-[11px]">
-                    <span className="shrink-0 text-muted-foreground">Anthropic 端点</span>
+                    <span className="shrink-0 text-muted-foreground">{t("accounts.openCode.anthropicEndpoint")}</span>
                     <span className="min-w-0 break-all text-right font-mono text-foreground">
                       {liveDetailAccount.opencode_anthropic_base_url}
                     </span>
@@ -2232,11 +2238,11 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
                       <Layers className="size-3" />
                       <span>
                         {(liveDetailAccount.opencode_protocol_rules?.length ?? 0) > 0
-                          ? "自定义分流规则"
-                          : `内置 ${detailMode === "zen" ? "Zen" : "Go"} 分流`}
+                          ? t("accounts.openCode.customRules")
+                          : t("accounts.openCode.builtinRoutes", { mode: detailMode === "zen" ? "Zen" : "Go" })}
                       </span>
                     </span>
-                    <span className="font-mono">{detailRules.length} 条</span>
+                    <span className="font-mono">{t("accounts.openCode.ruleCount", { count: detailRules.length })}</span>
                   </div>
                   <div className="flex flex-wrap gap-1">
                     {detailRules.slice(0, 6).map((rule) => (
@@ -2272,7 +2278,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
             void api
               .toggleAccountLock(liveDetailAccount.id, !liveDetailAccount.locked)
               .then(() => {
-                showToast(liveDetailAccount.locked ? "已解锁账号" : "已锁定账号", "success");
+                showToast(liveDetailAccount.locked ? t("accounts.openCode.unlocked") : t("accounts.openCode.locked"), "success");
                 void loadAccounts();
               })
               .catch((err) => showToast(getErrorMessage(err), "error"));
@@ -2281,7 +2287,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
             void api
               .resetAccountStatus(liveDetailAccount.id)
               .then(() => {
-                showToast("已重置账号状态", "success");
+                showToast(t("accounts.resetStatusSuccess"), "success");
                 void loadAccounts();
               })
               .catch((err) => showToast(getErrorMessage(err), "error"));
@@ -2290,7 +2296,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
             void api
               .updateAccountModelCooldownPolicy(liveDetailAccount.id, data)
               .then(() => {
-                showToast("已保存模型冷却策略", "success");
+                showToast(t("accounts.modelCooldownPolicySaved"), "success");
                 void loadAccounts();
               })
               .catch((err) => showToast(getErrorMessage(err), "error"));
@@ -2299,7 +2305,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
             void api
               .clearAccountModelCooldown(liveDetailAccount.id, model)
               .then(() => {
-                showToast(`已清除模型 ${model} 的冷却`, "success");
+                showToast(t("accounts.modelCooldownCleared", { model }), "success");
                 void loadAccounts();
               })
               .catch((err) => showToast(getErrorMessage(err), "error"));
@@ -2308,7 +2314,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
             void api
               .clearAllAccountModelCooldowns(liveDetailAccount.id)
               .then((res) => {
-                showToast(`已清除 ${res.cleared} 个模型冷却`, "success");
+                showToast(t("accounts.allModelCooldownsCleared", { count: res.cleared }), "success");
                 void loadAccounts();
               })
               .catch((err) => showToast(getErrorMessage(err), "error"));
@@ -2339,7 +2345,7 @@ export default function OpenCodeAccounts({ headerSlot }: { headerSlot?: ReactNod
         <AccountGroupManagerModal
           channel="opencode"
           groups={openCodeGroups}
-          title="OpenCode 分组管理"
+          title={t("accounts.openCode.groupManagerTitle")}
           onClose={() => setShowGroupManager(false)}
           onChanged={() => {
             void loadAux();

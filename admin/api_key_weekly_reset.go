@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/codex2api/internal/i18n"
 	"net/http"
 	"strconv"
 	"time"
@@ -66,7 +67,7 @@ func (h *Handler) ResetAPIKeyWeeklyQuota(c *gin.Context) {
 		id, result.RequestID, result.ExemptedCost, result.Replayed, security.SanitizeLog(c.ClientIP()),
 	))
 	c.JSON(http.StatusOK, gin.H{
-		"message":       "API Key 7 天用量已重置，对应实际费用已从 30 天限额计费用量中免计",
+		"message":       i18n.ForRequest(c.Request, "API Key 7 天用量已重置，对应实际费用已从 30 天限额计费用量中免计"),
 		"request_id":    result.RequestID,
 		"reset_at":      result.ResetAt,
 		"exempted_cost": result.ExemptedCost,

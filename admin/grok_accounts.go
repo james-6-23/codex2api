@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/codex2api/internal/i18n"
 	"net/http"
 	"strconv"
 	"strings"
@@ -247,7 +248,7 @@ func (h *Handler) AddGrokAccount(c *gin.Context) {
 	if err := h.bindImportedAccountGroups(ctx, []int64{id}, groupIDs); err != nil {
 		message += "，但分组绑定失败: " + err.Error()
 	}
-	c.JSON(http.StatusOK, gin.H{"message": message, "id": id, "group_ids": groupIDs})
+	c.JSON(http.StatusOK, gin.H{"message": i18n.ForRequest(c.Request, message), "id": id, "group_ids": groupIDs})
 }
 
 // UpdateGrokAccount 更新 Grok 账号的可编辑配置（PATCH /api/admin/accounts/:id/grok）。
@@ -411,7 +412,7 @@ func (h *Handler) BatchUpdateGrokModels(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"message": fmt.Sprintf("已更新 %d 个账号，失败 %d 个", success, failed),
+		"message": i18n.ForRequest(c.Request, fmt.Sprintf("已更新 %d 个账号，失败 %d 个", success, failed)),
 		"success": success,
 		"failed":  failed,
 		"models":  models,
@@ -824,5 +825,5 @@ func (h *Handler) BatchImportGrokAccounts(c *gin.Context) {
 	if err := h.bindImportedAccountGroups(ctx, createdIDs, groupIDs); err != nil {
 		response["group_bind_error"] = err.Error()
 	}
-	c.JSON(http.StatusOK, response)
+	writeLocalizedJSON(c, http.StatusOK, response)
 }

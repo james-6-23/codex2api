@@ -12,6 +12,7 @@ export interface GrokSSOImportSplit {
 export function splitGrokSSOImport(
   raw: string,
   chunkSize = GROK_SSO_IMPORT_CHUNK_SIZE,
+  formatParseError?: (message: string) => string,
 ): GrokSSOImportSplit {
   const size = chunkSize > 0 ? chunkSize : GROK_SSO_IMPORT_CHUNK_SIZE
   const trimmed = raw.trim()
@@ -23,7 +24,9 @@ export function splitGrokSSOImport(
       doc = JSON.parse(trimmed) as { accounts?: unknown }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
-      throw new Error(`解析 SSO 导入 JSON 失败: ${message}`)
+      throw new Error(
+        formatParseError ? formatParseError(message) : `解析 SSO 导入 JSON 失败: ${message}`,
+      )
     }
     const accounts = Array.isArray(doc.accounts) ? doc.accounts : []
     const payloads: string[] = []

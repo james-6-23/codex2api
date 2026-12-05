@@ -175,7 +175,7 @@ func sendAnthropicError(c *gin.Context, statusCode int, errType, message string)
 		"type": "error",
 		"error": gin.H{
 			"type":    errType,
-			"message": message,
+			"message": clientMessage(c, message),
 		},
 	})
 }
@@ -1672,7 +1672,7 @@ func (h *Handler) Messages(c *gin.Context) {
 							policyDetails = gin.H{"codex2api_policy": newAPIPolicyDecisionDetails(metadata)}
 						}
 					}
-					if err := writeAnthropicStreamErrorEvent(streamWriter, mapHTTPStatusToAnthropicError(failedOutcome.logStatusCode), failedOutcome.failureMessage, policyDetails); err != nil {
+					if err := writeAnthropicStreamErrorEvent(streamWriter, mapHTTPStatusToAnthropicError(failedOutcome.logStatusCode), clientMessage(c, failedOutcome.failureMessage), policyDetails); err != nil {
 						writeErr = err
 					}
 					return false
@@ -1684,7 +1684,7 @@ func (h *Handler) Messages(c *gin.Context) {
 					terminalFailurePayload = malformedToolArgumentsFailurePayload(translator.toolInputError)
 					gotTerminal = true
 					if visibleBody {
-						writeErr = writeAnthropicStreamErrorEvent(streamWriter, "api_error", translator.toolInputError.Error(), nil)
+						writeErr = writeAnthropicStreamErrorEvent(streamWriter, "api_error", clientMessage(c, translator.toolInputError.Error()), nil)
 					}
 					return false
 				}

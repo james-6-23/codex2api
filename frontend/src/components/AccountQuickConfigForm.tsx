@@ -45,11 +45,11 @@ function getDefaultScoreBias(planType?: string | null): number {
   return 0;
 }
 
-const SAVE_ERROR_TOAST: Record<QuickConfigReadySaveError, string> = {
-  invalid_headers: "自定义请求头必须是 JSON 对象，且所有值必须是字符串",
-  invalid_score: "自定义加权分必须在 -200 到 200 之间",
-  invalid_concurrency: "基础并发覆盖必须大于等于 1",
-  invalid_priority: "调度优先级必须在 -100 到 100 之间",
+const SAVE_ERROR_TOAST_KEY: Record<QuickConfigReadySaveError, string> = {
+  invalid_headers: "accounts.quickConfig.invalidHeaders",
+  invalid_score: "accounts.quickConfig.invalidScore",
+  invalid_concurrency: "accounts.quickConfig.invalidConcurrency",
+  invalid_priority: "accounts.quickConfig.invalidPriority",
 };
 
 export interface UseAccountQuickConfigOptions {
@@ -83,6 +83,7 @@ export function useAccountQuickConfig({
   includeHeaders,
   onSaved,
 }: UseAccountQuickConfigOptions): AccountQuickConfigController {
+  const { t } = useTranslation();
   const { showToast } = useToast();
 
   const [saving, setSaving] = useState(false);
@@ -213,7 +214,7 @@ export function useAccountQuickConfig({
       });
       if (!result.ok) {
         if (result.error !== "not_ready") {
-          showToast(SAVE_ERROR_TOAST[result.error], "error");
+          showToast(t(SAVE_ERROR_TOAST_KEY[result.error]), "error");
         }
         return false;
       }
@@ -233,13 +234,13 @@ export function useAccountQuickConfig({
         }
         if (!options?.silentToast) {
           showToast(
-            includeFingerprint ? "账号配置与设备指纹已保存" : "账号调度配置已保存",
+            includeFingerprint ? t("accounts.quickConfig.savedWithFingerprint") : t("accounts.quickConfig.saved"),
           );
         }
         onSaved?.();
         return true;
       } catch (err) {
-        showToast(`保存失败: ${getErrorMessage(err)}`, "error");
+        showToast(t("accounts.quickConfig.saveFailed", { error: getErrorMessage(err) }), "error");
         return false;
       } finally {
         setSaving(false);
@@ -254,6 +255,7 @@ export function useAccountQuickConfig({
       includeHeaders,
       showToast,
       onSaved,
+      t,
     ],
   );
 
@@ -367,7 +369,7 @@ export default function AccountQuickConfigForm({
             <div className="flex items-center gap-2 border-b border-border/50 pb-2">
               <Gauge className="size-4 text-amber-500" />
               <span className="text-xs font-bold uppercase tracking-wider text-foreground">
-                调度与并发加权
+                {t("accounts.quickConfig.schedulingSection")}
               </span>
             </div>
 
@@ -406,7 +408,7 @@ export default function AccountQuickConfigForm({
               </div>
               {scoreMode === "default" ? (
                 <div className="flex items-center justify-between rounded-lg border border-border/60 bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
-                  <span>跟随套餐默认</span>
+                  <span>{t("accounts.schedulerScoreAuto")}</span>
                   <span className="font-mono font-bold text-primary">
                     {formatSignedNumber(getDefaultScoreBias(account.plan_type))}
                   </span>
@@ -458,7 +460,7 @@ export default function AccountQuickConfigForm({
               </div>
               {concurrencyMode === "default" ? (
                 <div className="flex items-center justify-between rounded-lg border border-border/60 bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
-                  <span>跟随分组/全局</span>
+                  <span>{t("accounts.schedulerConcurrencyAuto")}</span>
                   <span className="font-mono font-bold text-primary">
                     {account.base_concurrency_effective ?? 2}
                   </span>
@@ -494,7 +496,7 @@ export default function AccountQuickConfigForm({
             <div className="flex items-center gap-2 border-b border-border/50 pb-2">
               <Globe className="size-4 text-indigo-500" />
               <span className="text-xs font-bold uppercase tracking-wider text-foreground">
-                防护与网络代理
+                {t("accounts.quickConfig.networkSection")}
               </span>
             </div>
 
@@ -534,7 +536,7 @@ export default function AccountQuickConfigForm({
 
             <div className="space-y-1.5 border-t border-border/40 pt-2">
               <label className="block text-xs font-semibold text-foreground">
-                代理服务器 (Proxy URL)
+                {t("accounts.quickConfig.proxyUrl")}
               </label>
               <Input
                 value={form.proxyUrl}
@@ -552,7 +554,7 @@ export default function AccountQuickConfigForm({
                     className="block text-xs font-semibold text-foreground"
                     htmlFor="upstream-request-id-header"
                   >
-                    上游请求 ID 响应头
+                    {t("accounts.quickConfig.requestIdHeader")}
                   </label>
                   <Input
                     id="upstream-request-id-header"
@@ -561,16 +563,16 @@ export default function AccountQuickConfigForm({
                     onChange={(e: ChangeEvent<HTMLInputElement>) =>
                       patchForm({ upstreamRequestIdHeader: e.target.value })
                     }
-                    placeholder="自动识别 X-Request-ID / Request-ID"
+                    placeholder={t("accounts.quickConfig.requestIdHeaderPlaceholder")}
                   />
                   <p className="text-[11px] text-muted-foreground">
-                    填写上游用于定位请求的响应头名称，留空自动识别。WebSocket 轮次不记录握手请求 ID。
+                    {t("accounts.quickConfig.requestIdHeaderHint")}
                   </p>
                 </div>
 
                 <div className="space-y-1.5 border-t border-border/40 pt-2">
                   <label className="block text-xs font-semibold text-foreground">
-                    自定义请求头 JSON
+                    {t("accounts.quickConfig.customHeaders")}
                   </label>
                   <textarea
                     rows={3}
@@ -590,7 +592,7 @@ export default function AccountQuickConfigForm({
             <div className="flex items-center gap-2 border-b border-border/50 pb-2">
               <Tag className="size-4 text-violet-500" />
               <span className="text-xs font-bold uppercase tracking-wider text-foreground">
-                标签与分组
+                {t("accounts.quickConfig.tagsSection")}
               </span>
             </div>
 

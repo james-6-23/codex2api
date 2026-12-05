@@ -53,7 +53,7 @@ func (h *Handler) ListQualityTestPrompts(c *gin.Context) {
 	defer cancel()
 	prompts, err := h.db.ListQualityTestPrompts(ctx)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "读取提示词预设失败"})
+		writeError(c, http.StatusInternalServerError, "读取提示词预设失败")
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"prompts": prompts})
@@ -63,24 +63,24 @@ func (h *Handler) CreateQualityTestPrompt(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 128*1024)
 	var req qualityTestPromptPayload
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的预设请求"})
+		writeError(c, http.StatusBadRequest, "无效的预设请求")
 		return
 	}
 	name, prompt, err := qualityTestPromptInput(req, nil)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, err.Error())
 		return
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
 	defer cancel()
 	id, err := h.db.InsertQualityTestPrompt(ctx, name, prompt)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "保存提示词预设失败"})
+		writeError(c, http.StatusInternalServerError, "保存提示词预设失败")
 		return
 	}
 	item, err := h.db.GetQualityTestPrompt(ctx, id)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "读取提示词预设失败"})
+		writeError(c, http.StatusInternalServerError, "读取提示词预设失败")
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"prompt": item})
@@ -89,38 +89,38 @@ func (h *Handler) CreateQualityTestPrompt(c *gin.Context) {
 func (h *Handler) UpdateQualityTestPrompt(c *gin.Context) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil || id <= 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的预设 ID"})
+		writeError(c, http.StatusBadRequest, "无效的预设 ID")
 		return
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 128*1024)
 	var req qualityTestPromptPayload
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的预设请求"})
+		writeError(c, http.StatusBadRequest, "无效的预设请求")
 		return
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
 	defer cancel()
 	existing, err := h.db.GetQualityTestPrompt(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
-		c.JSON(http.StatusNotFound, gin.H{"error": "提示词预设不存在"})
+		writeError(c, http.StatusNotFound, "提示词预设不存在")
 		return
 	}
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "读取提示词预设失败"})
+		writeError(c, http.StatusInternalServerError, "读取提示词预设失败")
 		return
 	}
 	name, prompt, err := qualityTestPromptInput(req, existing)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, err.Error())
 		return
 	}
 	if err := h.db.UpdateQualityTestPrompt(ctx, id, name, prompt); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "保存提示词预设失败"})
+		writeError(c, http.StatusInternalServerError, "保存提示词预设失败")
 		return
 	}
 	item, err := h.db.GetQualityTestPrompt(ctx, id)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "读取提示词预设失败"})
+		writeError(c, http.StatusInternalServerError, "读取提示词预设失败")
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"prompt": item})
@@ -129,14 +129,14 @@ func (h *Handler) UpdateQualityTestPrompt(c *gin.Context) {
 func (h *Handler) DeleteQualityTestPrompt(c *gin.Context) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil || id <= 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的预设 ID"})
+		writeError(c, http.StatusBadRequest, "无效的预设 ID")
 		return
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
 	defer cancel()
 	if err := h.db.DeleteQualityTestPrompt(ctx, id); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "删除提示词预设失败"})
+		writeError(c, http.StatusInternalServerError, "删除提示词预设失败")
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"message": "已删除"})
+	writeMessage(c, http.StatusOK, "已删除")
 }

@@ -155,7 +155,7 @@ export default function AntigravityQuotaDetailModal({
                   }`}
                 >
                   <ShieldCheck className="size-3.5" />
-                  <span>权限与协议能力</span>
+                  <span>{t("antigravity.quotaTabCapabilities")}</span>
                 </button>
               </div>
               <Badge variant="secondary" className="hidden text-[11px] sm:inline-flex">

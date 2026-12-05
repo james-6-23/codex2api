@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"github.com/codex2api/internal/i18n"
 	"net/http"
 	"time"
 
@@ -384,12 +385,14 @@ type runtimeAdminAuthResponse struct {
 	Configured bool   `json:"configured"`
 }
 
+// writeError / writeMessage translate the (Chinese source) message into the
+// language requested by the client (X-Codex-Lang, Accept-Language, CODEX_LANG).
 func writeError(c *gin.Context, statusCode int, message string) {
-	c.JSON(statusCode, errorResponse{Error: message})
+	c.JSON(statusCode, errorResponse{Error: i18n.ForRequest(c.Request, message)})
 }
 
 func writeMessage(c *gin.Context, statusCode int, message string) {
-	c.JSON(statusCode, messageResponse{Message: message})
+	c.JSON(statusCode, messageResponse{Message: i18n.ForRequest(c.Request, message)})
 }
 
 func writeInternalError(c *gin.Context, err error) {

@@ -287,7 +287,7 @@ func (h *Handler) sendNewAPIPromptCyberRestriction(c *gin.Context, cfg promptfil
 	apiErr := promptCyberRestrictionAPIError(restriction, newAPIPolicyDecisionDetails(metadata))
 	if requestUsesAnthropicErrorEnvelope(c) {
 		c.JSON(http.StatusBadRequest, gin.H{"type": "error", "error": gin.H{
-			"type": string(apiErr.Type), "message": apiErr.Message, "details": apiErr.Details,
+			"type": string(apiErr.Type), "message": clientMessage(c, apiErr.Message), "details": apiErr.Details,
 		}})
 		return true
 	}
@@ -748,7 +748,7 @@ func (h *Handler) rejectLockedPromptConversation(c *gin.Context, cfg promptfilte
 	apiErr := promptCyberRestrictionAPIError(restriction, nil)
 	if requestUsesAnthropicErrorEnvelope(c) {
 		c.JSON(http.StatusBadRequest, gin.H{"type": "error", "error": gin.H{
-			"type": string(apiErr.Type), "message": apiErr.Message, "details": apiErr.Details,
+			"type": string(apiErr.Type), "message": clientMessage(c, apiErr.Message), "details": apiErr.Details,
 		}})
 		return true
 	}

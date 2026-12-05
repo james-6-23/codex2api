@@ -42,6 +42,8 @@ export interface StartGrokImportJobInput {
   totalItems: number
   source: GrokImportJobSource
   chunks: Array<() => Promise<GrokImportChunkResult>>
+  /** Localized error shown when another import is already running. */
+  alreadyRunningMessage?: string
 }
 
 type Listener = (job: GrokImportJobSnapshot | null) => void
@@ -87,7 +89,7 @@ export function resetGrokImportJobForTests() {
 
 export function startGrokImportJob(input: StartGrokImportJobInput): Promise<void> {
   if (running) {
-    return Promise.reject(new Error("已有 Grok 导入任务在进行"))
+    return Promise.reject(new Error(input.alreadyRunningMessage ?? "已有 Grok 导入任务在进行"))
   }
   if (input.chunks.length === 0) {
     return Promise.resolve()

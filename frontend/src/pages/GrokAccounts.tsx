@@ -383,10 +383,11 @@ function GrokPlanBadge({
   compact?: boolean;
   className?: string;
 }) {
+  const { t } = useTranslation();
   const plan = resolveAccountGrokPlan(account);
   if (!plan) {
     return compact ? null : (
-      <span className="text-[12px] text-muted-foreground">未知</span>
+      <span className="text-[12px] text-muted-foreground">{t("accounts.unknown")}</span>
     );
   }
   const stale = account.grok_plan_display?.status !== undefined && account.grok_plan_display.status !== "fresh";
@@ -407,7 +408,7 @@ function GrokPlanBadge({
         className,
       )}
     >
-      {plan.display}{stale ? " · 过期" : ""}
+      {plan.display}{stale ? ` · ${t("grok.planStale")}` : ""}
     </span>
   );
 }
@@ -1453,7 +1454,9 @@ function GrokAccounts({
     }
     let split;
     try {
-      split = splitGrokSSOImport(ssoTokens);
+      split = splitGrokSSOImport(ssoTokens, undefined, (message) =>
+        t("grok.ssoImportJsonParseFailed", { message }),
+      );
     } catch (err) {
       showToast(getErrorMessage(err), "error");
       return;
@@ -1500,6 +1503,7 @@ function GrokAccounts({
     setShowImportPicker(false);
     void startGrokImportJob({
       title: t("grok.importProgressTitle"),
+      alreadyRunningMessage: t("grok.importAlreadyRunning"),
       totalItems,
       source,
       chunks,
@@ -1545,7 +1549,9 @@ function GrokAccounts({
     if (ssoFileInputRef.current) ssoFileInputRef.current.value = "";
     let split;
     try {
-      split = splitGrokSSOImport(text);
+      split = splitGrokSSOImport(text, undefined, (message) =>
+        t("grok.ssoImportJsonParseFailed", { message }),
+      );
     } catch (err) {
       showToast(getErrorMessage(err), "error");
       return;
@@ -3831,17 +3837,20 @@ function GrokAccounts({
               {editAccount ? (
                 <>
                   <span>
-                    模型 {editForm.models.length > 0 ? editForm.models.length : "默认"}
+                    {t("grok.editFooterModels", {
+                      value:
+                        editForm.models.length > 0
+                          ? editForm.models.length
+                          : t("accounts.editModal.defaultValue"),
+                    })}
                   </span>
                   <span className="mx-1.5 opacity-50">·</span>
                   <span>
-                    映射{" "}
-                    {
-                      editModelMappingEntries.filter(
+                    {t("grok.editFooterMappings", {
+                      count: editModelMappingEntries.filter(
                         (entry) => entry.from.trim() || entry.to.trim(),
-                      ).length
-                    }{" "}
-                    条
+                      ).length,
+                    })}
                   </span>
                 </>
               ) : null}
@@ -3899,7 +3908,7 @@ function GrokAccounts({
                         setEditForm((f) => ({ ...f, models: [] }))
                       }
                     >
-                      清空
+                      {t("accounts.supportedModelsClearAll")}
                     </Button>
                   ) : null}
                 </div>
@@ -3926,7 +3935,7 @@ function GrokAccounts({
                   disabled={!editModelDraft.trim()}
                 >
                   <Plus className="size-3.5" />
-                  添加
+                  {t("accounts.openaiModelsAdd")}
                 </Button>
               </div>
 
@@ -3946,7 +3955,7 @@ function GrokAccounts({
                         type="button"
                         onClick={() => editRemoveModel(model)}
                         className="rounded-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                        aria-label={`移除 ${model}`}
+                        aria-label={t("grok.removeModel", { model })}
                       >
                         <X className="size-3" />
                       </button>
@@ -3983,9 +3992,9 @@ function GrokAccounts({
 
               <div className="space-y-2">
                 <div className="hidden grid-cols-[minmax(0,1fr)_20px_minmax(0,1fr)_36px] items-center gap-2 px-0.5 text-[11px] font-medium text-muted-foreground sm:grid">
-                  <span>源模型名（客户端请求）</span>
+                  <span>{t("grok.mappingSourceHeader")}</span>
                   <span />
-                  <span>目标模型名（上游发送）</span>
+                  <span>{t("grok.mappingTargetHeader")}</span>
                   <span />
                 </div>
                 {editModelMappingEntries.map((entry, index) => (
@@ -4042,7 +4051,7 @@ function GrokAccounts({
                 <span className="flex size-6 items-center justify-center rounded-md bg-primary/10 text-primary">
                   <Globe className="size-3.5" />
                 </span>
-                <span>连接与网络代理</span>
+                <span>{t("grok.editSectionConnection")}</span>
               </div>
 
               {/* OAuth 账号端点固定为官方 cli-chat-proxy，不显示 Base URL；
@@ -4063,9 +4072,9 @@ function GrokAccounts({
                 </div>
               ) : (
                 <div className="flex items-center justify-between gap-2 rounded-lg border border-border/60 bg-muted/25 px-3 py-2 text-xs text-muted-foreground">
-                  <span>上游端点</span>
+                  <span>{t("grok.upstreamEndpoint")}</span>
                   <span className="font-mono text-[11px] text-foreground">
-                    官方 OAuth 端点（固定）
+                    {t("grok.oauthEndpointFixed")}
                   </span>
                 </div>
               )}

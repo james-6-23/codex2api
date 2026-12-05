@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"github.com/codex2api/internal/i18n"
 	"net/http"
 	"strconv"
 	"strings"
@@ -94,7 +95,7 @@ func (h *Handler) RefreshAccountSubscription(c *gin.Context) {
 			retryAfter := int((subscriptionManualRefreshMinInterval - elapsed).Seconds()) + 1
 			c.Header("Retry-After", strconv.Itoa(retryAfter))
 			c.JSON(http.StatusTooManyRequests, gin.H{
-				"error":        "刚刚已查询过订阅状态，请稍后再试",
+				"error":        i18n.ForRequest(c.Request, "刚刚已查询过订阅状态，请稍后再试"),
 				"retry_after":  retryAfter,
 				"subscription": account.SubscriptionStatusView(now),
 			})
@@ -103,7 +104,7 @@ func (h *Handler) RefreshAccountSubscription(c *gin.Context) {
 	}
 	if !account.BeginSubscriptionSync() {
 		c.JSON(http.StatusTooManyRequests, gin.H{
-			"error":        "订阅状态同步进行中",
+			"error":        i18n.ForRequest(c.Request, "订阅状态同步进行中"),
 			"retry_after":  5,
 			"subscription": account.SubscriptionStatusView(now),
 		})

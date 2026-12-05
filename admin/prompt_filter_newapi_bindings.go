@@ -331,7 +331,7 @@ func (h *Handler) DeletePromptFilterNewAPIBinding(c *gin.Context) {
 		writeInternalError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"message": "平台绑定已删除"})
+	writeMessage(c, http.StatusOK, "平台绑定已删除")
 }
 
 func promptFilterBindingMutationContext(c *gin.Context) (context.Context, context.CancelFunc) {

@@ -3191,7 +3191,7 @@ function EditAccountModal({
     },
   ];
 
-  const liveConcurrency = concurrency.trim() || String(account.base_concurrency_effective ?? "默认");
+  const liveConcurrency = concurrency.trim() || String(account.base_concurrency_effective ?? t("accounts.editModal.defaultValue"));
   const livePriority = priority.trim() || "0";
   const liveScoreBias = scoreBias.trim()
     ? Number(scoreBias.trim()) > 0
@@ -3200,7 +3200,7 @@ function EditAccountModal({
     : "0";
   const livePauseSummary = isAPIKeyAccount
     ? "API Key"
-    : `${pause5h.trim() ? `${pause5h.trim()}%` : "默认"} / ${pause7d.trim() ? `${pause7d.trim()}%` : "默认"}`;
+    : `${pause5h.trim() ? `${pause5h.trim()}%` : t("accounts.editModal.defaultValue")} / ${pause7d.trim() ? `${pause7d.trim()}%` : t("accounts.editModal.defaultValue")}`;
 
   return (
     <Modal
@@ -3263,7 +3263,7 @@ function EditAccountModal({
         {/* 左侧分类导航 + 固定调度摘要 */}
         <aside className="flex shrink-0 flex-col border-b border-border/70 bg-muted/20 md:w-[224px] md:border-r md:border-b-0">
           <nav
-            aria-label="配置分类"
+            aria-label={t("accounts.editModal.navLabel")}
             className="flex gap-1 overflow-x-auto px-4 py-2.5 md:flex-col md:overflow-visible md:p-3"
           >
             {sectionItems.map((item) => {
@@ -3291,7 +3291,7 @@ function EditAccountModal({
                   {item.invalid ? (
                     <span
                       className="size-2 shrink-0 rounded-full bg-destructive"
-                      title="该分区存在参数错误"
+                      title={t("accounts.editModal.sectionInvalid")}
                     />
                   ) : null}
                 </button>
@@ -3303,23 +3303,23 @@ function EditAccountModal({
             <div className="rounded-xl border border-border/70 bg-card p-3 shadow-2xs">
               <div className="mb-2.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
                 <Activity className="size-3.5 text-primary" />
-                <span>当前调度参数</span>
+                <span>{t("accounts.editModal.liveTitle")}</span>
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <div className="rounded-lg border border-border/70 bg-muted/25 px-2.5 py-2">
-                  <div className="truncate text-[10px] font-medium text-muted-foreground">并发上限</div>
+                  <div className="truncate text-[10px] font-medium text-muted-foreground">{t("apiKeys.limits.scopeMaxConcurrency")}</div>
                   <div className="mt-0.5 truncate font-mono text-sm font-semibold tabular-nums text-foreground">{liveConcurrency}</div>
                 </div>
                 <div className="rounded-lg border border-border/70 bg-muted/25 px-2.5 py-2">
-                  <div className="truncate text-[10px] font-medium text-muted-foreground">调度优先级</div>
+                  <div className="truncate text-[10px] font-medium text-muted-foreground">{t("claude.priorityLabel")}</div>
                   <div className="mt-0.5 truncate font-mono text-sm font-semibold tabular-nums text-foreground">{livePriority}</div>
                 </div>
                 <div className="rounded-lg border border-border/70 bg-muted/25 px-2.5 py-2">
-                  <div className="truncate text-[10px] font-medium text-muted-foreground">加权分</div>
+                  <div className="truncate text-[10px] font-medium text-muted-foreground">{t("accounts.editModal.scoreBias")}</div>
                   <div className="mt-0.5 truncate font-mono text-sm font-semibold tabular-nums text-foreground">{liveScoreBias}</div>
                 </div>
                 <div className="rounded-lg border border-border/70 bg-muted/25 px-2.5 py-2">
-                  <div className="truncate text-[10px] font-medium text-muted-foreground">{isAPIKeyAccount ? "鉴权模式" : "5h / 7d 暂停"}</div>
+                  <div className="truncate text-[10px] font-medium text-muted-foreground">{isAPIKeyAccount ? t("apiKeys.authMode") : t("accounts.editModal.pause5h7d")}</div>
                   <div className="mt-0.5 truncate font-mono text-xs font-semibold tabular-nums text-foreground">{livePauseSummary}</div>
                 </div>
               </div>
@@ -3387,7 +3387,7 @@ function EditAccountModal({
                       <span className="flex size-6 items-center justify-center rounded-md bg-primary/10 text-primary">
                         <Fingerprint className="size-3.5" />
                       </span>
-                      <span>客户端指纹与平台策略</span>
+                      <span>{t("claude.fingerprintSectionTitle")}</span>
                     </div>
                     <div className="grid gap-4 sm:grid-cols-2">
                       {field(
@@ -3424,7 +3424,7 @@ function EditAccountModal({
                       <span className="flex size-6 items-center justify-center rounded-md bg-primary/10 text-primary">
                         <SlidersHorizontal className="size-3.5" />
                       </span>
-                      <span>客户端版本与时区</span>
+                      <span>{t("claude.clientVersionSectionTitle")}</span>
                     </div>
                     <div className="grid gap-4 sm:grid-cols-2">
                       {field(
@@ -3518,7 +3518,7 @@ function EditAccountModal({
                       placeholder="0"
                       inputMode="numeric"
                     />,
-                    "数值越大越优先，留空默认 0",
+                    t("claude.priorityHint"),
                   )}
                   {field(
                     t("claude.scoreBiasLabel"),
@@ -3553,7 +3553,7 @@ function EditAccountModal({
                         />,
                         pause5hInvalid
                           ? t("accounts.autoPauseThresholdRange")
-                          : "填写 0~100 百分比，留空跟随全局设置",
+                          : t("claude.autoPauseThresholdHint"),
                         pause5hInvalid,
                       )}
                     </div>
@@ -3568,7 +3568,7 @@ function EditAccountModal({
                         />,
                         pause7dInvalid
                           ? t("accounts.autoPauseThresholdRange")
-                          : "填写 0~100 百分比，留空跟随全局设置",
+                          : t("claude.autoPauseThresholdHint"),
                         pause7dInvalid,
                       )}
                     </div>

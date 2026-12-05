@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/codex2api/internal/i18n"
 	"io"
 	"net"
 	"net/http"
@@ -435,7 +436,7 @@ func (h *Handler) CompleteAntigravityOAuth(c *gin.Context) {
 		return
 	}
 	go h.processAntigravityOAuthExchange(input, code)
-	c.JSON(http.StatusOK, gin.H{"message": "OAuth 授权已提交", "session_id": req.SessionID})
+	c.JSON(http.StatusOK, gin.H{"message": i18n.ForRequest(c.Request, "OAuth 授权已提交"), "session_id": req.SessionID})
 }
 
 func (h *Handler) GetAntigravityOAuthStatus(c *gin.Context) {
@@ -448,7 +449,7 @@ func (h *Handler) GetAntigravityOAuthStatus(c *gin.Context) {
 	status := gin.H{
 		"session_id": session.ID, "status": session.Status,
 		"account_id": session.AccountID, "email": session.Email,
-		"warning": session.Warning, "error": session.Error,
+		"warning": i18n.ForRequest(c.Request, session.Warning), "error": i18n.ForRequest(c.Request, session.Error),
 		"expires_at": session.ExpiresAt.UTC().Format(time.RFC3339),
 	}
 	session.mu.Unlock()

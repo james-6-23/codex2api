@@ -174,7 +174,7 @@ func sendAPIKeyModelRequestQuotaError(c *gin.Context, err error) bool {
 		payload, _ := json.Marshal(struct {
 			Type  string        `json:"type"`
 			Error *api.APIError `json:"error"`
-		}{Type: "error", Error: quotaErr.apiErr})
+		}{Type: "error", Error: clientAPIError(c, quotaErr.apiErr)})
 		_, _ = fmt.Fprintf(c.Writer, "event: error\ndata: %s\n\n", payload)
 		c.Writer.Flush()
 		return true

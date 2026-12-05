@@ -397,10 +397,10 @@ func writeContinuousRetryTimeoutResponse(c *gin.Context, protocol continuousRetr
 		return true
 	}
 	if protocol == continuousRetryProtocolAnthropic {
-		c.JSON(http.StatusGatewayTimeout, gin.H{"type": "error", "error": gin.H{"type": "api_error", "message": continuousRetryTimeoutMessage}})
+		c.JSON(http.StatusGatewayTimeout, gin.H{"type": "error", "error": gin.H{"type": "api_error", "message": clientMessage(c, continuousRetryTimeoutMessage)}})
 		return true
 	}
-	c.JSON(http.StatusGatewayTimeout, ErrUpstreamTimeout(errContinuousRetryDeadlineExceeded).ToGinH())
+	c.JSON(http.StatusGatewayTimeout, ErrUpstreamTimeout(errContinuousRetryDeadlineExceeded).ToGinHFor(c))
 	return true
 }
 
@@ -417,6 +417,7 @@ func writeContinuousRetryLastFailure(c *gin.Context, protocol continuousRetryHTT
 		writeGeminiNativeError(c, status, message)
 		return
 	}
+	message = clientMessage(c, message)
 	code := fmt.Sprintf("upstream_%d", status)
 	if retryKeepaliveCommitted(c) {
 		var payload []byte

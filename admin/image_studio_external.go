@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/codex2api/internal/i18n"
 	"io"
 	"log"
 	"mime"
@@ -484,7 +485,7 @@ func writeExternalImageError(c *gin.Context, status int, message string) {
 	}
 	c.JSON(status, gin.H{
 		"error": gin.H{
-			"message": security.SanitizeInput(message),
+			"message": i18n.ForRequest(c.Request, security.SanitizeInput(message)),
 			"type":    "invalid_request_error",
 		},
 	})

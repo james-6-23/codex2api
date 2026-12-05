@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Check, Copy } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
@@ -45,6 +46,7 @@ export function CodeSurface({
   maxHeightClassName?: string
   className?: string
 }) {
+  const { t } = useTranslation()
   const [copied, setCopied] = useState(false)
   const lines = code.replace(/\r\n/g, '\n').split('\n')
 
@@ -84,12 +86,12 @@ export function CodeSurface({
             {copied ? (
               <>
                 <Check className="size-3 text-emerald-500" />
-                <span className="text-emerald-600 dark:text-emerald-400">已复制</span>
+                <span className="text-emerald-600 dark:text-emerald-400">{t('guide.copied')}</span>
               </>
             ) : (
               <>
                 <Copy className="size-3" />
-                <span>复制</span>
+                <span>{t('common.copy')}</span>
               </>
             )}
           </button>
