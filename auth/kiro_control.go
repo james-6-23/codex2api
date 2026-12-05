@@ -208,7 +208,7 @@ func ParseKiroUsage(raw []byte, now time.Time) (*KiroUsageSnapshot, error) {
 	if err := json.Unmarshal(raw, &parsed); err != nil {
 		return nil, fmt.Errorf("kiro 额度响应无法解析: %w", err)
 	}
-	snapshot := &KiroUsageSnapshot{Email: strings.TrimSpace(parsed.UserInfo.Email), SubscriptionTitle: parsed.SubscriptionInfo.SubscriptionTitle, SubscriptionType: parsed.SubscriptionInfo.Type, OverageStatus: parsed.OverageConfiguration.OverageStatus, FetchedAt: now.UTC()}
+	snapshot := &KiroUsageSnapshot{Email: strings.ToLower(strings.TrimSpace(parsed.UserInfo.Email)), SubscriptionTitle: parsed.SubscriptionInfo.SubscriptionTitle, SubscriptionType: parsed.SubscriptionInfo.Type, OverageStatus: parsed.OverageConfiguration.OverageStatus, FetchedAt: now.UTC()}
 	index := -1
 	for i, item := range parsed.UsageBreakdownList {
 		if item.ResourceType != nil && strings.EqualFold(*item.ResourceType, "CREDIT") {

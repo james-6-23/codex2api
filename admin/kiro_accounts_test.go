@@ -2,6 +2,8 @@ package admin
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -258,5 +260,69 @@ func TestKiroAccountPageFiltersByAuthKindAndPlan(t *testing.T) {
 	// 「已隔离」标签按健康档计数，点进去的 health_tier=banned 筛选才不会是空的。
 	if summary.HealthBanned != 1 || !accountListItemMatches(quarantined, accountPageQuery{HealthTier: "banned"}, database.UpstreamChannelKiro) {
 		t.Fatalf("health_banned = %d", summary.HealthBanned)
+	}
+}
+
+// makeKiroTestJWT 构造一个 payload 任意、签名占位的 JWT（仅测试用）
+func makeKiroTestJWT(claims map[string]interface{}) string {
+	payload, _ := json.Marshal(claims)
+	return "header." + base64.RawURLEncoding.EncodeToString(payload) + ".signature"
+}
+
+func TestResolveKiroEmail(t *testing.T) {
+	jwt := makeKiroTestJWT(map[string]interface{}{"email": "jwt@example.com"})
+	errUpstream := errors.New("upstream down")
+
+	cases := []struct {
+		name     string
+		item     kiroImportCredential
+		usage    *auth.KiroUsageSnapshot
+		usageErr error
+		want     string
+	}{
+		{
+			name:     "已提供 email 不覆盖",
+			item:     kiroImportCredential{Email: "keep@x.com", IdToken: jwt},
+			usageErr: errUpstream,
+			want:     "keep@x.com",
+		},
+		{
+			name:  "usage 邮箱优先于 idToken",
+			item:  kiroImportCredential{IdToken: jwt},
+			usage: &auth.KiroUsageSnapshot{Email: "usage@x.com"},
+			want:  "usage@x.com",
+		},
+		{
+			name:     "额度查询失败走 idToken",
+			item:     kiroImportCredential{IdToken: jwt},
+			usageErr: errUpstream,
+			want:     "jwt@example.com",
+		},
+		{
+			name:  "usage 邮箱为空时走 idToken",
+			item:  kiroImportCredential{IdToken: jwt},
+			usage: &auth.KiroUsageSnapshot{},
+			want:  "jwt@example.com",
+		},
+		{
+			name:     "两路皆空返回空串",
+			item:     kiroImportCredential{},
+			usageErr: errUpstream,
+			want:     "",
+		},
+		{
+			name:  "usage 为 nil 且无 idToken",
+			item:  kiroImportCredential{},
+			usage: nil,
+			want:  "",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := resolveKiroEmail(tc.item, tc.usage, tc.usageErr); got != tc.want {
+				t.Fatalf("resolveKiroEmail() = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

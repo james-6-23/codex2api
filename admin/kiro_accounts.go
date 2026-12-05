@@ -197,6 +197,23 @@ type kiroCreateResult struct {
 	Warnings []string `json:"warnings,omitempty"`
 }
 
+// resolveKiroEmail 按优先级确定建号用邮箱：
+//
+//  1. 调用方已提供（导入链路 / 用户填写）→ 原样保留
+//  2. 额度响应里的 userInfo.email
+//  3. idToken payload（Builder ID 的额度查询会失败，靠它兜底）
+//
+// 纯函数，便于表驱动单测；两个来源均可能为空，返回空串表示「无邮箱」。
+func resolveKiroEmail(item kiroImportCredential, usage *auth.KiroUsageSnapshot, usageErr error) string {
+	if email := strings.TrimSpace(item.Email); email != "" {
+		return email
+	}
+	if usageErr == nil && usage != nil && usage.Email != "" {
+		return usage.Email
+	}
+	return auth.KiroEmailFromIdToken(item.IdToken)
+}
+
 // createKiroAccount 校验、换票、补全身份信息后入库，并装载进号池。日志与响应不含令牌。
 func (h *Handler) createKiroAccount(ctx context.Context, item kiroImportCredential, name, proxyURL string) (*kiroCreateResult, int, error) {
 	if h == nil || h.db == nil {
@@ -233,6 +250,9 @@ func (h *Handler) createKiroAccount(ctx context.Context, item kiroImportCredenti
 				return nil, http.StatusBadGateway, fmt.Errorf("refresh token 换取 access token 失败: %w", err)
 			}
 			item.AccessToken, item.ExpiresAt = td.AccessToken, td.ExpiresAt
+			if td.IdToken != "" {
+				item.IdToken = td.IdToken
+			}
 			if td.RefreshToken != "" {
 				item.RefreshToken = td.RefreshToken
 			}
@@ -293,18 +313,8 @@ func (h *Handler) createKiroAccount(ctx context.Context, item kiroImportCredenti
 	} else {
 		warnings = append(warnings, "额度查询失败")
 	}
-	// OAuth 登录链路（Social / 设备码）不带邮箱：优先取额度响应里的 userInfo.email，
-	// 其次从 idToken 解析（Builder ID 的额度查询会失败，此时靠 idToken 兜底）。
-	// 导入链路若已显式提供 email 则不覆盖。
-	if strings.TrimSpace(item.Email) == "" {
-		if usageErr == nil && usage.Email != "" {
-			item.Email = usage.Email
-		} else if email := auth.KiroEmailFromIdToken(item.IdToken); email != "" {
-			item.Email = email
-		}
-		if item.Email != "" {
-			credentials["email"] = item.Email
-		}
+	if item.Email = resolveKiroEmail(item, usage, usageErr); item.Email != "" {
+		credentials["email"] = item.Email
 	}
 	if name = strings.TrimSpace(name); name == "" {
 		name = firstKiroValue(item.Email, "kiro")
