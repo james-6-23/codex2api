@@ -408,19 +408,9 @@ func (p *openAIResponsesWSPool) acquire(ctx context.Context, spec openAIResponse
 		p.mu.Lock()
 		if prevID != "" {
 			if conn := p.bindings[openAIResponsesWSBindingKey(spec.accountID, prevID)]; conn != nil && !conn.dead && spec.canContinue(conn.spec) {
-				if conn.expired() {
-					socket := p.retireLocked(conn)
-					p.mu.Unlock()
-					if socket != nil {
-						_ = socket.Close()
-					}
-					continue
-				} else if !conn.busy {
-					conn.busy = true
-					conn.reused = true
-					p.mu.Unlock()
-					return conn, nil, nil
-				} else {
+				// Finish an active response before enforcing connection age.
+				// release retires an expired socket and wakes its waiters.
+				if conn.busy {
 					ch := make(chan struct{}, 1)
 					conn.waiters = append(conn.waiters, ch)
 					p.mu.Unlock()
@@ -431,6 +421,18 @@ func (p *openAIResponsesWSPool) acquire(ctx context.Context, spec openAIResponse
 						continue
 					}
 				}
+				if conn.expired() {
+					socket := p.retireLocked(conn)
+					p.mu.Unlock()
+					if socket != nil {
+						_ = socket.Close()
+					}
+					continue
+				}
+				conn.busy = true
+				conn.reused = true
+				p.mu.Unlock()
+				return conn, nil, nil
 			}
 		}
 		if conn := p.popIdleLocked(spec); conn != nil {
