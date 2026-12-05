@@ -4,7 +4,8 @@ on:
   pull_request:
     paths-ignore:
       - 'docs/**'
-      - 'README.md'
+      - '**/README.md'
+      - '**/README.*.md'
       - 'CHANGELOG.md'
   push:
     branches:
@@ -12,7 +13,8 @@ on:
       - codex/**
     paths-ignore:
       - 'docs/**'
-      - 'README.md'
+      - '**/README.md'
+      - '**/README.*.md'
       - 'CHANGELOG.md'
   schedule:
     - cron: '0 3 * * 1'
