@@ -700,6 +700,40 @@ Codex 的流式 remote compact v2（`POST /v1/responses`，`stream:true`，`inpu
 
 ### 账号管理
 
+#### OpenAI Responses 中转账号
+
+- `POST /api/admin/accounts/openai-responses`：创建 API Key 中转账号。
+- `PATCH /api/admin/accounts/:id/openai-responses`：更新该账号的连接配置。
+- `POST /api/admin/accounts/openai-responses/models`：预览上游模型列表，不保存账号配置。
+
+创建和更新请求支持以下身份字段：
+
+| 字段 | 允许值 | 说明 |
+|------|------|------|
+| `responses_identity_mode` | `codex`、`api` | `codex` 保持已有 Codex 兼容行为；`api` 不注入网关生成的 Codex 身份头和安装标识 metadata。创建时省略默认为 `codex`；更新时省略保留已有值；非法值返回 `400` |
+| `codex_client_metadata_mode` | `auto`、`always`、`off` | Codex 安装标识策略，仅在 `codex` 身份模式生效；`api` 模式仍保存原值 |
+| `codex_passthrough_mode` | `off`、`auto`、`always` | Codex 兼容模式的客户端身份透传策略；`api` 模式不使用该策略，仍保留实际调用方的身份信息 |
+| `responses_upstream_transport` | `http`、`websocket` | 上游传输方式，默认 `http`，独立于身份模式 |
+
+创建普通 API 中转账号的请求示例：
+
+```json
+{
+  "name": "Standard API",
+  "base_url": "https://api.openai.com",
+  "api_key": "YOUR_UPSTREAM_API_KEY",
+  "models": ["your-model"],
+  "proxy_url": "",
+  "responses_identity_mode": "api"
+}
+```
+
+账号详情（含 `include_details=true` 的列表）返回 `responses_identity_mode`，可按原值保存和读回。升级前没有此字段的账号继续使用 `codex`。
+
+模型列表预览请求也接受 `responses_identity_mode`。传入 `account_id` 时，省略该字段会继承账号已保存的值；新账号预览省略时使用 `codex`。预览显式指定的模式仅作用于此次模型获取，不修改现有账号。
+
+普通 API 模式保留实际调用方携带的身份头和 metadata，已有的调用方身份优先于账号身份类自定义头。它适用于 HTTP/SSE、上游 WebSocket、compact、账号测试和模型获取；从 Chat Completions 转入该账号的请求同样适用。此选项不改变 Codex OAuth 流程、上游授权或计费规则，也不代表全字段原样透传。界面和设置交互见[配置说明](CONFIGURATION.md#openai-responses-中转账号的请求身份)。
+
 #### HTML 动画降智检测
 
 管理后台侧边栏「降智检测」位于 `/admin/quality-test`，可切换「检测工作台」、「提示词预设」（`?view=presets`）和「检测记录」（`?view=history`）。默认题目为用 SVG 绘制鹈鹕骑自行车的 2D 动画，可以编辑提示词并选择账号、模型和思考强度；账号下拉按订阅类型显示颜色标识。

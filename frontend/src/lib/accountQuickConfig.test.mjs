@@ -249,3 +249,27 @@ test("countModelCooldownDirtyFields tracks mode, seconds, and adaptive backoff c
     1,
   );
 });
+
+
+test("quick configuration leaves Responses identity settings to the connection form", () => {
+  const account = {
+    ...detailedRow,
+    responses_identity_mode: "api",
+    codex_client_metadata_mode: "always",
+    codex_passthrough_mode: "always",
+  };
+  const result = buildQuickConfigSavePayload(formStateFromAccount(account), true);
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  for (const field of [
+    "responses_identity_mode",
+    "codex_client_metadata_mode",
+    "codex_passthrough_mode",
+  ]) {
+    assert.equal(Object.hasOwn(result.payload, field), false);
+  }
+  assert.deepEqual(
+    { ...account, ...result.payload }.responses_identity_mode,
+    "api",
+  );
+});

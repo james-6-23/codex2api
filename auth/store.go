@@ -223,6 +223,8 @@ type Account struct {
 	Models                  []string
 	ModelMapping            string
 	CodexClientMetadataMode string
+	// ResponsesIdentityMode controls gateway-generated identity for OpenAI Responses API accounts.
+	ResponsesIdentityMode string
 	// CodexPassthroughMode 是 OpenAI Responses 中转账号的 Codex 身份透传档位
 	// （off / auto / always），见 codex passthrough 常量定义。
 	CodexPassthroughMode string
@@ -6301,6 +6303,7 @@ func (s *Store) buildAccountFromRow(ctx context.Context, row *database.AccountRo
 	modelState := row.CodexModelState()
 	models := normalizeModelList(modelState.Models)
 	modelMapping := strings.TrimSpace(row.GetCredential("model_mapping"))
+	responsesIdentityMode := NormalizeResponsesIdentityMode(row.GetCredential(ResponsesIdentityModeCredentialKey))
 	codexClientMetadataMode := NormalizeCodexClientMetadataMode(row.GetCredential("codex_client_metadata_mode"))
 	codexPassthroughMode := NormalizeCodexPassthroughMode(row.GetCredential("codex_passthrough_mode"))
 	codexFingerprintMode := NormalizeCodexFingerprintMode(row.GetCredential(CodexFingerprintModeCredentialKey))
@@ -6350,6 +6353,7 @@ func (s *Store) buildAccountFromRow(ctx context.Context, row *database.AccountRo
 		codexModelsSource:            modelState.Source,
 		codexModelsRevision:          modelState.Revision,
 		ModelMapping:                 modelMapping,
+		ResponsesIdentityMode:        responsesIdentityMode,
 		CodexClientMetadataMode:      codexClientMetadataMode,
 		CodexPassthroughMode:         codexPassthroughMode,
 		ResponsesUpstreamTransport:   responsesUpstreamTransport,
@@ -6733,6 +6737,7 @@ func openAIResponsesRuntimeConfigDiffers(acc *Account, row *database.AccountRow)
 		strings.TrimSpace(acc.APIKey) != strings.TrimSpace(row.GetCredential("api_key")) ||
 		!stringSliceEqual(acc.Models, normalizeModelList(row.GetCredentialStringSlice("models"))) ||
 		strings.TrimSpace(acc.ModelMapping) != strings.TrimSpace(row.GetCredential("model_mapping")) ||
+		NormalizeResponsesIdentityMode(acc.ResponsesIdentityMode) != NormalizeResponsesIdentityMode(row.GetCredential(ResponsesIdentityModeCredentialKey)) ||
 		NormalizeCodexClientMetadataMode(acc.CodexClientMetadataMode) != NormalizeCodexClientMetadataMode(row.GetCredential("codex_client_metadata_mode")) ||
 		NormalizeOpenAIResponsesUpstreamTransport(acc.ResponsesUpstreamTransport) != NormalizeOpenAIResponsesUpstreamTransport(row.GetCredential(OpenAIResponsesUpstreamTransportCredentialKey)) ||
 		strings.TrimSpace(acc.ProxyURL) != strings.TrimSpace(row.ProxyURL) ||
@@ -10676,6 +10681,7 @@ func (s *Store) applyOpenAIResponsesConfig(ctx context.Context, row *database.Ac
 	acc.CodexClientMetadataMode = NormalizeCodexClientMetadataMode(codexClientMetadataMode)
 	acc.CodexPassthroughMode = NormalizeCodexPassthroughMode(codexPassthroughMode)
 	if loadedPersistedConfig {
+		acc.ResponsesIdentityMode = NormalizeResponsesIdentityMode(row.GetCredential(ResponsesIdentityModeCredentialKey))
 		acc.ResponsesUpstreamTransport = NormalizeOpenAIResponsesUpstreamTransport(row.GetCredential(OpenAIResponsesUpstreamTransportCredentialKey))
 	}
 	acc.ProxyURL = strings.TrimSpace(proxyURL)
