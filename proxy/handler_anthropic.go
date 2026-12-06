@@ -805,6 +805,17 @@ func (h *Handler) Messages(c *gin.Context) {
 				sendAnthropicError(c, http.StatusBadRequest, ErrorTypeInvalidRequest, msg)
 				return
 			}
+			// A credit-balance rejection excludes its account only for this
+			// request. When no other account can serve the request, return the
+			// same upstream billing reason as before rather than a generic 503.
+			if isClaudeCreditBalanceRejection(lastStatusCode, lastBody) {
+				msg := usageLogErrorMessage(lastStatusCode, lastBody)
+				if isStream && writeCommittedAnthropicRetryError(c, ErrorTypeInvalidRequest, msg) {
+					return
+				}
+				sendAnthropicError(c, http.StatusBadRequest, ErrorTypeInvalidRequest, msg)
+				return
+			}
 			// 候选被 scope 预算剔空时给出真实原因（issue #439）。
 			if msg := scopeBudgetExhaustedMessage(c); msg != "" {
 				if isStream && writeCommittedAnthropicRetryError(c, "rate_limit_error", msg) {
@@ -1251,7 +1262,17 @@ func (h *Handler) Messages(c *gin.Context) {
 				lastBody = errBody
 				continue
 			}
-			if kind := classifyHTTPFailure(resp.StatusCode, errBody); kind != "" && !antigravityNonPenalizingUpstreamFailure(account, resp.StatusCode, errBody) && !(account.IsClaudeOAuth() && isMissingScopeUnauthorized(errBody)) {
+			// Anthropic's credit-balance rejection is account-scoped billing state
+			// (an empty balance, or credits that do not cover this kind of usage),
+			// not a malformed request. Fail over without a health penalty, and add
+			// no cooldown for the rejection itself: the same account can keep
+			// serving requests its credits do cover, so only this request excludes
+			// it. Authoritative unified quota headers on the same response
+			// (anthropic-ratelimit-unified-status: rejected) still go through
+			// syncAnthropicUsageStateForAccount below: they report account-wide
+			// window exhaustion, which is independent of this billing decision.
+			creditBalanceRejected := account.IsClaudeOAuth() && isClaudeCreditBalanceRejection(resp.StatusCode, errBody)
+			if kind := classifyHTTPFailure(resp.StatusCode, errBody); kind != "" && !creditBalanceRejected && !antigravityNonPenalizingUpstreamFailure(account, resp.StatusCode, errBody) && !(account.IsClaudeOAuth() && isMissingScopeUnauthorized(errBody)) {
 				// missing_scope is a benign 401: applyCooldown keeps the Claude
 				// account in the pool, so the health penalty must not ban it.
 				h.store.ReportRequestFailure(account, kind, time.Duration(durationMs)*time.Millisecond)
@@ -1276,6 +1297,11 @@ func (h *Handler) Messages(c *gin.Context) {
 			decision := h.applyCooldownForModel(account, resp.StatusCode, errBody, resp, attemptEffectiveModel)
 			logAntigravityRateLimitDiagnostics("/v1/messages", attempt+1, account, model, attemptEffectiveModel, resp.StatusCode, errBody, resp, decision)
 			shouldRetry := shouldRetryHTTPStatus(resp.StatusCode, errBody, &generalRetries, &rateLimitRetries, maxRetries, attemptMaxRateLimitRetries, continuousRetryPolicy)
+			if !shouldRetry && creditBalanceRejected && retryBudgetAvailable(generalRetries, maxRetries) {
+				generalRetries++
+				shouldRetry = true
+				log.Printf("Claude 账号 %d 上游余额不足或额度不适用于该请求，仅本次请求换号重试 (attempt %s, /v1/messages)", account.ID(), retryAttemptProgress(attempt, maxRetries))
+			}
 			usageTiers := resolveUsageServiceTiers("", serviceTier)
 			h.logUsageForRequest(c, &database.UsageLogInput{
 				AccountID:              account.ID(),
