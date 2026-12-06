@@ -17,11 +17,16 @@ func websocketClientIdentity(headers http.Header) string {
 		proxy.CodexExcludeHeaderValue(headers),
 		proxy.CodexExcludeStreamFieldsHeaderValue(headers),
 	}
+	// 只有客户端自己发了安装标识头才会出现在握手里；为空时保持原有哈希不变。
+	if installationID := headers.Get(proxy.CodexInstallationIDHeader); installationID != "" {
+		parts = append(parts, installationID)
+	}
 	hash := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 	return hex.EncodeToString(hash[:])
 }
 
-// 握手头固定到连接；客户端版本、X-Codex-Exclude 或 X-Codex-Exclude-Stream-Fields 变化后须使用对应连接池。
+// 握手头固定到连接；客户端版本、X-Codex-Exclude、X-Codex-Exclude-Stream-Fields 或
+// x-codex-installation-id 变化后须使用对应连接池。
 func websocketClientPoolKey(key string, headers http.Header) string {
 	if key == "" {
 		return key

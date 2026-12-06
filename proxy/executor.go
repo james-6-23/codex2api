@@ -782,6 +782,8 @@ func ExecuteRequest(ctx context.Context, account *auth.Account, requestBody []by
 	var pipelineFile *os.File
 	var routingHeaders http.Header
 	requestModel := strings.Clone(gjson.GetBytes(requestBody, "model").String())
+	// 安装标识头按最终出站请求体对齐；生图队列会在等待上游前清空 requestBody。
+	requestInstallationID := strings.Clone(codexClientInstallationID(requestBody))
 	if pipeline := pipelineFromContext(ctx); pipeline != nil {
 		var err error
 		pipelineFile, err = pipeline.spool(outboundBody)
@@ -817,6 +819,7 @@ func ExecuteRequest(ctx context.Context, account *auth.Account, requestBody []by
 		if err := applyCodexRequestHeaders(req, account, accessToken, cacheKey, apiKey, deviceCfg, headers); err != nil {
 			return nil, err
 		}
+		SyncCodexInstallationIDHeader(req.Header, headers, requestInstallationID)
 		// Content-Encoding 在通用头装配之后设置：真实客户端也是在编码完成时才补这个头
 		// （codex-rs/http-client/src/request.rs prepare_encoded_json），且账号自定义头
 		// 不该有能力声明一个与实际字节不符的编码。

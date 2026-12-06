@@ -12,7 +12,16 @@ import (
 	"github.com/google/uuid"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
+	"golang.org/x/net/http/httpguts"
 )
+
+// CodexInstallationIDHeader is the request header Codex attaches to
+// authenticated Responses requests sent to OpenAI endpoints.
+const CodexInstallationIDHeader = codexInstallationIDHeader
+
+// maxCodexInstallationIDHeaderLen bounds a body-supplied value before it is
+// copied into a request header. Codex installation IDs are UUIDs.
+const maxCodexInstallationIDHeaderLen = 128
 
 // These are internal gateway settings, never request headers or body fields.
 func codexInstallationPins() (map[string]string, error) {
@@ -53,6 +62,8 @@ func configuredCodexInstallationID(account *auth.Account) string {
 // core/src/responses_metadata.rs::compatibility_headers. Installation ID is a
 // body metadata value; tool_namespaces_info is excluded from the bounded header
 // projection while the complete metadata remains in the request body.
+// Clients that send x-codex-installation-id themselves (rust-v0.176 and later)
+// get it back from SyncCodexInstallationIDHeader, which runs after this.
 func FinalizeCodexIdentityHeaders(headers http.Header, account *auth.Account) {
 	if headers == nil || configuredCodexInstallationID(account) == "" {
 		return
@@ -73,4 +84,37 @@ func FinalizeCodexWebsocketHandshakeHeaders(headers http.Header, account *auth.A
 	if headers != nil && configuredCodexInstallationID(account) != "" {
 		deleteHeaderCaseInsensitive(headers, "x-codex-turn-state")
 	}
+}
+
+// CodexRequestInstallationID returns the installation ID carried in the request
+// body's client_metadata, or an empty string.
+func CodexRequestInstallationID(body []byte) string {
+	return codexClientInstallationID(body)
+}
+
+// SyncCodexInstallationIDHeader makes x-codex-installation-id on an official
+// Codex Responses request (HTTP /responses or the WebSocket handshake) carry the
+// same value as client_metadata["x-codex-installation-id"] in the outbound body.
+//
+// Codex attaches this header to authenticated Responses requests for OpenAI
+// endpoints, using the installation ID already sent in client_metadata
+// (rust-v0.176; stable releases up to 0.174 do not send it). The gateway only
+// mirrors clients that sent the header: older clients and generic SDKs never
+// gain it. The value is read from the final body so identity convergence and
+// pinned installation IDs stay consistent between header and body. When the
+// body carries no usable ID, the header is omitted, as Codex does.
+//
+// Call after all other identity headers are assembled, including account
+// custom headers and FinalizeCodexIdentityHeaders. Compact, Images, Search,
+// Live and third-party relays do not use it.
+func SyncCodexInstallationIDHeader(outbound, downstream http.Header, bodyInstallationID string) {
+	if outbound == nil || downstream == nil || strings.TrimSpace(downstream.Get(codexInstallationIDHeader)) == "" {
+		return
+	}
+	deleteHeaderCaseInsensitive(outbound, codexInstallationIDHeader)
+	value := strings.TrimSpace(bodyInstallationID)
+	if value == "" || len(value) > maxCodexInstallationIDHeaderLen || !httpguts.ValidHeaderFieldValue(value) {
+		return
+	}
+	outbound.Set(codexInstallationIDHeader, value)
 }

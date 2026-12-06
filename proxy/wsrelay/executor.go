@@ -157,6 +157,8 @@ func (e *Executor) ExecuteRequestViaWebsocket(
 		wsBody = jsonbody.DeletePath(wsBody, "client_metadata.x-codex-turn-state")
 	}
 	proxy.FinalizeCodexWebsocketHandshakeHeaders(headers, account)
+	// 握手头与 response.create 帧体报同一个安装标识；连接池按它隔离（见 websocketClientIdentity）。
+	proxy.SyncCodexInstallationIDHeader(headers, ginHeaders, proxy.CodexRequestInstallationID(wsBody))
 	// Record the attempted handshake UA immediately so failed handshakes are
 	// still auditable. A reused connection replaces this below with the UA that
 	// was actually sent when that connection was established.
