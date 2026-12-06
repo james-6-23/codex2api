@@ -1,5 +1,19 @@
 # Changelog
 
+## v3.2.8 - 2026-12-07
+
+### Features
+
+- **Model discovery publishes the reasoning levels each API key can use.** `GET /v1/models` entries can carry `supported_reasoning_levels` and `default_reasoning_level`, so third-party clients can build an effort menu without extra parameters. For Codex and Grok, a model routed to several accounts only advertises the levels and default that every routable account declares and the gateway can forward. Missing records, replaced credentials or no shared level omit both fields rather than guessing. Antigravity tiered models build the menu from the variants the key can reach. Requests with `client_version` still receive the Codex `models[]` manifest.
+- **OpenAI Responses API-key accounts can use a standard API identity (#962, @ghchdll).** The new per-account `responses_identity_mode` defaults to `codex`, which keeps existing behavior. The `api` mode stops the gateway from generating Codex User-Agent, originator, version or installation metadata across HTTP/SSE, Chat Completions conversion, compact, connection tests, model discovery and API WebSocket. Caller-supplied identity headers and metadata are preserved. API WebSocket pools are isolated by mode and actual handshake identity. A continuation with `previous_response_id` keeps its live parent socket, including when the socket is busy or past its maximum age, instead of failing with `previous_response_not_found`.
+- **Server messages and admin API responses follow the selected language (#964, @dynamiclover).** Logs, admin JSON `error`/`message`/`detail`/`warning` fields and proxy error output are translated at the output boundary, with a complete English catalog. `CODEX_LANG` sets the server default (`zh` when unset, matching earlier behavior). The admin UI sends its interface language per request. Downstream API errors only switch language through `X-Codex-Lang` or `CODEX_LANG`, not `Accept-Language`. Server-side Japanese falls back to English and Traditional Chinese to Simplified Chinese for now.
+- **Kiro accounts created by login record the account email (#961, @TsinHzl).** The gateway reads the email from the usage-limits response and falls back to the `idToken` payload, including for imported credentials and after a token refresh. Emails are trimmed and lowercased. An email supplied at import is kept.
+
+### Fixes
+
+- **Claude credit-balance rejections fail over to another account (#965, @ghchdll).** Anthropic returns HTTP 400 `credit balance is too low` when an account's credits do not cover a request, for example Claude Code sessions on keys funded by monthly API credits. The Messages handler now excludes that account for the current request only and retries within the configured retry budget, without a health penalty or cooldown, so the account keeps serving traffic its credits cover. When no other account can serve the request, the client still receives the original upstream billing reason. Ordinary 400s and explicit policy refusals keep their non-retryable handling.
+- **CI skips checks for changelog-only and README-only commits.**
+
 ## v3.2.7 - 2026-12-05
 
 ### Features
