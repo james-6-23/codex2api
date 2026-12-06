@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/codex2api/auth"
 	"github.com/codex2api/config"
@@ -35,6 +36,8 @@ func TestIsClaudeCreditBalanceRejection(t *testing.T) {
 		{name: "ordinary invalid request", status: http.StatusBadRequest, body: `{"type":"error","error":{"type":"invalid_request_error","message":"max_tokens: Field required"}}`},
 		{name: "echoed content outside error fields", status: http.StatusBadRequest, body: `{"type":"error","error":{"type":"invalid_request_error","message":"messages.0.content: invalid"},"echo":"Your credit balance is too low"}`},
 		{name: "other error type", status: http.StatusBadRequest, body: `{"type":"error","error":{"type":"authentication_error","message":"Your credit balance is too low"}}`},
+		{name: "marker split across fields", status: http.StatusBadRequest, body: `{"error":{"type":"invalid_request_error","message":"credit balance"},"message":"is too low"}`},
+		{name: "explicit cyber policy keeps terminal handling", status: http.StatusBadRequest, body: `{"error":{"type":"invalid_request_error","code":"cyber_policy","message":"Your credit balance is too low"}}`},
 		{name: "empty body", status: http.StatusBadRequest, body: ``},
 	}
 	for _, tc := range cases {
@@ -51,6 +54,9 @@ func newClaudeCreditBalanceTestHandler(t *testing.T, maxRetries int) (*auth.Stor
 	t.Setenv("CODEX_TRANSPORT_MODE", "standard")
 	store := auth.NewStore(nil, nil, &database.SystemSettings{MaxConcurrency: 2, MaxRetries: maxRetries})
 	t.Cleanup(store.Stop)
+	// NewStore treats MaxRetries <= 0 as the default budget; set the exact
+	// budget so a zero value really disables retries.
+	store.SetMaxRetries(maxRetries)
 	return store, NewHandler(store, nil, &config.Config{AllowAnonymousV1: true}, nil)
 }
 
@@ -143,6 +149,62 @@ func TestClaudeCreditBalanceRejectionKeepsUpstreamReasonWhenPoolExhausted(t *tes
 				}
 			})
 		}
+	}
+}
+
+// The failover spends the configured retry budget: with retries disabled the
+// rejection is returned at once even when another account is available.
+func TestClaudeCreditBalanceRejectionRespectsDisabledRetries(t *testing.T) {
+	store, handler := newClaudeCreditBalanceTestHandler(t, 0)
+	calls := 0
+	for _, id := range []int64{965131, 965132} {
+		account := newClaudeCreditBalanceAPIKeyAccount(id)
+		store.AddAccount(account)
+		installClaudeBoundaryTransport(t, account, func(req *http.Request) (*http.Response, error) {
+			_, _ = io.Copy(io.Discard, req.Body)
+			calls++
+			if calls == 1 {
+				return jsonResponse(http.StatusBadRequest, claudeCreditBalanceRejectionBody), nil
+			}
+			return jsonResponse(http.StatusOK, claudeCreditBalanceSuccessBody), nil
+		})
+	}
+	recorder := invokeClaudeCreditBalanceMessages(handler, claudeCreditBalanceRequestBody)
+	if recorder.Code != http.StatusBadRequest || calls != 1 || !strings.Contains(recorder.Body.String(), "credit balance is too low") {
+		t.Fatalf("zero retry budget must not fail over: status=%d calls=%d body=%s", recorder.Code, calls, recorder.Body.String())
+	}
+}
+
+// The rejection itself adds no cooldown, but authoritative unified quota
+// headers on the same response still report account-wide window exhaustion and
+// keep their existing cooldown handling.
+func TestClaudeCreditBalanceRejectionKeepsAuthoritativeQuotaCooldown(t *testing.T) {
+	store, handler := newClaudeCreditBalanceTestHandler(t, 1)
+	accounts := map[int64]*auth.Account{}
+	var calls []int64
+	for _, id := range []int64{965141, 965142} {
+		account := &auth.Account{DBID: id, UpstreamType: auth.UpstreamClaude, AccessToken: "test-token", AccountID: "test-account", Status: auth.StatusReady, Models: []string{"claude-sonnet-4-6"}}
+		accounts[id] = account
+		store.AddAccount(account)
+		installClaudeBoundaryTransport(t, account, func(req *http.Request) (*http.Response, error) {
+			_, _ = io.Copy(io.Discard, req.Body)
+			calls = append(calls, account.DBID)
+			if len(calls) == 1 {
+				resp := jsonResponse(http.StatusBadRequest, claudeCreditBalanceRejectionBody)
+				resp.Header.Set("anthropic-ratelimit-unified-status", "rejected")
+				resp.Header.Set("anthropic-ratelimit-unified-5h-utilization", "1.0")
+				resp.Header.Set("anthropic-ratelimit-unified-5h-reset", fmt.Sprint(time.Now().Add(time.Hour).Unix()))
+				return resp, nil
+			}
+			return jsonResponse(http.StatusOK, claudeCreditBalanceSuccessBody), nil
+		})
+	}
+	recorder := invokeClaudeCreditBalanceMessages(handler, claudeCreditBalanceRequestBody)
+	if recorder.Code != http.StatusOK || len(calls) != 2 || calls[0] == calls[1] {
+		t.Fatalf("credit-balance rejection was not failed over: status=%d calls=%v body=%s", recorder.Code, calls, recorder.Body.String())
+	}
+	if !accounts[calls[0]].HasActiveCooldown() {
+		t.Fatal("authoritative unified quota rejection must keep its account cooldown")
 	}
 }
 

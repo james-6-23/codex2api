@@ -18,8 +18,11 @@ const claudeCreditBalanceMarker = "credit balance is too low"
 // about the request content, so the same request can still succeed on another
 // account in the pool.
 //
-// Only the structured error fields are inspected: scanning the raw body would
-// let echoed request content steer the classification.
+// Only the structured error fields are inspected, each on its own: scanning the
+// raw body, or joining fields, would let echoed request content steer the
+// classification. Explicit upstream refusals that shouldRetryHTTPStatus never
+// retries keep their terminal handling even when their message also mentions
+// the balance.
 func isClaudeCreditBalanceRejection(statusCode int, body []byte) bool {
 	if statusCode != http.StatusBadRequest || len(body) == 0 {
 		return false
@@ -31,9 +34,15 @@ func isClaudeCreditBalanceRejection(statusCode int, body []byte) bool {
 	if errType != ErrorTypeInvalidRequest && errType != "billing_error" {
 		return false
 	}
-	message := strings.ToLower(strings.Join([]string{
-		gjson.GetBytes(body, "error.message").String(),
-		gjson.GetBytes(body, "message").String(),
-	}, " "))
-	return strings.Contains(message, claudeCreditBalanceMarker)
+	matched := false
+	for _, path := range []string{"error.message", "message"} {
+		if strings.Contains(strings.ToLower(gjson.GetBytes(body, path).String()), claudeCreditBalanceMarker) {
+			matched = true
+			break
+		}
+	}
+	return matched &&
+		!isExplicitUpstreamCyberPolicy(body) &&
+		!isExplicitUpstreamSafetyPolicy(body) &&
+		!isInvalidInputImagePayload(body)
 }

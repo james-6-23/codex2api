@@ -1264,9 +1264,13 @@ func (h *Handler) Messages(c *gin.Context) {
 			}
 			// Anthropic's credit-balance rejection is account-scoped billing state
 			// (an empty balance, or credits that do not cover this kind of usage),
-			// not a malformed request. Fail over without a health penalty or a
-			// cooldown: the same account can keep serving requests its credits do
-			// cover, so only this request excludes it.
+			// not a malformed request. Fail over without a health penalty, and add
+			// no cooldown for the rejection itself: the same account can keep
+			// serving requests its credits do cover, so only this request excludes
+			// it. Authoritative unified quota headers on the same response
+			// (anthropic-ratelimit-unified-status: rejected) still go through
+			// syncAnthropicUsageStateForAccount below: they report account-wide
+			// window exhaustion, which is independent of this billing decision.
 			creditBalanceRejected := account.IsClaudeOAuth() && isClaudeCreditBalanceRejection(resp.StatusCode, errBody)
 			if kind := classifyHTTPFailure(resp.StatusCode, errBody); kind != "" && !creditBalanceRejected && !antigravityNonPenalizingUpstreamFailure(account, resp.StatusCode, errBody) && !(account.IsClaudeOAuth() && isMissingScopeUnauthorized(errBody)) {
 				// missing_scope is a benign 401: applyCooldown keeps the Claude
