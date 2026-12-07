@@ -32,9 +32,12 @@ func testUsageLogUpstreamPhaseTimingPersistence(t *testing.T, driver, dsn string
 	ctx := context.Background()
 	// 唯一 request_id 隔离夹具：同一个 PG 库重复跑（或 -count=2）不会读到上一次的行。
 	requestID := fmt.Sprintf("phase-timing-%d", time.Now().UnixNano())
-	t.Cleanup(func() {
-		_, _ = db.conn.ExecContext(context.Background(), `DELETE FROM usage_logs WHERE request_id = $1`, requestID)
-	})
+	// defer 晚于 db.Close 注册，先于它执行；t.Cleanup 要等 helper 返回后才跑，那时连接已关。
+	defer func() {
+		if _, err := db.conn.ExecContext(context.Background(), `DELETE FROM usage_logs WHERE request_id = $1`, requestID); err != nil {
+			t.Errorf("cleanup fixture %s: %v", requestID, err)
+		}
+	}()
 	log := &UsageLogInput{
 		AccountID: 1, Endpoint: "/v1/responses", Model: "gpt-5.5", StatusCode: 200, RequestID: requestID,
 		FirstTokenMs: 98000, WsAcquireMs: 0,

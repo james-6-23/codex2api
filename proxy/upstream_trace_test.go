@@ -132,4 +132,19 @@ func TestUpstreamPhaseTimingRecordsHTTPPhases(t *testing.T) {
 	if fresh.UpstreamConnectMs != 0 || fresh.UpstreamSentMs != 0 || fresh.UpstreamHeaderMs != 0 || fresh.UpstreamFirstTokenMs != 0 {
 		t.Fatalf("new attempt inherited phases: %+v", fresh)
 	}
+
+	// 续想的后续轮次走新的 HTTP 请求，要有自己的首字点，与本轮响应头同一起点。
+	req2, _ := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, server.URL, strings.NewReader("next round"))
+	resp2, err := doTracedUpstreamRequest(server.Client(), req2, &auth.Account{DBID: 7}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp2.Body.Close()
+	time.Sleep(20 * time.Millisecond)
+	noteUpstreamFirstToken(c)
+	next := &database.UsageLogInput{AccountID: 7}
+	populateUpstreamTrace(c, next)
+	if next.UpstreamHeaderMs <= 0 || next.UpstreamFirstTokenMs-next.UpstreamHeaderMs < 15 {
+		t.Fatalf("continuation round phases: header=%d first=%d", next.UpstreamHeaderMs, next.UpstreamFirstTokenMs)
+	}
 }

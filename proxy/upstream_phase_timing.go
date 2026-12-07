@@ -100,9 +100,10 @@ func withUpstreamPhaseTrace(req *http.Request) *http.Request {
 	return req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
 }
 
-// noteUpstreamFirstToken 在网关记下首字时调用，把首字时刻按 client.Do 起点记到
-// 当前这轮请求上。只记第一次；没有 HTTP 分段起点（WS、未走 doTracedUpstreamRequest）
-// 时不记，前端也就不会显示"上游受理到首字"这一段。
+// noteUpstreamFirstToken 在每个首字事件上调用，把首字时刻按 client.Do 起点记到
+// 当前这轮请求上，每轮只记第一次。它不跟下游的 ttftRecorded 走：续想的后续轮次
+// 也要有自己的首字点，最终行的分段（取自最后一轮）才能自洽。没有 HTTP 分段起点
+// （WS、未走 doTracedUpstreamRequest）时不记，前端也就不显示"上游受理到首字"。
 func noteUpstreamFirstToken(c *gin.Context) {
 	if c == nil || c.Request == nil {
 		return

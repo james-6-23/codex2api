@@ -1619,10 +1619,12 @@ func (h *Handler) Messages(c *gin.Context) {
 				// TTFT 跟踪
 				ttftGuard.MarkProgress(eventType)
 				isFirstToken := isLooseFirstTokenResult(parsed)
+				if isFirstToken {
+					noteUpstreamFirstToken(c)
+				}
 				if !ttftRecorded && isFirstToken {
 					firstTokenMs = int(time.Since(start).Milliseconds())
 					ttftRecorded = true
-					noteUpstreamFirstToken(c)
 				}
 				if !contentStarted && isFirstTokenResult(parsed) {
 					contentStarted = true
@@ -1800,10 +1802,13 @@ func (h *Handler) Messages(c *gin.Context) {
 				}
 
 				ttftGuard.MarkProgress(eventType)
-				if !ttftRecorded && isLooseFirstTokenResult(parsed) {
+				isFirstToken := isLooseFirstTokenResult(parsed)
+				if isFirstToken {
+					noteUpstreamFirstToken(c)
+				}
+				if !ttftRecorded && isFirstToken {
 					firstTokenMs = int(time.Since(start).Milliseconds())
 					ttftRecorded = true
-					noteUpstreamFirstToken(c)
 				}
 				if eventType == "response.output_text.delta" || isCodexToolInputDeltaEvent(eventType) {
 					deltaCharCount += len(parsed.Get("delta").String())
