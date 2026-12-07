@@ -20,6 +20,8 @@ type upstreamTraceAttempt struct {
 	proxy             auth.ProxyAuditLabel
 	// upstreamTurnState 是上游响应回带的 X-Codex-Turn-State，空串表示没有。
 	upstreamTurnState string
+	// HTTP 分段计时（issue #969），均为相对 client.Do 起点的累计毫秒，0=未观测到。
+	phases upstreamPhaseTiming
 }
 
 type upstreamTraceSnapshot struct {
@@ -30,6 +32,7 @@ type upstreamTraceSnapshot struct {
 	Proxy             auth.ProxyAuditLabel
 	InjectedTurnState string
 	UpstreamTurnState string
+	Phases            upstreamPhaseTiming
 }
 
 func snapshotUpstreamTrace(ctx context.Context) upstreamTraceSnapshot {
@@ -46,6 +49,7 @@ func snapshotUpstreamTrace(ctx context.Context) upstreamTraceSnapshot {
 		result.ImagegenRequestID = a.current.imagegenRequestID
 		result.Proxy = a.current.proxy
 		result.UpstreamTurnState = a.current.upstreamTurnState
+		result.Phases = a.current.phases
 	}
 	return result
 }
@@ -59,6 +63,7 @@ func (s upstreamTraceSnapshot) apply(input *database.UsageLogInput) {
 		input.UpstreamProxyName = s.Proxy.Name
 		input.InjectedTurnState = s.InjectedTurnState
 		input.UpstreamTurnState = s.UpstreamTurnState
+		s.Phases.apply(input)
 	}
 }
 
@@ -173,6 +178,7 @@ func noteUpstreamTurnState(ctx context.Context, state string) {
 
 func doTracedUpstreamRequest(client *http.Client, req *http.Request, account *auth.Account, proxyURL string) (*http.Response, error) {
 	record := beginUpstreamTrace(req.Context(), account, proxyURL, false)
+	req = withUpstreamPhaseTrace(req)
 	resp, err := client.Do(req)
 	record(resp)
 	return resp, err
@@ -198,5 +204,6 @@ func populateUpstreamTrace(c *gin.Context, input *database.UsageLogInput) {
 		input.UpstreamProxyID = current.proxy.ID
 		input.UpstreamProxyName = current.proxy.Name
 		input.UpstreamTurnState = current.upstreamTurnState
+		current.phases.apply(input)
 	}
 }

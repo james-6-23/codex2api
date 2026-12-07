@@ -1410,6 +1410,7 @@ func forwardGrokNativeResponseObservedWithScope(readCtx context.Context, c *gin.
 			}
 			if !startedAt.IsZero() {
 				firstTokenMs = max(int(time.Since(startedAt).Milliseconds()), 1)
+				noteUpstreamFirstToken(c)
 			}
 		}
 		if isFailed && !visible && !wrote {
@@ -5119,6 +5120,9 @@ func (h *Handler) Responses(c *gin.Context) {
 					ApplyCodexUsageEventFrame(h.store, account, eventType, parsed, time.Now())
 					ttftGuard.MarkProgress(eventType)
 					isFirstToken := isLooseFirstTokenResult(parsed)
+					if isFirstToken {
+						noteUpstreamFirstToken(c)
+					}
 					if !ttftRecorded && isFirstToken {
 						firstTokenMs = int(time.Since(start).Milliseconds())
 						ttftRecorded = true
@@ -5866,6 +5870,9 @@ func (h *Handler) Responses(c *gin.Context) {
 				// TTFT: 记录第一个实际内容事件的时间
 				ttftGuard.MarkProgress(eventType)
 				isFirstToken := isLooseFirstTokenResult(parsed)
+				if isFirstToken {
+					noteUpstreamFirstToken(c)
+				}
 				if !ttftRecorded && isFirstToken {
 					firstTokenMs = int(time.Since(start).Milliseconds())
 					ttftRecorded = true
@@ -6141,7 +6148,11 @@ func (h *Handler) Responses(c *gin.Context) {
 					imageOutputs = append(imageOutputs, imageOutput)
 				}
 				ttftGuard.MarkProgress(eventType)
-				if !ttftRecorded && isLooseFirstTokenResult(parsed) {
+				isFirstToken := isLooseFirstTokenResult(parsed)
+				if isFirstToken {
+					noteUpstreamFirstToken(c)
+				}
+				if !ttftRecorded && isFirstToken {
 					firstTokenMs = int(time.Since(start).Milliseconds())
 					ttftRecorded = true
 				}
@@ -8118,6 +8129,9 @@ func (h *Handler) ChatCompletions(c *gin.Context) {
 				}
 				ttftGuard.MarkProgress(eventType)
 				isFirstToken := isLooseFirstTokenResult(parsed)
+				if isFirstToken {
+					noteUpstreamFirstToken(c)
+				}
 				if !ttftRecorded && isFirstToken {
 					firstTokenMs = int(time.Since(start).Milliseconds())
 					ttftRecorded = true
@@ -8280,7 +8294,11 @@ func (h *Handler) ChatCompletions(c *gin.Context) {
 				outputCollector.Add(data)
 				ApplyCodexUsageEventFrame(h.store, account, eventType, parsed, time.Now())
 				ttftGuard.MarkProgress(eventType)
-				if !ttftRecorded && isLooseFirstTokenResult(parsed) {
+				isFirstToken := isLooseFirstTokenResult(parsed)
+				if isFirstToken {
+					noteUpstreamFirstToken(c)
+				}
+				if !ttftRecorded && isFirstToken {
 					firstTokenMs = int(time.Since(start).Milliseconds())
 					ttftRecorded = true
 				}

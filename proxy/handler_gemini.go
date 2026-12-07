@@ -430,6 +430,7 @@ func forwardGeminiNativeStreamGuarded(c *gin.Context, body io.Reader, startedAt 
 		usage.observe(data)
 		if result.firstTokenMs == 0 && !startedAt.IsZero() && geminiNativeHasContent(data) {
 			result.firstTokenMs = max(int(time.Since(startedAt).Milliseconds()), 1)
+			noteUpstreamFirstToken(c)
 		}
 		frame := "data: " + string(data) + "\n\n"
 		var written int
