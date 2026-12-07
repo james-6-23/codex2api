@@ -4004,6 +4004,42 @@ func TestPrepareResponsesBody_KeepsBareWebSearchToolUnchanged(t *testing.T) {
 	}
 }
 
+// issue #968：官方 Codex 客户端按搜索模式发送 external_web_access /
+// indexed_web_access / search_content_types，转发时必须原样保留（含显式 false）。
+var officialCodexWebSearchTools = []struct{ name, tool string }{
+	{"cached", `{"type":"web_search","external_web_access":false}`},
+	{"live", `{"type":"web_search","external_web_access":true}`},
+	{"indexed", `{"type":"web_search","external_web_access":true,"indexed_web_access":true}`},
+	{"text and image", `{"type":"web_search","external_web_access":true,"search_content_types":["text","image"],"search_context_size":"medium"}`},
+}
+
+func TestPrepareResponsesBody_PreservesOfficialCodexWebSearchModes(t *testing.T) {
+	for _, tc := range officialCodexWebSearchTools {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := []byte(`{"model":"gpt-5.5","input":"hi","tools":[` + tc.tool + `]}`)
+			got, _ := PrepareResponsesBody(raw)
+			if tool := gjson.GetBytes(got, "tools.0").Raw; !jsonEqual(t, tool, tc.tool) {
+				t.Fatalf("web_search tool changed:\n got  %s\n want %s", tool, tc.tool)
+			}
+		})
+	}
+}
+
+func TestTranslateRequest_PreservesOfficialCodexWebSearchModes(t *testing.T) {
+	for _, tc := range officialCodexWebSearchTools {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := []byte(`{"model":"gpt-5.5","messages":[{"role":"user","content":"hi"}],"tools":[` + tc.tool + `]}`)
+			got, err := TranslateRequest(raw)
+			if err != nil {
+				t.Fatalf("TranslateRequest returned error: %v", err)
+			}
+			if tool := gjson.GetBytes(got, "tools.0").Raw; !jsonEqual(t, tool, tc.tool) {
+				t.Fatalf("web_search tool changed:\n got  %s\n want %s", tool, tc.tool)
+			}
+		})
+	}
+}
+
 func TestTranslateRequest_NormalizesWebSearchPreviewToolType(t *testing.T) {
 	raw := []byte(`{
 		"model":"gpt-5.5",

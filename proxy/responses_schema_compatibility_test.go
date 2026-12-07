@@ -17,6 +17,8 @@ func TestStrictResponsesCompatibilitySchemaConstraints(t *testing.T) {
 		{"legacy output", `{"response_format":{"type":"json_schema","json_schema":{"name":"answer","schema":{"type":"object","properties":{"n":{"type":"integer","minimum":1}},"required":["n"],"additionalProperties":false}}}}`, "response_format.schema"},
 		{"lite tool schema", `{"input":[{"type":"additional_tools","tools":[{"type":"function","name":"lookup","parameters":{"type":"object","properties":{"n":{"type":"integer","minimum":1}}}}]}]}`, "input[0].tools[0].parameters"},
 		{"web search dropped option", `{"tools":[{"type":"web_search","unsupported_setting":true}]}`, "tools[0]"},
+		{"official codex cached web search", `{"tools":[{"type":"web_search","external_web_access":false}]}`, ""},
+		{"official codex indexed web search", `{"tools":[{"type":"web_search","external_web_access":true,"indexed_web_access":true,"search_content_types":["text","image"]}]}`, ""},
 		{"unrecognized declaration", `{"tools":[{}]}`, "tools"},
 		{"ordinary function", `{"tools":[{"type":"function","name":"lookup","strict":true,"parameters":{"type":"object","properties":{"x":{"type":"string"}},"required":["x"],"additionalProperties":false}}]}`, ""},
 		{"reserved tool exact schema", `{"tools":[{"type":"function","name":"collaboration.spawn_agent","parameters":{"type":"object","properties":{"n":{"type":"integer","minimum":1}}}}]}`, ""},
