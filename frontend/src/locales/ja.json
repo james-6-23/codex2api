@@ -3285,6 +3285,7 @@
     "timingDuration": "合計",
     "timingPhaseConnect": "接続確立",
     "timingPhaseUpload": "リクエスト送信",
+    "timingPhaseConnectUpload": "接続 + リクエスト送信",
     "timingPhaseWaitHeader": "アップストリーム応答待ち",
     "timingPhaseUpstream": "受付から初回トークンまで",
     "tableTime": "時刻",

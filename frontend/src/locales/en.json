@@ -3313,6 +3313,7 @@
     "timingDuration": "Total",
     "timingPhaseConnect": "Connect",
     "timingPhaseUpload": "Upload request",
+    "timingPhaseConnectUpload": "Connect + upload request",
     "timingPhaseWaitHeader": "Wait for upstream",
     "timingPhaseUpstream": "Upstream accept to first token",
     "tableTime": "Time",

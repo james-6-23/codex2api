@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -29,10 +30,15 @@ func testUsageLogUpstreamPhaseTimingPersistence(t *testing.T, driver, dsn string
 	}
 	defer db.Close()
 	ctx := context.Background()
+	// 唯一 request_id 隔离夹具：同一个 PG 库重复跑（或 -count=2）不会读到上一次的行。
+	requestID := fmt.Sprintf("phase-timing-%d", time.Now().UnixNano())
+	t.Cleanup(func() {
+		_, _ = db.conn.ExecContext(context.Background(), `DELETE FROM usage_logs WHERE request_id = $1`, requestID)
+	})
 	log := &UsageLogInput{
-		AccountID: 1, Endpoint: "/v1/responses", Model: "gpt-5.5", StatusCode: 200,
+		AccountID: 1, Endpoint: "/v1/responses", Model: "gpt-5.5", StatusCode: 200, RequestID: requestID,
 		FirstTokenMs: 98000, WsAcquireMs: 0,
-		UpstreamConnectMs: 120, UpstreamSentMs: 91000, UpstreamHeaderMs: 93500,
+		UpstreamConnectMs: 120, UpstreamSentMs: 91000, UpstreamHeaderMs: 93500, UpstreamFirstTokenMs: 97900,
 	}
 	if err := db.InsertUsageLog(ctx, log); err != nil {
 		t.Fatal(err)
@@ -43,19 +49,24 @@ func testUsageLogUpstreamPhaseTimingPersistence(t *testing.T, driver, dsn string
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(logs) != 1 {
-		t.Fatalf("logs = %d", len(logs))
+	var got *UsageLog
+	for _, l := range logs {
+		if l.RequestID == requestID {
+			got = l
+		}
 	}
-	got := logs[0]
-	if got.FirstTokenMs != 98000 || got.UpstreamConnectMs != 120 || got.UpstreamSentMs != 91000 || got.UpstreamHeaderMs != 93500 {
-		t.Fatalf("persisted phases = first:%d connect:%d sent:%d header:%d",
-			got.FirstTokenMs, got.UpstreamConnectMs, got.UpstreamSentMs, got.UpstreamHeaderMs)
+	if got == nil {
+		t.Fatalf("fixture row %s not found among %d logs", requestID, len(logs))
 	}
-	page, err := db.ListUsageLogsByTimeRangePaged(ctx, UsageLogFilter{Start: start, End: end, Page: 1, PageSize: 10})
+	if got.FirstTokenMs != 98000 || got.UpstreamConnectMs != 120 || got.UpstreamSentMs != 91000 || got.UpstreamHeaderMs != 93500 || got.UpstreamFirstTokenMs != 97900 {
+		t.Fatalf("persisted phases = first:%d connect:%d sent:%d header:%d upstream_first:%d",
+			got.FirstTokenMs, got.UpstreamConnectMs, got.UpstreamSentMs, got.UpstreamHeaderMs, got.UpstreamFirstTokenMs)
+	}
+	page, err := db.ListUsageLogsByTimeRangePaged(ctx, UsageLogFilter{RequestID: requestID, Start: start, End: end, Page: 1, PageSize: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(page.Logs) != 1 || page.Logs[0].UpstreamHeaderMs != 93500 || page.Logs[0].UpstreamSentMs != 91000 {
+	if len(page.Logs) != 1 || page.Logs[0].UpstreamHeaderMs != 93500 || page.Logs[0].UpstreamFirstTokenMs != 97900 {
 		t.Fatalf("paged phases = %+v", page.Logs)
 	}
 }

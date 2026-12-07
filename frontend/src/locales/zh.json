@@ -3285,6 +3285,7 @@
     "timingDuration": "耗时",
     "timingPhaseConnect": "建立连接",
     "timingPhaseUpload": "上传请求",
+    "timingPhaseConnectUpload": "连接 + 上传请求",
     "timingPhaseWaitHeader": "等待上游响应",
     "timingPhaseUpstream": "上游受理到首字",
     "tableTime": "时间",

@@ -100,6 +100,11 @@ func TestUpstreamPhaseTimingRecordsHTTPPhases(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = resp.Body.Close()
+	time.Sleep(30 * time.Millisecond)
+	noteUpstreamFirstToken(c)
+	firstMark := upstreamTraceFromContext(c.Request.Context()).current.phases.firstTokenMs
+	time.Sleep(10 * time.Millisecond)
+	noteUpstreamFirstToken(c) // 只记第一次
 
 	input := &database.UsageLogInput{AccountID: 7}
 	populateUpstreamTrace(c, input)
@@ -109,17 +114,22 @@ func TestUpstreamPhaseTimingRecordsHTTPPhases(t *testing.T) {
 	if input.UpstreamHeaderMs-input.UpstreamSentMs < int(headerDelay.Milliseconds())-5 {
 		t.Fatalf("header wait not attributed: sent=%d header=%d", input.UpstreamSentMs, input.UpstreamHeaderMs)
 	}
+	if input.UpstreamFirstTokenMs != firstMark || input.UpstreamFirstTokenMs-input.UpstreamHeaderMs < 25 {
+		t.Fatalf("first token mark = %d (first note %d), header = %d", input.UpstreamFirstTokenMs, firstMark, input.UpstreamHeaderMs)
+	}
 	snapshot := &database.UsageLogInput{AccountID: 7}
 	snapshotUpstreamTrace(c.Request.Context()).apply(snapshot)
-	if snapshot.UpstreamHeaderMs != input.UpstreamHeaderMs || snapshot.UpstreamSentMs != input.UpstreamSentMs {
+	if snapshot.UpstreamHeaderMs != input.UpstreamHeaderMs || snapshot.UpstreamSentMs != input.UpstreamSentMs || snapshot.UpstreamFirstTokenMs != input.UpstreamFirstTokenMs {
 		t.Fatalf("snapshot phases = %+v, want %+v", snapshot, input)
 	}
 
-	// 下一个 attempt 开始后，上一个 attempt 的计时不能串到新记录上。
+	// 下一个 attempt（如续想的后续轮）开始后，上一轮的计时不能串到新记录上；
+	// 新记录没有 HTTP 起点时，首字也不记，免得和别的起点相减。
 	beginUpstreamTrace(c.Request.Context(), &auth.Account{DBID: 7}, "", false)
+	noteUpstreamFirstToken(c)
 	fresh := &database.UsageLogInput{AccountID: 7}
 	populateUpstreamTrace(c, fresh)
-	if fresh.UpstreamConnectMs != 0 || fresh.UpstreamSentMs != 0 || fresh.UpstreamHeaderMs != 0 {
+	if fresh.UpstreamConnectMs != 0 || fresh.UpstreamSentMs != 0 || fresh.UpstreamHeaderMs != 0 || fresh.UpstreamFirstTokenMs != 0 {
 		t.Fatalf("new attempt inherited phases: %+v", fresh)
 	}
 }

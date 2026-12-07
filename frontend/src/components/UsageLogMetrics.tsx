@@ -20,25 +20,33 @@ type UsageMetricLog = {
   upstream_connect_ms?: number
   upstream_sent_ms?: number
   upstream_header_ms?: number
+  upstream_first_token_ms?: number
 }
 
 type TimingPhase = { key: string; ms: number }
 
 /**
  * 把上游 HTTP 分段时间点（相对发出请求的累计毫秒，0=未观测）换算成首字前的各段耗时。
- * 没有响应头时间点（WS、旧数据、未走 HTTP）时返回空数组。
+ * 四个时间点同一起点、同一轮请求；不能拿 first_token_ms 去减，它的起点更早，
+ * 续想时还可能来自另一轮。没有响应头时间点（WS、旧数据、未走 HTTP）时返回空数组。
  */
 function upstreamTimingPhases(log: UsageMetricLog): TimingPhase[] {
   const connect = log.upstream_connect_ms || 0
   const sent = log.upstream_sent_ms || 0
   const header = log.upstream_header_ms || 0
+  const firstToken = log.upstream_first_token_ms || 0
   if (header <= 0) return []
   const phases: TimingPhase[] = []
   if (connect > 0) phases.push({ key: 'usage.timingPhaseConnect', ms: connect })
-  if (sent > 0) phases.push({ key: 'usage.timingPhaseUpload', ms: Math.max(sent - connect, 0) })
+  // 没观测到建连时（uTLS 传输不触发），建连耗时混在这一段里，标签要说清楚。
+  if (sent > 0) {
+    phases.push({
+      key: connect > 0 ? 'usage.timingPhaseUpload' : 'usage.timingPhaseConnectUpload',
+      ms: Math.max(sent - connect, 0),
+    })
+  }
   phases.push({ key: 'usage.timingPhaseWaitHeader', ms: Math.max(header - Math.max(sent, connect), 0) })
-  const first = log.first_token_ms || 0
-  if (first >= header) phases.push({ key: 'usage.timingPhaseUpstream', ms: first - header })
+  if (firstToken >= header) phases.push({ key: 'usage.timingPhaseUpstream', ms: firstToken - header })
   return phases
 }
 

@@ -3129,6 +3129,7 @@ func (h *Handler) streamImagesResponse(c *gin.Context, body io.Reader, responseF
 		collectImageModelText(&modelText, data)
 		if firstTokenMs == 0 {
 			firstTokenMs = int(time.Since(start).Milliseconds())
+			noteUpstreamFirstToken(c)
 		}
 		if meta, eventCreatedAt, ok := extractImageMetaFromLifecycleEvent(data); ok {
 			mergeImageMeta(&streamMeta, meta)

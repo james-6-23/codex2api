@@ -1622,6 +1622,7 @@ func (h *Handler) Messages(c *gin.Context) {
 				if !ttftRecorded && isFirstToken {
 					firstTokenMs = int(time.Since(start).Milliseconds())
 					ttftRecorded = true
+					noteUpstreamFirstToken(c)
 				}
 				if !contentStarted && isFirstTokenResult(parsed) {
 					contentStarted = true
@@ -1802,6 +1803,7 @@ func (h *Handler) Messages(c *gin.Context) {
 				if !ttftRecorded && isLooseFirstTokenResult(parsed) {
 					firstTokenMs = int(time.Since(start).Milliseconds())
 					ttftRecorded = true
+					noteUpstreamFirstToken(c)
 				}
 				if eventType == "response.output_text.delta" || isCodexToolInputDeltaEvent(eventType) {
 					deltaCharCount += len(parsed.Get("delta").String())

@@ -3853,6 +3853,7 @@ export interface UsageLog {
   upstream_connect_ms?: number
   upstream_sent_ms?: number
   upstream_header_ms?: number
+  upstream_first_token_ms?: number
   reasoning_effort: string
   inbound_endpoint: string
   upstream_endpoint: string
