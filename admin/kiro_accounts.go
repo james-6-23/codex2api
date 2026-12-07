@@ -236,10 +236,10 @@ func (h *Handler) createKiroAccount(ctx context.Context, item kiroImportCredenti
 			return nil, http.StatusBadRequest, fmt.Errorf("代理URL无效")
 		}
 	}
-	if existing, err := h.findDuplicateKiroAccount(ctx, item.RefreshToken, item.APIKey); err != nil {
+	if existing, kind, err := h.findDuplicateKiroAccount(ctx, item.RefreshToken, item.APIKey, item.Email); err != nil {
 		return nil, http.StatusInternalServerError, err
 	} else if existing > 0 {
-		return nil, http.StatusConflict, fmt.Errorf("Kiro 凭据已存在 (id=%d)", existing)
+		return nil, http.StatusConflict, fmt.Errorf("Kiro %s已存在 (id=%d)", kind, existing)
 	}
 	cred.MachineID = auth.DeriveKiroMachineID(cred.MachineID, item.RefreshToken, item.APIKey)
 	var warnings []string
@@ -321,12 +321,12 @@ func (h *Handler) createKiroAccount(ctx context.Context, item kiroImportCredenti
 		name = firstKiroValue(item.Email, "kiro")
 	}
 	h.mergeDuplicateMu.Lock()
-	if existing, err := h.findDuplicateKiroAccount(ctx, item.RefreshToken, item.APIKey); err != nil || existing > 0 {
+	if existing, kind, err := h.findDuplicateKiroAccount(ctx, item.RefreshToken, item.APIKey, item.Email); err != nil || existing > 0 {
 		h.mergeDuplicateMu.Unlock()
 		if err != nil {
 			return nil, http.StatusInternalServerError, err
 		}
-		return nil, http.StatusConflict, fmt.Errorf("Kiro 凭据已存在 (id=%d)", existing)
+		return nil, http.StatusConflict, fmt.Errorf("Kiro %s已存在 (id=%d)", kind, existing)
 	}
 	id, err := h.db.InsertAccountWithUpstream(ctx, name, "kiro", auth.UpstreamKiro, credentials, proxyURL)
 	h.mergeDuplicateMu.Unlock()
@@ -344,20 +344,35 @@ func (h *Handler) createKiroAccount(ctx context.Context, item kiroImportCredenti
 	return &kiroCreateResult{ID: id, Email: item.Email, Warnings: warnings}, http.StatusOK, nil
 }
 
-func (h *Handler) findDuplicateKiroAccount(ctx context.Context, refreshToken, apiKey string) (int64, error) {
+// findDuplicateKiroAccountInRows 按 refresh_token / api_key 与邮箱判定账号是否已存在，返回命中账号 ID 与命中项（凭据 / 邮箱）。
+// RT 是每次登录新签发的会话凭据（刷新还会轮换），不代表账号身份：同一账号经导入与登录两条路径
+// 加入时 RT 必然不同，必须再按邮箱（大小写不敏感）识别。纯函数，便于表驱动单测。
+func findDuplicateKiroAccountInRows(rows []*database.AccountRow, refreshToken, apiKey, email string) (int64, string) {
+	email = strings.TrimSpace(email)
+	emailHit := int64(0)
+	for _, row := range rows {
+		switch {
+		case refreshToken != "" && strings.TrimSpace(row.GetCredential("refresh_token")) == refreshToken,
+			apiKey != "" && strings.TrimSpace(row.GetCredential("api_key")) == apiKey:
+			return row.ID, "凭据"
+		case emailHit == 0 && email != "" && strings.EqualFold(strings.TrimSpace(row.GetCredential("email")), email):
+			// 凭据命中优先：库中已有同邮箱重复时，提示要指向原样凭据的那条。
+			emailHit = row.ID
+		}
+	}
+	if emailHit > 0 {
+		return emailHit, "邮箱"
+	}
+	return 0, ""
+}
+
+func (h *Handler) findDuplicateKiroAccount(ctx context.Context, refreshToken, apiKey, email string) (int64, string, error) {
 	rows, err := h.db.ListActiveByChannel(ctx, database.UpstreamChannelKiro)
 	if err != nil {
-		return 0, fmt.Errorf("查询 Kiro 账号失败: %w", err)
+		return 0, "", fmt.Errorf("查询 Kiro 账号失败: %w", err)
 	}
-	for _, row := range rows {
-		if refreshToken != "" && strings.TrimSpace(row.GetCredential("refresh_token")) == refreshToken {
-			return row.ID, nil
-		}
-		if apiKey != "" && strings.TrimSpace(row.GetCredential("api_key")) == apiKey {
-			return row.ID, nil
-		}
-	}
-	return 0, nil
+	id, kind := findDuplicateKiroAccountInRows(rows, refreshToken, apiKey, email)
+	return id, kind, nil
 }
 
 type kiroImportRequest struct {
