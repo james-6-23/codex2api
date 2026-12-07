@@ -327,6 +327,36 @@ func TestResolveKiroEmail(t *testing.T) {
 	}
 }
 
+// RT 是每次登录新签发的会话凭据：同一账号先导入、后登录时 RT 必然不同，判重必须能按邮箱命中。
+func TestFindDuplicateKiroAccountInRows(t *testing.T) {
+	rows := []*database.AccountRow{
+		{ID: 1, Credentials: map[string]interface{}{"refresh_token": "rt-1", "email": "a@example.com"}},
+		{ID: 2, Credentials: map[string]interface{}{"refresh_token": "rt-2", "email": "TsinHzl@iCloud.com"}},
+		{ID: 3, Credentials: map[string]interface{}{"api_key": "ksk_3"}},
+		{ID: 4, Credentials: map[string]interface{}{"refresh_token": "rt-4", "email": "tsinhzl@icloud.com"}},
+	}
+	cases := []struct {
+		name, refreshToken, apiKey, email string
+		wantID                            int64
+		wantKind                          string
+	}{
+		{name: "登录换发新 RT 但邮箱相同，命中导入的既有账号", refreshToken: "rt-login", email: "tsinhzl@icloud.com", wantID: 2, wantKind: "邮箱"},
+		{name: "同一 RT 按凭据命中", refreshToken: "rt-2", wantID: 2, wantKind: "凭据"},
+		{name: "同一 apiKey 按凭据命中", apiKey: "ksk_3", wantID: 3, wantKind: "凭据"},
+		{name: "RT 与邮箱都不同则放行", refreshToken: "rt-login", email: "new@example.com"},
+		{name: "解析不到邮箱时只能靠 RT，新 RT 放行", refreshToken: "rt-login"},
+		{name: "库中已有同邮箱重复时凭据命中优先，提示指向原样凭据那条", refreshToken: "rt-4", email: "tsinhzl@icloud.com", wantID: 4, wantKind: "凭据"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			id, kind := findDuplicateKiroAccountInRows(rows, tc.refreshToken, tc.apiKey, tc.email)
+			if id != tc.wantID || kind != tc.wantKind {
+				t.Fatalf("findDuplicateKiroAccountInRows() = (%d, %q), want (%d, %q)", id, kind, tc.wantID, tc.wantKind)
+			}
+		})
+	}
+}
+
 // 导入解析需要读取 idToken / id_token 两种命名，
 // 否则 CodeRabbit 指出的「导入链路 idToken 兜底失效」仍会残留。
 func TestParseKiroImportReadsIdToken(t *testing.T) {

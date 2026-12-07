@@ -39,7 +39,7 @@ Access tokens are refreshed in the background before expiry and once more after 
 - the Kiro IDE `kiro-auth-token.json`;
 - a Kiro Account Manager export (`{"version": …, "accounts": [...]}`).
 
-Each account is imported separately: credentials are exchanged, the profile ARN, credits and model catalog are fetched, and duplicates (same refresh token or API key) are rejected. One failing entry does not abort the others.
+Each account is imported separately: credentials are exchanged, the profile ARN, credits and model catalog are fetched, and duplicates are rejected. An account is a duplicate when it shares the refresh token or API key of an existing account, or the same email address (case-insensitive); refresh tokens are re-issued on every sign-in, so the email check is what keeps the same account from being added once by import and again by sign-in. One failing entry does not abort the others.
 
 ### Export
 
