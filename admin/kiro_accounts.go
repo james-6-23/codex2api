@@ -355,8 +355,8 @@ func findDuplicateKiroAccountInRows(rows []*database.AccountRow, refreshToken, a
 		case refreshToken != "" && strings.TrimSpace(row.GetCredential("refresh_token")) == refreshToken,
 			apiKey != "" && strings.TrimSpace(row.GetCredential("api_key")) == apiKey:
 			return row.ID, "凭据"
-		case emailHit == 0 && email != "" && strings.EqualFold(strings.TrimSpace(row.GetCredential("email")), email):
-			// 凭据命中优先：库中已有同邮箱重复时，提示要指向原样凭据的那条。
+		case email != "" && emailHit == 0 && strings.EqualFold(strings.TrimSpace(row.GetCredential("email")), email):
+			// 只记首条邮箱命中、不中断遍历：后面若有凭据命中的行，以那条为准（提示指向原样凭据的账号）。
 			emailHit = row.ID
 		}
 	}

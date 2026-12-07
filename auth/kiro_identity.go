@@ -14,9 +14,9 @@ var kiroIdTokenEmailClaims = []string{"email", "preferred_username", "upn"}
 
 // KiroEmailFromIdToken 从 JWT idToken 的 payload 中提取邮箱（小写归一化）。
 //
-// 仅用于账号展示，不参与任何鉴权决策与去重（去重基于 refreshToken / apiKey），
-// 因此不验签。调用方可能传入导入请求体里的 idToken，其 payload 可被任意构造，
-// 提取结果只能视为「调用方自述」，不得作为身份依据。
+// 用于账号展示，并经 resolveKiroEmail 参与 Kiro 账号判重（凭据 + 邮箱）；不参与任何
+// 鉴权决策，因此不验签。调用方可能传入导入请求体里的 idToken，其 payload 可被任意构造，
+// 提取结果只能视为「调用方自述」：判重命中只会拒绝建号（409），不会放行或覆盖既有账号。
 // 解析失败、claim 缺失或不含 "@" 一律返回空串，由调用方按「无邮箱」处理。
 func KiroEmailFromIdToken(jwt string) string {
 	parts := strings.Split(jwt, ".")
