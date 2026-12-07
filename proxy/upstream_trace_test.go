@@ -2,10 +2,12 @@ package proxy
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/codex2api/auth"
 	"github.com/codex2api/database"
@@ -76,5 +78,48 @@ func TestUpstreamTraceAccountBoundRouteSnapshot(t *testing.T) {
 	populateUpstreamTrace(c, input)
 	if input.UpstreamProxyName != "direct/no_proxy" {
 		t.Fatalf("direct snapshot mislabeled: %s", input.UpstreamProxyName)
+	}
+}
+
+// issue #969：HTTP 分段计时按"连接 ≤ 写完请求体 ≤ 响应头"顺序落到当前 attempt，
+// 上游迟迟不回响应头的时间要体现在 header 段。
+func TestUpstreamPhaseTimingRecordsHTTPPhases(t *testing.T) {
+	const headerDelay = 80 * time.Millisecond
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		time.Sleep(headerDelay)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	attachUpstreamTrace(c, nil)
+	req, _ := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, server.URL, strings.NewReader(strings.Repeat("x", 256*1024)))
+	resp, err := doTracedUpstreamRequest(server.Client(), req, &auth.Account{DBID: 7}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+
+	input := &database.UsageLogInput{AccountID: 7}
+	populateUpstreamTrace(c, input)
+	if input.UpstreamConnectMs <= 0 || input.UpstreamSentMs < input.UpstreamConnectMs || input.UpstreamHeaderMs < input.UpstreamSentMs {
+		t.Fatalf("phases out of order: connect=%d sent=%d header=%d", input.UpstreamConnectMs, input.UpstreamSentMs, input.UpstreamHeaderMs)
+	}
+	if input.UpstreamHeaderMs-input.UpstreamSentMs < int(headerDelay.Milliseconds())-5 {
+		t.Fatalf("header wait not attributed: sent=%d header=%d", input.UpstreamSentMs, input.UpstreamHeaderMs)
+	}
+	snapshot := &database.UsageLogInput{AccountID: 7}
+	snapshotUpstreamTrace(c.Request.Context()).apply(snapshot)
+	if snapshot.UpstreamHeaderMs != input.UpstreamHeaderMs || snapshot.UpstreamSentMs != input.UpstreamSentMs {
+		t.Fatalf("snapshot phases = %+v, want %+v", snapshot, input)
+	}
+
+	// 下一个 attempt 开始后，上一个 attempt 的计时不能串到新记录上。
+	beginUpstreamTrace(c.Request.Context(), &auth.Account{DBID: 7}, "", false)
+	fresh := &database.UsageLogInput{AccountID: 7}
+	populateUpstreamTrace(c, fresh)
+	if fresh.UpstreamConnectMs != 0 || fresh.UpstreamSentMs != 0 || fresh.UpstreamHeaderMs != 0 {
+		t.Fatalf("new attempt inherited phases: %+v", fresh)
 	}
 }
