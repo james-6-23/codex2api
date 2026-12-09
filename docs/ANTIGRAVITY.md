@@ -213,6 +213,21 @@ Google RPC `error.status`, `ErrorInfo.reason` (or `no_error_info` for bare
 operators can distinguish bare anti-harness 429s from real `QUOTA_EXHAUSTED`,
 `RATE_LIMIT_EXCEEDED`, or `MODEL_CAPACITY_EXHAUSTED` responses.
 
+Some refusals are triggered by a single sentence rather than by the prompt as a
+whole, and breaking its words with a zero-width space does not help. The
+adapter rewrites known sentences in every system/developer block before
+dispatch, keeping their meaning and leaving code-block samples alone:
+
+| client | refused sentence | sent instead |
+|---|---|---|
+| DSH (`app:web-surface`) | `The browser provides no implicit DOM, route, or screenshot context.` | `The page provides no implicit markup, route, or capture context.` |
+
+Because such a refusal follows the request content, every account answers it
+the same way. Once two distinct accounts return the bare 429 for the same
+request, the gateway stops rotating, adds no cooldown or health penalty to the
+second account, and returns a 429 whose message says no quota signal was
+present. A bare 429 on a single account still fails over normally.
+
 ## API Key Interactions request assumption
 
 Production dispatch through this executor requires the explicit process environment opt-in:

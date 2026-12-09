@@ -549,6 +549,7 @@ func (h *Handler) handleGeminiGenerateContent(c *gin.Context, model string, rawB
 	var lastBody []byte
 	retryExclusions := newRetryAccountExclusions()
 	antigravityRefreshRetried := map[int64]bool{}
+	antigravityBareRefusals := newAntigravityBareRefusalTracker()
 	apiKeyID := requestAPIKeyID(c)
 	sessionIdentity := resolveRequestSessionIdentity(c.Request.Header, rawBody)
 	accountFilter = applyAffinityGroupRouting(c, sessionIdentity, accountFilter)
@@ -662,7 +663,8 @@ func (h *Handler) handleGeminiGenerateContent(c *gin.Context, model string, rawB
 			}
 
 			antigravityRefreshFailed := resp.StatusCode == http.StatusUnauthorized && antigravityRefreshRetried[account.ID()]
-			if kind := classifyHTTPFailure(resp.StatusCode, errBody); kind != "" && !antigravityRefreshFailed && !antigravityNonPenalizingUpstreamFailure(account, resp.StatusCode, errBody) {
+			antigravityRequestRefused := antigravityBareRefusals.Observe(account, resp.StatusCode, errBody, resp)
+			if kind := classifyHTTPFailure(resp.StatusCode, errBody); kind != "" && !antigravityRefreshFailed && !antigravityRequestRefused && !antigravityNonPenalizingUpstreamFailure(account, resp.StatusCode, errBody) {
 				h.store.ReportRequestFailure(account, kind, time.Duration(durationMs)*time.Millisecond)
 			}
 			h.store.Release(account)
@@ -671,9 +673,12 @@ func (h *Handler) handleGeminiGenerateContent(c *gin.Context, model string, rawB
 
 			log.Printf("Gemini native upstream error (attempt %d, status %d, %s): %s", attempt+1, resp.StatusCode, inboundEndpoint, upstreamErrorConsoleBody(errBody))
 			logUpstreamError(inboundEndpoint, resp.StatusCode, model, account.ID(), errBody)
-			decision := h.applyCooldownForModel(account, resp.StatusCode, errBody, resp, model)
+			var decision codex429Decision
+			if !antigravityRequestRefused {
+				decision = h.applyCooldownForModel(account, resp.StatusCode, errBody, resp, model)
+			}
 			logAntigravityRateLimitDiagnostics(inboundEndpoint, attempt+1, account, model, model, resp.StatusCode, errBody, resp, decision)
-			shouldRetry := shouldRetryHTTPStatus(resp.StatusCode, errBody, &generalRetries, &rateLimitRetries, maxRetries, attemptMaxRateLimitRetries, continuousRetryPolicy)
+			shouldRetry := !antigravityRequestRefused && shouldRetryHTTPStatus(resp.StatusCode, errBody, &generalRetries, &rateLimitRetries, maxRetries, attemptMaxRateLimitRetries, continuousRetryPolicy)
 			h.logUsageForRequest(c, &database.UsageLogInput{
 				AccountID:         account.ID(),
 				Endpoint:          inboundEndpoint,
@@ -697,6 +702,13 @@ func (h *Handler) handleGeminiGenerateContent(c *gin.Context, model string, rawB
 				continue
 			}
 			if !claimContinuousRetryTerminal(c, continuousRetryProtocolGemini) {
+				return
+			}
+			if antigravityRequestRefused {
+				// The refusal is our own error, so it keeps the native Gemini
+				// envelope (integer code + status) rather than the generic
+				// upstream rewrite sendFinalUpstreamError applies.
+				writeGeminiNativeError(c, http.StatusTooManyRequests, antigravityRefusedRequestFinalMessage(inboundEndpoint, account, antigravityBareRefusals))
 				return
 			}
 			h.sendFinalUpstreamError(c, resp.StatusCode, errBody)

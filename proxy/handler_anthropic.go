@@ -747,6 +747,7 @@ func (h *Handler) Messages(c *gin.Context) {
 	retryExclusions := newRetryAccountExclusions()
 	var wsHTTPFallback websocketHTTPFallbackState
 	antigravityRefreshRetried := map[int64]bool{}
+	antigravityBareRefusals := newAntigravityBareRefusalTracker()
 	claudeRefreshRetried := map[int64]bool{}
 
 	var lastUpstreamCancel context.CancelFunc
@@ -1272,7 +1273,8 @@ func (h *Handler) Messages(c *gin.Context) {
 			// syncAnthropicUsageStateForAccount below: they report account-wide
 			// window exhaustion, which is independent of this billing decision.
 			creditBalanceRejected := account.IsClaudeOAuth() && isClaudeCreditBalanceRejection(resp.StatusCode, errBody)
-			if kind := classifyHTTPFailure(resp.StatusCode, errBody); kind != "" && !creditBalanceRejected && !antigravityNonPenalizingUpstreamFailure(account, resp.StatusCode, errBody) && !(account.IsClaudeOAuth() && isMissingScopeUnauthorized(errBody)) {
+			antigravityRequestRefused := antigravityBareRefusals.Observe(account, resp.StatusCode, errBody, resp)
+			if kind := classifyHTTPFailure(resp.StatusCode, errBody); kind != "" && !creditBalanceRejected && !antigravityRequestRefused && !antigravityNonPenalizingUpstreamFailure(account, resp.StatusCode, errBody) && !(account.IsClaudeOAuth() && isMissingScopeUnauthorized(errBody)) {
 				// missing_scope is a benign 401: applyCooldown keeps the Claude
 				// account in the pool, so the health penalty must not ban it.
 				h.store.ReportRequestFailure(account, kind, time.Duration(durationMs)*time.Millisecond)
@@ -1294,9 +1296,12 @@ func (h *Handler) Messages(c *gin.Context) {
 				Transport: upstreamPromptPolicyTransport(isStream, useWebsocket), StatusCode: resp.StatusCode,
 				AccountID: account.ID(), AttemptIndex: attempt + 1,
 			}))
-			decision := h.applyCooldownForModel(account, resp.StatusCode, errBody, resp, attemptEffectiveModel)
+			var decision codex429Decision
+			if !antigravityRequestRefused {
+				decision = h.applyCooldownForModel(account, resp.StatusCode, errBody, resp, attemptEffectiveModel)
+			}
 			logAntigravityRateLimitDiagnostics("/v1/messages", attempt+1, account, model, attemptEffectiveModel, resp.StatusCode, errBody, resp, decision)
-			shouldRetry := shouldRetryHTTPStatus(resp.StatusCode, errBody, &generalRetries, &rateLimitRetries, maxRetries, attemptMaxRateLimitRetries, continuousRetryPolicy)
+			shouldRetry := !antigravityRequestRefused && shouldRetryHTTPStatus(resp.StatusCode, errBody, &generalRetries, &rateLimitRetries, maxRetries, attemptMaxRateLimitRetries, continuousRetryPolicy)
 			if !shouldRetry && creditBalanceRejected && retryBudgetAvailable(generalRetries, maxRetries) {
 				generalRetries++
 				shouldRetry = true
@@ -1335,6 +1340,9 @@ func (h *Handler) Messages(c *gin.Context) {
 					return
 				}
 				continue
+			}
+			if antigravityRequestRefused {
+				errBody = antigravityRefusedRequestFinalBody("/v1/messages", account, antigravityBareRefusals)
 			}
 			if isExplicitUpstreamCyberPolicy(errBody) {
 				if isStream && writeCommittedAnthropicRetryError(c, "invalid_request_error", upstreamCyberPolicyResponseMessage(c)) {
