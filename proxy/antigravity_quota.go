@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
@@ -354,6 +355,103 @@ func antigravityNonPenalizingUpstreamFailure(account *auth.Account, statusCode i
 	}
 	quota, ok := parseAntigravityQuotaError(statusCode, body)
 	return ok && quota.Kind == antigravityQuotaKindModelCapacity
+}
+
+// antigravityBareRefusalAccountThreshold is how many distinct accounts must
+// answer one request with a bare RESOURCE_EXHAUSTED before the gateway treats
+// it as a request-level refusal instead of per-account throttling.
+const antigravityBareRefusalAccountThreshold = 2
+
+// isAntigravityBareResourceExhausted reports a 429 RESOURCE_EXHAUSTED that
+// carries nothing pointing at the credential: no ErrorInfo reason, no
+// RetryInfo or quotaResetDelay, no Retry-After header.
+func isAntigravityBareResourceExhausted(account *auth.Account, statusCode int, body []byte, resp *http.Response) bool {
+	if account == nil || !account.IsAntigravityAPI() || statusCode != http.StatusTooManyRequests {
+		return false
+	}
+	quota, ok := parseAntigravityQuotaError(statusCode, body)
+	if !ok || quota.Kind != antigravityQuotaKindRateLimit || quota.Reason != "" || quota.HasRetryDelay {
+		return false
+	}
+	if resp != nil {
+		if _, hasRetryAfter := antigravityRetryAfterDuration(resp.Header.Get("Retry-After")); hasRetryAfter {
+			return false
+		}
+	}
+	return true
+}
+
+// antigravityBareRefusalTracker counts, within one downstream request, the
+// distinct Antigravity accounts that answered with a bare RESOURCE_EXHAUSTED.
+//
+// Cloud Code answers some request content (issue #972: one sentence in the
+// system prompt) with exactly that bare 429, while the same account still
+// serves other requests and still has quota. Every account answers that
+// content the same way, so rotating only spreads cooldowns and health
+// penalties across the pool until unrelated sessions time out selecting an
+// account. Once a second account repeats the bare 429 for the same request,
+// the request is refused as a whole: no further rotation, no cooldown or
+// penalty on that account, and a downstream error that says why.
+type antigravityBareRefusalTracker struct {
+	accounts map[int64]struct{}
+}
+
+func newAntigravityBareRefusalTracker() *antigravityBareRefusalTracker {
+	return &antigravityBareRefusalTracker{}
+}
+
+// Observe records one upstream failure and reports whether the request has now
+// been refused as a whole.
+func (t *antigravityBareRefusalTracker) Observe(account *auth.Account, statusCode int, body []byte, resp *http.Response) bool {
+	if t == nil || !isAntigravityBareResourceExhausted(account, statusCode, body, resp) {
+		return false
+	}
+	if t.accounts == nil {
+		t.accounts = make(map[int64]struct{}, antigravityBareRefusalAccountThreshold)
+	}
+	t.accounts[account.ID()] = struct{}{}
+	return len(t.accounts) >= antigravityBareRefusalAccountThreshold
+}
+
+// Accounts reports how many distinct accounts returned the bare 429.
+func (t *antigravityBareRefusalTracker) Accounts() int {
+	if t == nil {
+		return 0
+	}
+	return len(t.accounts)
+}
+
+// antigravityRequestRefusedErrorBody is the google.rpc-shaped body returned
+// downstream once a request is refused as a whole. It keeps the upstream 429
+// status but says plainly that no quota signal was present, so clients and
+// operators do not read it as exhausted quota.
+func antigravityRequestRefusedErrorBody(accounts int) []byte {
+	message := fmt.Sprintf("Antigravity upstream answered this request with a bare RESOURCE_EXHAUSTED on %d accounts, "+
+		"without a QUOTA_EXHAUSTED reason or retry delay. This is usually not exhausted quota: the request content "+
+		"(often a system prompt sentence) was likely refused upstream, so switching accounts will not help.", accounts)
+	body, err := json.Marshal(map[string]any{
+		"error": map[string]any{
+			"code":    http.StatusTooManyRequests,
+			"status":  "RESOURCE_EXHAUSTED",
+			"message": message,
+		},
+	})
+	if err != nil {
+		return []byte(`{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"Antigravity upstream refused this request"}}`)
+	}
+	return body
+}
+
+// antigravityRefusedRequestFinalBody logs the request-level refusal and returns
+// the body sent downstream in place of the raw upstream 429.
+func antigravityRefusedRequestFinalBody(endpoint string, account *auth.Account, tracker *antigravityBareRefusalTracker) []byte {
+	accountID := int64(0)
+	if account != nil {
+		accountID = account.ID()
+	}
+	log.Printf("[antigravity] request refused upstream: bare RESOURCE_EXHAUSTED on %d accounts (endpoint=%s last_account=%d); stopped rotation without cooldown on the last account",
+		tracker.Accounts(), endpoint, accountID)
+	return antigravityRequestRefusedErrorBody(tracker.Accounts())
 }
 
 // applyAntigravityCooldown turns a Cloud Code 429/503 into a per-(account,

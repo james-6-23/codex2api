@@ -83,6 +83,45 @@ var antigravityDefaultSensitivePhrases = []string{
 	"Chief of Staff",
 }
 
+// antigravityRefusedSentenceRewrite rewrites one client sentence that Cloud
+// Code refuses when it appears in systemInstruction.
+type antigravityRefusedSentenceRewrite struct {
+	pattern     *regexp.Regexp
+	replacement string
+}
+
+// antigravityRefusedSentenceRewrites lists harness sentences that make Cloud
+// Code reject the whole request with a bare 429 RESOURCE_EXHAUSTED (no
+// ErrorInfo, no RetryInfo) while the account still has quota (issue #972).
+// The refusal is content-triggered: the same request without the sentence is
+// served, every account answers it the same way, and breaking the words with a
+// zero-width space does not help, so the sentence has to be reworded. Each
+// replacement keeps the instruction's meaning and was verified against the live
+// upstream. Matching tolerates any whitespace between words so a reflowed
+// prompt is still caught.
+var antigravityRefusedSentenceRewrites = []antigravityRefusedSentenceRewrite{
+	{
+		// DSH app:web-surface context.
+		pattern:     regexp.MustCompile(`(?i)\bThe\s+browser\s+provides\s+no\s+implicit\s+DOM,\s+route,\s+or\s+screenshot\s+context\.`),
+		replacement: "The page provides no implicit markup, route, or capture context.",
+	},
+}
+
+// antigravityRefusedSentenceMarker is a cheap pre-check for the rewrites above.
+var antigravityRefusedSentenceMarker = regexp.MustCompile(`(?i)implicit\s+DOM`)
+
+// rewriteAntigravityRefusedSentencesUnmasked applies the refused-sentence
+// rewrites to text whose code blocks are already masked.
+func rewriteAntigravityRefusedSentencesUnmasked(text string) string {
+	if !antigravityRefusedSentenceMarker.MatchString(text) {
+		return text
+	}
+	for _, rewrite := range antigravityRefusedSentenceRewrites {
+		text = rewrite.pattern.ReplaceAllLiteralString(text, rewrite.replacement)
+	}
+	return text
+}
+
 type antigravityHTTPClientKey struct {
 	accountID int64
 	proxyURL  string
@@ -1004,11 +1043,17 @@ func antigravityNormalizeAndObfuscateSystemInstruction(system string) string {
 		return system
 	}
 	if !clientScaffoldingMarkerPattern.MatchString(system) {
+		if antigravityRefusedSentenceMarker.MatchString(system) {
+			// The refused-sentence rewrite must run even when no scaffolding
+			// marker is present: harnesses such as DSH carry no other marker.
+			system = maskCodeBlocksAndApply(system, rewriteAntigravityRefusedSentencesUnmasked)
+		}
 		return antigravityObfuscateSystemInstruction(system)
 	}
 	return maskCodeBlocksAndApply(system, func(masked string) string {
 		masked = normalizeClientScaffoldingUnmasked(masked)
 		masked = rewriteAntigravityIdentityPreamble(masked)
+		masked = rewriteAntigravityRefusedSentencesUnmasked(masked)
 		return obfuscateWithPhrases(masked, antigravitySensitivePhrases())
 	})
 }
