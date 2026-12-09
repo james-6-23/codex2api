@@ -1042,6 +1042,7 @@ func (h *Handler) Messages(c *gin.Context) {
 					upstreamBody = mappedBody
 					attemptEffectiveModel = mappedModel
 				}
+				upstreamBody = withRelayPromptCacheKey(upstreamBody, account, sessionIdentity.explicitUpstreamID, upstreamSessionID)
 				resp, reqErr = executeHTTPWithContinuousRetryKeepalive(upstreamCtx, func() (*http.Response, error) {
 					return ExecuteRelayStyleProtocolRequest(upstreamCtx, account, GrokProtocolMessages, rawBody, upstreamBody, proxyURL, downstreamHeaders)
 				})
