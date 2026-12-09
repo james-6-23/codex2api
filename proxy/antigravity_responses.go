@@ -107,15 +107,22 @@ var antigravityRefusedSentenceRewrites = []antigravityRefusedSentenceRewrite{
 	},
 }
 
-// antigravityRefusedSentenceMarker is a cheap pre-check for the rewrites above.
-var antigravityRefusedSentenceMarker = regexp.MustCompile(`(?i)implicit\s+DOM`)
+// antigravityHasRefusedSentence reports whether text carries a full refused
+// sentence. It gates the code-block masking pass on the no-marker path, so a
+// prompt that merely mentions a fragment of a sentence never pays for the
+// fence scan.
+func antigravityHasRefusedSentence(text string) bool {
+	for _, rewrite := range antigravityRefusedSentenceRewrites {
+		if rewrite.pattern.MatchString(text) {
+			return true
+		}
+	}
+	return false
+}
 
 // rewriteAntigravityRefusedSentencesUnmasked applies the refused-sentence
 // rewrites to text whose code blocks are already masked.
 func rewriteAntigravityRefusedSentencesUnmasked(text string) string {
-	if !antigravityRefusedSentenceMarker.MatchString(text) {
-		return text
-	}
 	for _, rewrite := range antigravityRefusedSentenceRewrites {
 		text = rewrite.pattern.ReplaceAllLiteralString(text, rewrite.replacement)
 	}
@@ -1043,7 +1050,7 @@ func antigravityNormalizeAndObfuscateSystemInstruction(system string) string {
 		return system
 	}
 	if !clientScaffoldingMarkerPattern.MatchString(system) {
-		if antigravityRefusedSentenceMarker.MatchString(system) {
+		if antigravityHasRefusedSentence(system) {
 			// The refused-sentence rewrite must run even when no scaffolding
 			// marker is present: harnesses such as DSH carry no other marker.
 			system = maskCodeBlocksAndApply(system, rewriteAntigravityRefusedSentencesUnmasked)

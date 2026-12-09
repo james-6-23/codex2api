@@ -1,12 +1,14 @@
 package proxy
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/codex2api/auth"
 	"github.com/codex2api/config"
@@ -66,6 +68,21 @@ func TestAntigravityRewritesRefusedDSHBrowserSentence(t *testing.T) {
 	}
 }
 
+func TestAntigravityRefusedSentenceFragmentSkipsFenceScan(t *testing.T) {
+	// A fragment of the sentence followed by many unclosable fence openers
+	// used to reach the quadratic fence scan. Only a full sentence may now
+	// trigger the masking pass, so this returns unchanged and fast.
+	input := "implicit DOM\n" + strings.Repeat("~~~text\n", 50000)
+	start := time.Now()
+	got := antigravityNormalizeAndObfuscateSystemInstruction(input)
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("fragment input took %s, want a linear pass", elapsed)
+	}
+	if got != input {
+		t.Fatal("fragment input must be returned unchanged")
+	}
+}
+
 func TestAntigravityResponsesRequestRewritesDSHBrowserSentence(t *testing.T) {
 	for _, mode := range []string{"system", "user"} {
 		t.Run(mode, func(t *testing.T) {
@@ -120,6 +137,9 @@ func TestIsAntigravityBareResourceExhausted(t *testing.T) {
 		{name: "retry info", account: ag, status: 429, body: `{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"3s"}]}}`},
 		{name: "quota exhausted", account: ag, status: 429, body: `{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"QUOTA_EXHAUSTED"}]}}`},
 		{name: "retry-after header", account: ag, status: 429, body: antigravityBare429Body, resp: withRetryAfter},
+		{name: "retry-after zero", account: ag, status: 429, body: antigravityBare429Body, resp: &http.Response{Header: http.Header{"Retry-After": []string{"0"}}}},
+		{name: "retry-after past date", account: ag, status: 429, body: antigravityBare429Body, resp: &http.Response{Header: http.Header{"Retry-After": []string{"Mon, 02 Jan 2006 15:04:05 GMT"}}}},
+		{name: "malformed retry-after stays bare", account: ag, status: 429, body: antigravityBare429Body, resp: &http.Response{Header: http.Header{"Retry-After": []string{"soon"}}}, want: true},
 		{name: "not antigravity", account: &auth.Account{DBID: 2}, status: 429, body: antigravityBare429Body},
 		{name: "503", account: ag, status: 503, body: antigravityBare429Body},
 	} {
@@ -255,6 +275,18 @@ func TestAntigravityBareRefusalStopsRotationAfterTwoAccounts(t *testing.T) {
 			}
 			if !strings.Contains(tc.name, "stream") && rec.Code != http.StatusTooManyRequests {
 				t.Fatalf("status=%d, want 429: %s", rec.Code, rec.Body.String())
+			}
+			if tc.name == "gemini" {
+				var native struct {
+					Error struct {
+						Code    int    `json:"code"`
+						Status  string `json:"status"`
+						Message string `json:"message"`
+					} `json:"error"`
+				}
+				if err := json.Unmarshal(rec.Body.Bytes(), &native); err != nil || native.Error.Code != http.StatusTooManyRequests || native.Error.Status != "RESOURCE_EXHAUSTED" {
+					t.Fatalf("gemini refusal lost the native error envelope (err=%v): %s", err, rec.Body.String())
+				}
 			}
 			cooled := 0
 			for _, account := range accounts {

@@ -373,10 +373,10 @@ func isAntigravityBareResourceExhausted(account *auth.Account, statusCode int, b
 	if !ok || quota.Kind != antigravityQuotaKindRateLimit || quota.Reason != "" || quota.HasRetryDelay {
 		return false
 	}
-	if resp != nil {
-		if _, hasRetryAfter := antigravityRetryAfterDuration(resp.Header.Get("Retry-After")); hasRetryAfter {
-			return false
-		}
+	// Any well-formed Retry-After is a throttling signal, including "0" and an
+	// HTTP date already in the past: only its absence makes the 429 bare.
+	if resp != nil && normalizedRetryAfter(resp.Header.Get("Retry-After")) != "" {
+		return false
 	}
 	return true
 }
@@ -421,19 +421,23 @@ func (t *antigravityBareRefusalTracker) Accounts() int {
 	return len(t.accounts)
 }
 
-// antigravityRequestRefusedErrorBody is the google.rpc-shaped body returned
-// downstream once a request is refused as a whole. It keeps the upstream 429
-// status but says plainly that no quota signal was present, so clients and
-// operators do not read it as exhausted quota.
-func antigravityRequestRefusedErrorBody(accounts int) []byte {
-	message := fmt.Sprintf("Antigravity upstream answered this request with a bare RESOURCE_EXHAUSTED on %d accounts, "+
+// antigravityRequestRefusedMessage is the downstream message once a request is
+// refused as a whole. It says plainly that no quota signal was present, so
+// clients and operators do not read the 429 as exhausted quota.
+func antigravityRequestRefusedMessage(accounts int) string {
+	return fmt.Sprintf("Antigravity upstream answered this request with a bare RESOURCE_EXHAUSTED on %d accounts, "+
 		"without a QUOTA_EXHAUSTED reason or retry delay. This is usually not exhausted quota: the request content "+
 		"(often a system prompt sentence) was likely refused upstream, so switching accounts will not help.", accounts)
+}
+
+// antigravityRequestRefusedErrorBody wraps the refusal message in a
+// google.rpc-shaped 429 body for the OpenAI/Anthropic-facing error writers.
+func antigravityRequestRefusedErrorBody(accounts int) []byte {
 	body, err := json.Marshal(map[string]any{
 		"error": map[string]any{
 			"code":    http.StatusTooManyRequests,
 			"status":  "RESOURCE_EXHAUSTED",
-			"message": message,
+			"message": antigravityRequestRefusedMessage(accounts),
 		},
 	})
 	if err != nil {
@@ -442,16 +446,29 @@ func antigravityRequestRefusedErrorBody(accounts int) []byte {
 	return body
 }
 
-// antigravityRefusedRequestFinalBody logs the request-level refusal and returns
-// the body sent downstream in place of the raw upstream 429.
-func antigravityRefusedRequestFinalBody(endpoint string, account *auth.Account, tracker *antigravityBareRefusalTracker) []byte {
+// logAntigravityRequestRefused records that rotation stopped on a request-level
+// refusal.
+func logAntigravityRequestRefused(endpoint string, account *auth.Account, tracker *antigravityBareRefusalTracker) {
 	accountID := int64(0)
 	if account != nil {
 		accountID = account.ID()
 	}
 	log.Printf("[antigravity] request refused upstream: bare RESOURCE_EXHAUSTED on %d accounts (endpoint=%s last_account=%d); stopped rotation without cooldown on the last account",
 		tracker.Accounts(), endpoint, accountID)
+}
+
+// antigravityRefusedRequestFinalBody logs the refusal and returns the body sent
+// downstream in place of the raw upstream 429.
+func antigravityRefusedRequestFinalBody(endpoint string, account *auth.Account, tracker *antigravityBareRefusalTracker) []byte {
+	logAntigravityRequestRefused(endpoint, account, tracker)
 	return antigravityRequestRefusedErrorBody(tracker.Accounts())
+}
+
+// antigravityRefusedRequestFinalMessage logs the refusal and returns the bare
+// message, for writers that build their own native error envelope.
+func antigravityRefusedRequestFinalMessage(endpoint string, account *auth.Account, tracker *antigravityBareRefusalTracker) string {
+	logAntigravityRequestRefused(endpoint, account, tracker)
+	return antigravityRequestRefusedMessage(tracker.Accounts())
 }
 
 // applyAntigravityCooldown turns a Cloud Code 429/503 into a per-(account,

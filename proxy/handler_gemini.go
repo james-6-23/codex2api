@@ -701,10 +701,14 @@ func (h *Handler) handleGeminiGenerateContent(c *gin.Context, model string, rawB
 				}
 				continue
 			}
-			if antigravityRequestRefused {
-				errBody = antigravityRefusedRequestFinalBody(inboundEndpoint, account, antigravityBareRefusals)
-			}
 			if !claimContinuousRetryTerminal(c, continuousRetryProtocolGemini) {
+				return
+			}
+			if antigravityRequestRefused {
+				// The refusal is our own error, so it keeps the native Gemini
+				// envelope (integer code + status) rather than the generic
+				// upstream rewrite sendFinalUpstreamError applies.
+				writeGeminiNativeError(c, http.StatusTooManyRequests, antigravityRefusedRequestFinalMessage(inboundEndpoint, account, antigravityBareRefusals))
 				return
 			}
 			h.sendFinalUpstreamError(c, resp.StatusCode, errBody)
