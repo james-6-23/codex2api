@@ -25,6 +25,9 @@ func TestUsageGeoResolver(t *testing.T) {
 		{"114.247.88.29", "中国·北京市"},
 		{"222.35.11.141", "中国·北京市"},
 		{"8.8.8.8", "United States"},
+		{"100.64.0.1", ""},
+		{"100.127.255.254", ""},
+		{"198.18.0.1", ""},
 		{"", ""},
 		{"invalid", ""},
 		{"127.0.0.1", ""},
@@ -85,6 +88,7 @@ func TestFormatUsageIPLocation(t *testing.T) {
 		{"中国|北京||联通|CN", "中国"},
 		{"0|北京|北京市|联通|CN", ""},
 		{"|北京|北京市|联通|CN", ""},
+		{"Reserved|Reserved|Reserved|0|0", ""},
 		{"", ""},
 		{"invalid", ""},
 	}

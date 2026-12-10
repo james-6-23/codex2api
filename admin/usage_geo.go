@@ -68,7 +68,7 @@ func (r *usageGeoResolver) resolve(ip string) (string, error) {
 
 func formatUsageIPLocation(raw string) string {
 	parts := strings.Split(raw, "|")
-	if len(parts) < 3 || parts[0] == "" || parts[0] == "0" {
+	if len(parts) < 3 || parts[0] == "" || parts[0] == "0" || parts[0] == "Reserved" {
 		return ""
 	}
 	if parts[2] == "" || parts[2] == "0" {
