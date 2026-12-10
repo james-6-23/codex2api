@@ -48,7 +48,6 @@ FROM alpine:3.19
 RUN apk --no-cache add ca-certificates tzdata
 
 COPY --from=go-builder /codex2api /usr/local/bin/codex2api
-COPY --from=go-builder /app/admin/geodata/ip2region.LICENSE /app/admin/geodata/README.md /usr/share/licenses/ip2region/
 
 # 默认 LOG_DIR=logs 是相对路径；固定工作目录才能落到 compose 挂载的 /app/logs，
 # 否则审计日志会写到容器根目录的 /logs，容器重建后丢失。

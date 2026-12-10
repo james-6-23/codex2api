@@ -634,6 +634,21 @@ export interface ModelTraceBankUpdateResult extends ModelTraceBankStatus {
   removed_models?: string[]
 }
 
+export interface IPGeoDatabaseStatus {
+  installed: boolean
+  revision?: string
+  source_url?: string
+  size_bytes?: number
+  created_at?: number
+  installed_at?: string
+  default_url: string
+}
+
+export interface IPGeoDatabaseUpdateResult extends IPGeoDatabaseStatus {
+  updated: boolean
+  message: string
+}
+
 export const api = {
   getKeyUsageAccountPermissions: (id: number) => request<{ view_enabled: boolean; reset_enabled: boolean }>(`/key-usage-account-permissions/${id}`),
   setKeyUsageAccountPermissions: (id: number, data: { view_enabled: boolean; reset_enabled: boolean }) =>
@@ -1848,6 +1863,10 @@ export const api = {
   updateModelTraceBank: () =>
     request<ModelTraceBankUpdateResult>('/modeltrace/bank/update', { method: 'POST', timeoutMs: 120_000 }),
   resetModelTraceBank: () => request<ModelTraceBankStatus>('/modeltrace/bank', { method: 'DELETE' }),
+  getIPGeoDatabase: () => request<IPGeoDatabaseStatus>('/ip-geo'),
+  updateIPGeoDatabase: (url: string) =>
+    request<IPGeoDatabaseUpdateResult>('/ip-geo/update', { method: 'POST', body: JSON.stringify({ url }), timeoutMs: 270_000 }),
+  deleteIPGeoDatabase: () => request<IPGeoDatabaseStatus>('/ip-geo', { method: 'DELETE' }),
 	updateOfficialPricingSyncConfig: (config: Pick<OfficialPricingSyncConfig, 'enabled' | 'interval_minutes' | 'include_openai' | 'include_grok' | 'include_claude'>) =>
 		request<OfficialPricingSyncConfig>('/model-pricing/official-sync/config', {
 			method: 'PUT',

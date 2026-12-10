@@ -67,8 +67,6 @@ jobs:
 
             cp .env.example "$workdir/.env.example"
             cp README.md "$workdir/README.md"
-            cp admin/geodata/ip2region.LICENSE "$workdir/ip2region.LICENSE"
-            cp admin/geodata/README.md "$workdir/ip2region.README.md"
 
             if [[ "$goos" == "windows" ]]; then
               (
