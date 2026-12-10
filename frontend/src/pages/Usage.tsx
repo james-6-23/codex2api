@@ -2572,9 +2572,16 @@ export default function Usage() {
                             </div>
                           )}
                           {visibleColumns.clientIp && (
-                            <div className="truncate font-mono" title={log.client_ip || '-'}>
-                              <span className="font-sans font-semibold text-foreground/80">{t('usage.tableClientIP')}: </span>
-                              {log.client_ip || '-'}
+                            <div title={log.client_ip || '-'}>
+                              <div className="truncate font-mono">
+                                <span className="font-sans font-semibold text-foreground/80">{t('usage.tableClientIP')}: </span>
+                                {log.client_ip || '-'}
+                              </div>
+                              {log.client_ip_location && (
+                                <div className="mt-0.5 font-sans text-[11px] text-muted-foreground/80">
+                                  {log.client_ip_location}
+                                </div>
+                              )}
                             </div>
                           )}
                           {visibleColumns.endpoint && (
@@ -2811,6 +2818,11 @@ export default function Usage() {
                           <span className={log.client_ip ? 'text-muted-foreground' : 'text-muted-foreground/45'} title={log.client_ip || '-'}>
                             {log.client_ip || '—'}
                           </span>
+                          {log.client_ip_location && (
+                            <span className="mt-0.5 block font-sans text-[11px] text-muted-foreground/80">
+                              {log.client_ip_location}
+                            </span>
+                          )}
                         </TableCell>}
                         {visibleColumns.userAgent && <TableCell>
                           <UserAgentCell log={log} />

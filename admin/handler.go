@@ -8707,6 +8707,7 @@ func (h *Handler) GetUsageLogs(c *gin.Context) {
 				writeInternalError(c, err)
 				return
 			}
+			enrichUsageLogLocations(result.Logs)
 			c.JSON(http.StatusOK, result)
 			return
 		}
@@ -8739,6 +8740,7 @@ func (h *Handler) GetUsageLogs(c *gin.Context) {
 	if logs == nil {
 		logs = []*database.UsageLog{}
 	}
+	enrichUsageLogLocations(logs)
 	c.JSON(http.StatusOK, usageLogsResponse{Logs: logs})
 }
 

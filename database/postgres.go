@@ -4453,6 +4453,7 @@ type UsageLog struct {
 	CredentialGeneration int64  `json:"credential_generation,omitempty"`
 	Channel              string `json:"channel,omitempty"`
 	ClientIP             string `json:"client_ip"`
+	ClientIPLocation     string `json:"client_ip_location,omitempty"`
 	ClientUserAgent      string `json:"client_user_agent"`
 	UpstreamUserAgent    string `json:"upstream_user_agent"`
 	UserAgentOverridden  bool   `json:"user_agent_overridden"`
