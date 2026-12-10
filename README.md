@@ -349,7 +349,7 @@ git pull && docker compose pull && docker compose up -d && docker compose logs -
 
 ### Local Development
 
-Prerequisites: **Go 1.26.11+**, **Node.js 22.12+**.
+Prerequisites: **Go 1.26.12+**, **Node.js 22.12+**.
 
 ```bash
 # Build embedded frontend (required before first `go run .`)

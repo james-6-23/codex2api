@@ -366,7 +366,7 @@ git pull && docker compose pull && docker compose up -d && docker compose logs -
 
 ### 本地开发
 
-环境要求：**Go 1.26.11+**、**Node.js 22.12+**。
+环境要求：**Go 1.26.12+**、**Node.js 22.12+**。
 
 ```bash
 # 首次运行前需先构建前端（Go 通过 go:embed 嵌入 frontend/dist）
