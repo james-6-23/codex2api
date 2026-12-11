@@ -13,9 +13,11 @@
 ## 行为边界
 
 - 请求尚未产生客户端可见内容时，限额失败使用现有有限重试预算切换账号。HTTP 429 和流内 `response.failed` 均覆盖。
+- 原账号处于短时瞬时限流（`MarkTransientRateLimited`）且剩余冻结不超过原地等待阈值（默认 5 秒，且未被本次请求硬排除）时，保留原账号亲和等待恢复以保护 prompt cache；超过阈值时再按可迁移规则切换或返回 `429` + `Retry-After`。
 - 原账号在请求开始前就已确认无额度时，直接进入可用账号调度，不先发送一次必败请求。
 - 带 `previous_response_id` 的 WebSocket 请求先按原有 owner 隔离、缓存和大小限制恢复完整历史。不会使用丢失历史的 fail-open 模式来完成本补丁的切换。
-- 缓存缺失、工具结果缺少原调用、`item_reference` 或不可跨账号重放的加密压缩状态，明确返回上下文不可恢复错误。加密 reasoning 会先随请求转发；如果替代账号拒绝它，现有重试路径可能移除该隐藏推理后再试。
+- 加密 reasoning 会先随请求转发（替代账号拒绝时现有重试路径可能移除后重试）；同兼容域（如 `codex:openai`、同上游 URL 的 `responses:<url>`，不含按单账号隔离的 `grok:account:*`）内的全量请求允许携带加密 compaction 状态切号，并强制用兼容域过滤器防止跨域。
+- 当切号确实不可执行（如 `item_reference`、孤立工具结果、单账号隔离域加密 compaction、或瞬时限流）且客户端并未携带 `previous_response_id`（或原账号仅处于短时瞬时限流）时，返回 `429 rate_limit_reached`（瞬时限流附带 `Retry-After`），不再伪造 `409 previous_response_not_found`。仅当客户端显式携带 `previous_response_id` 且原账号为真实长周期限额耗尽、无法重建上下文时，才返回 `409 previous_response_not_found`。
 - 已经向客户端发送真实内容后不重放同一输出，避免重复文字、工具调用或副作用。因此不能承诺任意阶段的错误都绝对无感。
 - 账号全部耗尽、没有权限使用其他账号，或重试预算已用完时仍会返回错误。
 - 普通请求保持实时流式输出，不启用整段回答缓存或无限重试。

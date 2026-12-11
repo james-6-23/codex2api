@@ -4565,16 +4565,36 @@ func (h *Handler) Responses(c *gin.Context) {
 		} else if !retainedHTTPFallback {
 			quotaAffinityReleased := false
 			if turnContinuationPinned {
-				if limited := h.quotaBlockedContinuationAccount(turnAccountID); limited != nil {
+				if blocked := h.quotaBlockedContinuationAccountState(turnAccountID); blocked.account != nil && !blocked.shouldHoldForTransientRecovery(retryExclusions.ForSelection()) {
 					if continuationUnavailable {
+						contextErr := responsesWSContextUnavailable(continuationStatus, continuationReason)
+						logQuotaFailoverRejected(c, "http", blocked, attempt+1, rawBody, contextErr)
+						if quotaFailoverShouldReturnRateLimit(rawBody, blocked, contextErr) {
+							sendQuotaFailoverHTTPRejection(c, isStream, rawBody, blocked, contextErr)
+							return
+						}
+						if !claimContinuousRetryTerminal(c, continuousRetryProtocolResponses) {
+							return
+						}
+						if isStream && writeCommittedResponsesRetryError(c, "Previous response context is unavailable") {
+							return
+						}
 						sendResponseContextUnavailable(c, continuationStatus, continuationReason, bodyPreparation)
 						return
 					}
-					replayRaw, contextErr := responsesQuotaReplayBody(rawBody, codexBody)
+					failoverDomain, allowEncryptedCompaction := quotaFailoverCompactionDomain(blocked.account, compactionAffinity)
+					replayRaw, contextErr := responsesQuotaReplayBodyWithOptions(rawBody, codexBody, quotaFailoverReplayOptions{
+						allowEncryptedCompaction: allowEncryptedCompaction,
+					})
 					if contextErr != nil {
-						logQuotaFailoverRejected(c, "http", limited.ID(), attempt+1, rawBody, contextErr)
-						api.SendError(c, contextErr)
+						logQuotaFailoverRejected(c, "http", blocked, attempt+1, rawBody, contextErr)
+						sendQuotaFailoverHTTPRejection(c, isStream, rawBody, blocked, contextErr)
 						return
+					}
+					compactionCount := quotaFailoverEncryptedCompaction(replayRaw)
+					if compactionCount > 0 && !compactionAffinity.Known && failoverDomain != "" {
+						// Provenance 过期或未命中时仍须把切号候选约束在与原账号相同的兼容域内，防止跨域发送加密 compaction。
+						accountFilter = compactionDomainFilter(failoverDomain, accountFilter)
 					}
 					rawBody = replayRaw
 					codexBody, _ = sjson.DeleteBytes(codexBody, "client_metadata.x-codex-turn-state")
@@ -4582,8 +4602,9 @@ func (h *Handler) Responses(c *gin.Context) {
 					turnContinuationPinned = false
 					quotaFailover = true
 					quotaAffinityReleased = true
-					h.store.UnbindSessionAffinity(affinityKey, limited.ID())
-					log.Printf("[quota-failover] complete HTTP context admitted; releasing exhausted account affinity (account=%d, attempt=%d, encrypted_reasoning=%d)", limited.ID(), attempt+1, quotaFailoverEncryptedReasoning(rawBody))
+					h.store.UnbindSessionAffinity(affinityKey, blocked.account.ID())
+					log.Printf("[quota-failover] complete HTTP context admitted; releasing blocked account affinity (account=%d, attempt=%d, transient=%t, encrypted_reasoning=%d, encrypted_compaction=%d)",
+						blocked.account.ID(), attempt+1, blocked.transientOnly, quotaFailoverEncryptedReasoning(rawBody), compactionCount)
 				}
 			}
 			affinityGuard = auth.SessionAffinityGuard{}
@@ -4622,15 +4643,8 @@ func (h *Handler) Responses(c *gin.Context) {
 				h.sendFinalUpstreamError(c, lastStatusCode, lastBody)
 				return
 			}
-			if compactionAffinity.Known {
-				if isStream && writeCommittedResponsesRetryError(c, "No account is available for the upstream that created this compaction state") {
-					return
-				}
-				sendCompactionUpstreamUnavailable(c)
-				return
-			}
-			// 候选被 scope 预算剔空时给出真实原因，而不是含糊的「无可用账号」。
 			if msg := scopeBudgetExhaustedMessage(c); msg != "" {
+				// 候选被 scope 预算剔空时给出真实原因，而不是含糊的「无可用账号」。
 				if isStream && writeCommittedResponsesRetryError(c, msg) {
 					return
 				}
@@ -4639,7 +4653,8 @@ func (h *Handler) Responses(c *gin.Context) {
 			}
 			if limited := h.store.UsageLimitedCandidateSummary(apiKeyID, retryExclusions.ForSelection(), accountFilter, dispatchPolicy); limited.Found {
 				// 瞬时 throttle 与额度耗尽要给下游不同信号：前者带 Retry-After 让它秒级
-				// 退避后重试同一上游，后者才值得 failover/标记账号。
+				// 退避后重试同一上游，后者才值得 failover/标记账号。同兼容域账号全部限流时
+				// 应优先给出 429，而非退化为 503 compaction_upstream_unavailable。
 				msg := usageLimitedPoolMessages(limited)
 				if isStream && writeCommittedResponsesRetryError(c, msg.English) {
 					return
@@ -4648,6 +4663,13 @@ func (h *Handler) Responses(c *gin.Context) {
 					c.Header("Retry-After", strconv.Itoa(msg.RetryAfterSeconds))
 				}
 				SendAPIKeyLimitError(c, http.StatusTooManyRequests, msg.Chinese)
+				return
+			}
+			if compactionAffinity.Known {
+				if isStream && writeCommittedResponsesRetryError(c, "No account is available for the upstream that created this compaction state") {
+					return
+				}
+				sendCompactionUpstreamUnavailable(c)
 				return
 			}
 			if continuationUnavailable && !relayContinuationAttempted {
