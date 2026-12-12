@@ -36,7 +36,7 @@ func codexInstallationPins() (map[string]string, error) {
 	for id, value := range pins {
 		n, err := strconv.ParseInt(id, 10, 64)
 		u, uuidErr := uuid.Parse(value)
-		if err != nil || n <= 0 || uuidErr != nil || u.Version() != 4 || u.String() != value {
+		if err != nil || n <= 0 || id != strconv.FormatInt(n, 10) || uuidErr != nil || u.Version() != 4 || u.String() != value {
 			return nil, fmt.Errorf("invalid account ID or installation UUID in CODEX_ACCOUNT_INSTALLATION_IDS")
 		}
 	}
