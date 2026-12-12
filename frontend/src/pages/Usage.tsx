@@ -2328,121 +2328,123 @@ export default function Usage() {
               ) : null}
 
               {showAdvancedFilters ? (
-                <div className="mt-3 grid grid-cols-1 gap-2 border-t border-border/70 pt-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-                  <Select
-                    compact
-                    value={filterEndpoint}
-                    onValueChange={(value) => { setFilterEndpoint(value); setPage(1) }}
-                    placeholder={t('usage.allEndpoints')}
-                    options={[
-                      { label: t('usage.allEndpoints'), value: '' },
-                      { label: '/v1/chat/completions', value: '/v1/chat/completions' },
-                      { label: '/v1/responses', value: '/v1/responses' },
-                      { label: '/v1/images/generations', value: '/v1/images/generations' },
-                      { label: '/v1/images/edits', value: '/v1/images/edits' },
-                      { label: '/v1/messages', value: '/v1/messages' },
-                    ]}
-                  />
-                  <Select
-                    compact
-                    value={filterType}
-                    onValueChange={(value) => { setFilterType(value as UsageTypeFilter); setPage(1) }}
-                    placeholder={t('usage.allTypes')}
-                    options={[
-                      { label: t('usage.allTypes'), value: '' },
-                      { label: 'Stream', value: 'stream' },
-                      { label: 'Sync', value: 'sync' },
-                      { label: t('usage.compactionTrigger'), value: 'compact' },
-                      { label: t('usage.compactionHistory'), value: 'history' },
-                    ]}
-                  />
-                  <Select
-                    compact
-                    value={filterErrorKind}
-                    onValueChange={(value) => { setFilterErrorKind(value); setPage(1) }}
-                    placeholder={t('usage.allErrorKinds')}
-                    options={[
-                      { label: t('usage.allErrorKinds'), value: '' },
-                      { label: 'rate_limited_model', value: 'rate_limited_model' },
-                      { label: 'client', value: 'client' },
-                      { label: 'server', value: 'server' },
-                      { label: 'unauthorized', value: 'unauthorized' },
-                      { label: 'transport', value: 'transport' },
-                      { label: 'usage_limit', value: 'usage_limit' },
-                      { label: 'payment_required', value: 'payment_required' },
-                      { label: 'cyber_policy', value: 'cyber_policy' },
-                      { label: 'upstream_error', value: 'upstream_error' },
-                      { label: 'upstream_timeout', value: 'upstream_timeout' },
-                    ]}
-                  />
-                  <Select
-                    compact
-                    value={filterRetry}
-                    onValueChange={(value) => { setFilterRetry(value as UsageRetryFilter); setPage(1) }}
-                    placeholder={t('usage.allAttempts')}
-                    options={[
-                      { label: t('usage.allAttempts'), value: '' },
-                      { label: t('usage.initialRequests'), value: 'false' },
-                      { label: t('usage.retryRequests'), value: 'true' },
-                    ]}
-                  />
-                  <Select
-                    compact
-                    value={filterTransport}
-                    onValueChange={(value) => { setFilterTransport(value as UsageTransportFilter); setPage(1) }}
-                    placeholder={t('usage.allTransports')}
-                    options={[
-                      { label: t('usage.allTransports'), value: '' },
-                      { label: 'HTTP', value: 'http' },
-                      { label: 'WebSocket', value: 'ws' },
-                    ]}
-                  />
-                  <div className="flex min-w-0 gap-2">
-                  {showFastFilter ? (
+                <div className="mt-3 space-y-2 border-t border-border/70 pt-3">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+                    <Select
+                      compact
+                      value={filterEndpoint}
+                      onValueChange={(value) => { setFilterEndpoint(value); setPage(1) }}
+                      placeholder={t('usage.allEndpoints')}
+                      options={[
+                        { label: t('usage.allEndpoints'), value: '' },
+                        { label: '/v1/chat/completions', value: '/v1/chat/completions' },
+                        { label: '/v1/responses', value: '/v1/responses' },
+                        { label: '/v1/images/generations', value: '/v1/images/generations' },
+                        { label: '/v1/images/edits', value: '/v1/images/edits' },
+                        { label: '/v1/messages', value: '/v1/messages' },
+                      ]}
+                    />
+                    <Select
+                      compact
+                      value={filterType}
+                      onValueChange={(value) => { setFilterType(value as UsageTypeFilter); setPage(1) }}
+                      placeholder={t('usage.allTypes')}
+                      options={[
+                        { label: t('usage.allTypes'), value: '' },
+                        { label: 'Stream', value: 'stream' },
+                        { label: 'Sync', value: 'sync' },
+                        { label: t('usage.compactionTrigger'), value: 'compact' },
+                        { label: t('usage.compactionHistory'), value: 'history' },
+                      ]}
+                    />
+                    <Select
+                      compact
+                      value={filterErrorKind}
+                      onValueChange={(value) => { setFilterErrorKind(value); setPage(1) }}
+                      placeholder={t('usage.allErrorKinds')}
+                      options={[
+                        { label: t('usage.allErrorKinds'), value: '' },
+                        { label: 'rate_limited_model', value: 'rate_limited_model' },
+                        { label: 'client', value: 'client' },
+                        { label: 'server', value: 'server' },
+                        { label: 'unauthorized', value: 'unauthorized' },
+                        { label: 'transport', value: 'transport' },
+                        { label: 'usage_limit', value: 'usage_limit' },
+                        { label: 'payment_required', value: 'payment_required' },
+                        { label: 'cyber_policy', value: 'cyber_policy' },
+                        { label: 'upstream_error', value: 'upstream_error' },
+                        { label: 'upstream_timeout', value: 'upstream_timeout' },
+                      ]}
+                    />
+                    <Select
+                      compact
+                      value={filterRetry}
+                      onValueChange={(value) => { setFilterRetry(value as UsageRetryFilter); setPage(1) }}
+                      placeholder={t('usage.allAttempts')}
+                      options={[
+                        { label: t('usage.allAttempts'), value: '' },
+                        { label: t('usage.initialRequests'), value: 'false' },
+                        { label: t('usage.retryRequests'), value: 'true' },
+                      ]}
+                    />
+                    <Select
+                      compact
+                      value={filterTransport}
+                      onValueChange={(value) => { setFilterTransport(value as UsageTransportFilter); setPage(1) }}
+                      placeholder={t('usage.allTransports')}
+                      options={[
+                        { label: t('usage.allTransports'), value: '' },
+                        { label: 'HTTP', value: 'http' },
+                        { label: 'WebSocket', value: 'ws' },
+                      ]}
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {showFastFilter ? (
+                      <button
+                        type="button"
+                        onClick={() => { setFilterFast(filterFast === 'true' ? '' : 'true'); setPage(1) }}
+                        className={cn(
+                          'inline-flex h-8 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg border px-2.5 text-[13px] font-medium transition-colors',
+                          filterFast === 'true'
+                            ? 'border-blue-500/40 bg-blue-500/12 text-blue-600 dark:bg-blue-500/20 dark:text-blue-400'
+                            : 'border-border bg-background text-muted-foreground hover:bg-muted/50 hover:text-foreground',
+                        )}
+                      >
+                        <Zap className="size-3.5 shrink-0" />
+                        Fast
+                      </button>
+                    ) : null}
                     <button
                       type="button"
-                      onClick={() => { setFilterFast(filterFast === 'true' ? '' : 'true'); setPage(1) }}
+                      title={t('usage.ultraModeHint')}
+                      onClick={() => { setFilterUltra(filterUltra === 'true' ? '' : 'true'); setPage(1) }}
                       className={cn(
-                        'inline-flex h-8 min-w-0 flex-1 items-center justify-center gap-1 rounded-lg border px-2.5 text-[13px] font-medium transition-colors',
-                        filterFast === 'true'
-                          ? 'border-blue-500/40 bg-blue-500/12 text-blue-600 dark:bg-blue-500/20 dark:text-blue-400'
+                        'inline-flex h-8 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg border px-2.5 text-[13px] font-medium transition-colors',
+                        filterUltra === 'true'
+                          ? 'border-violet-500/40 bg-violet-500/12 text-violet-600 dark:bg-violet-500/20 dark:text-violet-300'
                           : 'border-border bg-background text-muted-foreground hover:bg-muted/50 hover:text-foreground',
                       )}
                     >
-                      <Zap className="size-3.5" />
-                      Fast
+                      <Sparkles className="size-3.5 shrink-0" />
+                      Ultra
                     </button>
-                  ) : null}
-                  <button
-                    type="button"
-                    title={t('usage.ultraModeHint')}
-                    onClick={() => { setFilterUltra(filterUltra === 'true' ? '' : 'true'); setPage(1) }}
-                    className={cn(
-                      'inline-flex h-8 min-w-0 flex-1 items-center justify-center gap-1 rounded-lg border px-2.5 text-[13px] font-medium transition-colors',
-                      filterUltra === 'true'
-                        ? 'border-violet-500/40 bg-violet-500/12 text-violet-600 dark:bg-violet-500/20 dark:text-violet-300'
-                        : 'border-border bg-background text-muted-foreground hover:bg-muted/50 hover:text-foreground',
-                    )}
-                  >
-                    <Sparkles className="size-3.5" />
-                    Ultra
-                  </button>
-                  {showUpstreamModelMismatch ? (
-                    <button
-                      type="button"
-                      title={t('usage.filterModelMismatchHint')}
-                      onClick={() => { setFilterModelMismatch(!filterModelMismatch); setPage(1) }}
-                      className={cn(
-                        'inline-flex h-8 min-w-0 flex-1 items-center justify-center gap-1 rounded-lg border px-2.5 text-[13px] font-medium transition-colors',
-                        filterModelMismatch
-                          ? 'border-orange-500/40 bg-orange-500/12 text-orange-600 dark:bg-orange-500/20 dark:text-orange-300'
-                          : 'border-border bg-background text-muted-foreground hover:bg-muted/50 hover:text-foreground',
-                      )}
-                    >
-                      <AlertTriangle className="size-3.5" />
-                      {t('usage.filterModelMismatch')}
-                    </button>
-                  ) : null}
+                    {showUpstreamModelMismatch ? (
+                      <button
+                        type="button"
+                        title={t('usage.filterModelMismatchHint')}
+                        onClick={() => { setFilterModelMismatch(!filterModelMismatch); setPage(1) }}
+                        className={cn(
+                          'inline-flex h-8 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg border px-2.5 text-[13px] font-medium transition-colors',
+                          filterModelMismatch
+                            ? 'border-orange-500/40 bg-orange-500/12 text-orange-600 dark:bg-orange-500/20 dark:text-orange-300'
+                            : 'border-border bg-background text-muted-foreground hover:bg-muted/50 hover:text-foreground',
+                        )}
+                      >
+                        <AlertTriangle className="size-3.5 shrink-0" />
+                        {t('usage.filterModelMismatch')}
+                      </button>
+                    ) : null}
                   </div>
                 </div>
               ) : null}
