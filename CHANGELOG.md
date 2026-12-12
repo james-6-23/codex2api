@@ -1,5 +1,28 @@
 # Changelog
 
+## v3.2.9 - 2026-12-13
+
+### Features
+
+- **GPT-6.3 Astra supports dated snapshots, reasoning levels and audio input.** Clients can select `gpt-6.3-astra` or pin `gpt-6.3-astra-2026-12-11`. The gateway recognizes fixed efforts from `low` through `max` and advertises audio input on supported routes. API pricing switches to the long-context tier above 272,000 input tokens. Official Codex subscriptions skip that surcharge by default, with explicit pricing overrides taking precedence.
+- **Persistent reasoning preserves the clock and conversation history across turns.** Responses recognizes `reasoning.experimental.persistent` and Astra's Codex CLI spelling `reasoning.effort="disabled"`. Stateless Astra replay retains timing items, encrypted reasoning, tool calls and assistant phases within the existing cache limits. Persistent turns get a configurable first-token wait and WebSocket silence exemption. Reaching the reasoning deadline returns the upstream incomplete response without an automatic retry.
+- **Run HTTP Responses jobs in the background and resume interrupted streams.** When administrators enable background creation, authenticated clients on compatible OpenAI Responses API-key relays can submit `background:true`, retrieve or cancel a job and resume a streamed job with `starting_after`. The gateway keeps the original key and account binding for 25 hours by default. Polls and terminal events share one transactional usage settlement.
+- **Steer an active GPT-6 WebSocket response with user text.** On a live single-agent turn, `response.steer` targets the current response and follows the upstream successor. Each response records its own usage. Turns with client tools, automatic compaction or full-response buffering require a new `response.create` after the current turn ends.
+- **Diagnose slow first tokens in usage logs (#969, reported by @cuixbo, #971).** HTTP timing now shows connection acquisition, request upload, the first response byte and the first token measured from the same upstream attempt. Missing measurements stay unset in the breakdown.
+- **Look up client IP locations locally in admin usage logs (#977, @TsinHzl).** Administrators can download, update or remove the optional ip2region IPv4 database from storage settings. Replicas share the installed data through PostgreSQL or SQLite. Without data or a usable match, the logs keep showing the original IP.
+- **Choose when to spend Codex reset credits and how to bill custom relays.** A new opt-in trigger covers exhaustion of the shared five-hour window independently of long-window and expiring-credit rules. Custom Responses relays that charge for Fast or Ultrafast but report `default` can retain the outgoing tier for billing. Both options default to off.
+
+### Fixes
+
+- **Keep Codex installation identity consistent across HTTP and WebSocket (#966, requested by @mice33, #978, @Alexander4731).** When the client supplies the installation header, official Responses requests align it with the final outbound body and isolate pooled sockets by handshake identity. Startup now rejects ambiguous account IDs such as `01` and `+1` in `CODEX_ACCOUNT_INSTALLATION_IDS`.
+- **Preserve Codex web search modes (#968, reported by @mice33, #970).** Responses and Chat Completions keep `external_web_access`, `indexed_web_access` and `search_content_types`, including explicit `false` values.
+- **Keep the prompt cache key stable on Responses relays (#975, @waynedevvn, #976).** Chat Completions and Messages now derive an API-key-isolated `prompt_cache_key` from an explicit session when the caller has not supplied one.
+- **Respect mapped-model cooldowns across replicas.** Relay selection checks the actual upstream model after mapping so another alias or a sticky session cannot send traffic back to a rate-limited target. Other models on the same account remain eligible.
+- **Stop rotating through the Antigravity pool on repeated request-level refusals (#972, reported by @depress77, #974).** The gateway rephrases a known incompatible browser instruction. If two distinct accounts return the same bare `RESOURCE_EXHAUSTED` response, rotation stops. Explicit quota and retry signals keep their normal handling.
+- **Prevent duplicate Kiro accounts after signing in again (#967, @TsinHzl).** Login and import also compare normalized email addresses because a fresh login can issue a different refresh token.
+- **Keep channel and usage filters readable on small screens.** The channel bar scrolls to the selection and advanced filter toggles wrap on a separate row.
+- **Update the Go build toolchain and networking dependencies.** Source and Docker builds now use Go 1.26.12 and `golang.org/x/net` v0.64.0.
+
 ## v3.2.8 - 2026-12-07
 
 ### Features
