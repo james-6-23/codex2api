@@ -36,7 +36,7 @@ func openAIResponsesRelayUsesUpstreamWebsocket(account *auth.Account, body []byt
 	if account == nil || !account.OpenAIResponsesUsesUpstreamWebsocket() {
 		return false
 	}
-	return !rawResponsesBodyShouldForceHTTPForImageGeneration(body)
+	return !wantsBackgroundResponse(body) && !rawResponsesBodyShouldForceHTTPForImageGeneration(body)
 }
 
 func openAIResponsesWebsocketURL(baseURL string) (string, error) {
@@ -330,8 +330,9 @@ func openAIResponsesWSStream(ctx context.Context, pool *openAIResponsesWSPool, c
 	resp.Header.Set("Cache-Control", "no-cache")
 	resp.Header.Set("Connection", "keep-alive")
 	control := &openAIResponsesWSInterrupt{}
+	socket := conn.conn
 	unregisterInterrupt := RegisterResponsesWSInterrupt(ctx, func(payload []byte) error {
-		return control.send(ctx, conn.conn, payload)
+		return control.send(ctx, socket, payload)
 	})
 
 	go func() {
@@ -339,7 +340,6 @@ func openAIResponsesWSStream(ctx context.Context, pool *openAIResponsesWSPool, c
 		defer unregisterInterrupt()
 		defer control.stop()
 		stop := make(chan struct{})
-		socket := conn.conn
 		go func() {
 			select {
 			case <-ctx.Done():
@@ -349,14 +349,9 @@ func openAIResponsesWSStream(ctx context.Context, pool *openAIResponsesWSPool, c
 		}()
 		defer close(stop)
 
-		terminal := false
 		emit := func(frame []byte) bool {
 			if id := strings.TrimSpace(gjson.GetBytes(frame, "response.id").String()); id != "" {
 				pool.bind(conn, id)
-			}
-			switch gjson.GetBytes(frame, "type").String() {
-			case "response.completed", "response.failed", "response.incomplete", "error":
-				terminal = true
 			}
 			if err := writeOpenAIResponsesSSE(pw, frame); err != nil {
 				return false
@@ -364,7 +359,7 @@ func openAIResponsesWSStream(ctx context.Context, pool *openAIResponsesWSPool, c
 			return true
 		}
 		var controlErr error
-		err := readOpenAIResponsesWS(conn.conn, func(frame []byte) bool {
+		err := readOpenAIResponsesWS(socket, func(frame []byte) bool {
 			frame, err := control.accept(frame)
 			if err != nil {
 				controlErr = err
@@ -378,7 +373,7 @@ func openAIResponsesWSStream(ctx context.Context, pool *openAIResponsesWSPool, c
 		if controlErr != nil {
 			err = controlErr
 		}
-		if err != nil || !terminal {
+		if err != nil || !control.done() {
 			pool.retire(conn)
 			if err != nil && err != io.EOF {
 				_ = pw.CloseWithError(err)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -147,6 +148,52 @@ func TestSchedulerOutboxTriggersExcludeAccountUsageSnapshots(t *testing.T) {
 	afterToken, err := db.SchedulerOutboxHighWatermark(ctx)
 	if err != nil || afterToken <= afterUsage {
 		t.Fatalf("routing credential update watermark = %d, previous=%d, err=%v", afterToken, afterUsage, err)
+	}
+}
+
+func TestSchedulerOutboxRelayBillingOption(t *testing.T) {
+	for _, driver := range []string{"sqlite", "postgres"} {
+		t.Run(driver, func(t *testing.T) {
+			dsn := filepath.Join(t.TempDir(), "outbox.db")
+			if driver == "postgres" {
+				dsn = os.Getenv("CODEX2API_TEST_POSTGRES_DSN")
+				if dsn == "" {
+					t.Skip("requires isolated CODEX2API_TEST_POSTGRES_DSN")
+				}
+			}
+			db, err := New(driver, dsn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			ctx := t.Context()
+			// Omit secrets so credential re-encryption cannot trigger an unrelated update.
+			id, err := db.InsertOpenAIResponsesAccount(ctx, "relay", map[string]any{
+				"upstream_type": "openai_responses", "base_url": "https://relay.example",
+			}, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, tc := range []struct {
+				enabled bool
+				events  int
+			}{{false, 0}, {true, 1}, {true, 0}, {false, 1}} {
+				before, err := db.SchedulerOutboxHighWatermark(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := db.UpdateOpenAIResponsesAccount(ctx, id, "relay", map[string]any{"ignore_default_tier_downgrade": tc.enabled}, ""); err != nil {
+					t.Fatal(err)
+				}
+				events, err := db.ListSchedulerOutboxEventsAfter(ctx, before, 10)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(events) != tc.events || (tc.events > 0 && (events[0].EntityType != SchedulerEntityAccount || events[0].EntityID != id)) {
+					t.Fatalf("enabled=%t: got %+v, want %d events for account %d", tc.enabled, events, tc.events, id)
+				}
+			}
+		})
 	}
 }
 

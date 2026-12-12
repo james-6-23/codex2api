@@ -54,6 +54,16 @@ func parseOpenAIPricingTable(table officialHTMLPricingTable, out map[string]data
 			price = openAIFastPricing(price, row)
 		} else {
 			price = mergeOpenAIStandardPricing(price, row)
+			if model == "gpt-6.3-astra" {
+				// Codex reports 30m and 12h in the two existing write buckets.
+				// The collapsed component omits 12h. Retain the named HTML rate.
+				if row.cell("short context 30m write", "30m write") != "" {
+					price.CacheWrite5m = row.price("short context 30m write", "30m write")
+				}
+				if row.cell("short context 12h write", "12h write") != "" {
+					price.CacheWrite1h = row.price("short context 12h write", "12h write")
+				}
+			}
 		}
 		out[model] = price
 	}

@@ -516,8 +516,12 @@ func (h *Handler) forwardResponsesWebSocketTurn(c *gin.Context, conn *websocket.
 		defer releaseAPIKeyConcurrency()
 	}
 
-	accountFilter := accountFilterForResponsesWebSocket(effectiveModel)
-	accountFilter = h.withRequestModelCooldownFilter(c, c.Request.Context(), effectiveModel, accountFilter)
+	accountFilter := accountFilterForResponsesWebSocketWithGate(logModel, effectiveModel, h.requestModelRateLimitGate(c, effectiveModel, nil))
+	relayParent, parentErr := h.responseParent(c, rawBody)
+	if parentErr != nil {
+		return writeResponsesWSErrorForContext(c, conn, parentErr)
+	}
+	accountFilter = responseBindingFilter(accountFilter, relayParent, false)
 	accountFilter = applyAffinityGroupRouting(c, sessionIdentity, accountFilter)
 	accountFilter = h.applyScopeBudgetFilter(c, accountFilter)
 	// resolveCompactionAffinity 只在已知来源相互冲突时报错；缓存故障按未知
@@ -593,6 +597,9 @@ func (h *Handler) forwardResponsesWebSocketTurn(c *gin.Context, conn *websocket.
 	turnReplay := newResponsesWSReplaySource(codexBody, lookupOwner)
 	accountFilter = nativeWSReplayAccountFilter(accountFilter, turnReplay)
 	degradeContinuation := func(reason string, attempt int) *api.APIError {
+		if relayParent != nil {
+			return api.NewAPIError(api.ErrCodeResponseContextUnavailable, "Original response account unavailable", api.ErrorTypeInvalidRequest)
+		}
 		expanded, lost, contextErr := degradeResponsesWSContinuationWithSource(codexBody, lookupOwner, turnReplay)
 		if contextErr != nil {
 			return contextErr
@@ -725,6 +732,12 @@ func (h *Handler) forwardResponsesWebSocketTurn(c *gin.Context, conn *websocket.
 			_ = writeResponsesWSErrorForContext(c, conn, compatibilityErr)
 			return newResponsesWSCloseError(websocket.ClosePolicyViolation, compatibilityErr.Message, compatibilityErr)
 		}
+		if strings.HasPrefix(lookupOwner, nativeWSCachePrefix) {
+			if historyErr := persistentWSHistoryError(turnReplay.previous, account); historyErr != nil {
+				h.store.Release(account)
+				return writeResponsesWSRecoveryErrorForContext(c, conn, historyErr)
+			}
+		}
 		h.AcquireAPIKeyScopeConcurrency(c, account)
 		turnReplay.setAccount(account)
 		if continuationDegraded && turnReplay.Input() == "" && turnReplay.err != nil {
@@ -762,6 +775,7 @@ func (h *Handler) forwardResponsesWebSocketTurn(c *gin.Context, conn *websocket.
 		upstreamCtx = WithPayloadRuleIdentity(upstreamCtx, attemptIdentity)
 		lastUpstreamCancel = upstreamCancel
 		ttftGuard := newFirstTokenTimeoutGuard(firstTokenTimeoutForRequest(currentFirstTokenTimeout(), bodySignalCompact), upstreamCancel)
+		upstreamCtx = withFirstTokenTimeoutGuard(upstreamCtx, ttftGuard)
 		useWebsocket := !wsHTTPFallback.ForceHTTP()
 		// 生图请求改走 HTTP 上游（客户端仍是 WS）：WebSocket 上游传输大体积
 		// 图片数据会卡死（issue #220）；自然语言生图意图也需保留图片工具（issue #288）。
@@ -782,11 +796,18 @@ func (h *Handler) forwardResponsesWebSocketTurn(c *gin.Context, conn *websocket.
 		}
 		// WebSocket 上游下剥离自动注入的图片工具，防止模型自主生图卡死。
 		upstreamBody := codexBody
+		attemptEffectiveModel := effectiveModel
+		attemptLogEffectiveModel := logEffectiveModel
 		attemptReplay := turnReplay
 		if account.IsOpenAIResponsesAPI() {
 			// A Responses relay supports its own native fields and continuation
 			// state. Do not feed it Codex's lossy compatibility preparation.
 			upstreamBody = applyImageGenerationStripPolicy(c, PrepareOpenAIResponsesBody(rawBody))
+			if mappedBody, target, ok := h.applyAccountModelMappingToBodyForModels(upstreamBody, account, logModel, effectiveModel); ok {
+				upstreamBody = mappedOpenAIEffort(mappedBody, rawBody, target, GrokProtocolResponses)
+				attemptEffectiveModel = target
+				attemptLogEffectiveModel = usageEffectiveModelForMapping(logModel, target, true)
+			}
 			upstreamBody, _ = sjson.DeleteBytes(upstreamBody, "type")
 			if continuationDegraded {
 				// Recovery expands only lineage. Retain native provider fields
@@ -814,7 +835,12 @@ func (h *Handler) forwardResponsesWebSocketTurn(c *gin.Context, conn *websocket.
 			}
 		}
 		// service_tier 记账按 payload 规则改写后的值归因（覆写 service_tier 的规则才生效）。
-		serviceTier = EffectiveRequestedServiceTier(upstreamBody, effectiveModel, downstreamHeaders, attemptIdentity)
+		relayTier := relayBillingTier(account, upstreamBody)
+		if account.IsOpenAIResponsesAPI() {
+			serviceTier = extractServiceTier(upstreamBody)
+		} else {
+			serviceTier = EffectiveRequestedServiceTier(upstreamBody, attemptEffectiveModel, downstreamHeaders, attemptIdentity)
+		}
 		// 在 useWebsocket 最终确定后再派生上游身份键：与 handler.go 的
 		// Responses/ChatCompletions 路径一致——无显式会话默认每请求隔离上游身份，
 		// WS 路径交给 ExecuteRequest 的 stateless 槽位池处理。
@@ -822,6 +848,9 @@ func (h *Handler) forwardResponsesWebSocketTurn(c *gin.Context, conn *websocket.
 		upstreamCtx = WithCodexTurnStateAffinityKey(upstreamCtx, affinityKey)
 		guardCodexTurnStateEcho(affinityKey, account, downstreamHeaders)
 		upstreamSessionID := resolveUpstreamSessionID(apiKeyID, sessionIdentity.upstreamSeed, sessionIdentity.explicitUpstreamID, useWebsocket)
+		filter := h.promptFilterConfigForRequest(c)
+		steerEnabled := useWebsocket && !continuousRetryBuffersAttempts(continuousRetryPolicy) && !(filter.Enabled && filter.Advanced.Output.Enabled)
+		configureWSSteering(upstreamCtx, account, effectiveModel, attemptEffectiveModel, rawBody, upstreamBody, steerEnabled, upstreamCancel)
 		resp, reqErr := executeHTTPWithContinuousRetryKeepalive(upstreamCtx, func() (*http.Response, error) {
 			if account.OpenAIResponsesUsesUpstreamWebsocket() {
 				return ExecuteOpenAIResponsesRequest(upstreamCtx, account, upstreamBody, proxyURL, downstreamHeaders)
@@ -866,6 +895,13 @@ func (h *Handler) forwardResponsesWebSocketTurn(c *gin.Context, conn *websocket.
 				}
 				return writeResponsesWSRecoveryErrorForContext(c, conn, nativeResponsesWSContextError(responsesWSContextUnavailable(http.StatusConflict, continuationLost.Reason)))
 			}
+			var invalid *Error
+			if errors.As(reqErr, &invalid) && invalid.Code == ErrorCodeBadRequest {
+				ttftGuard.Stop()
+				upstreamCancel()
+				h.store.Release(account)
+				return writeResponsesWSErrorForContext(c, conn, api.NewAPIError(api.ErrCodeInvalidParameter, invalid.Message, api.ErrorTypeInvalidRequest))
+			}
 			if quotaErr := apiKeyModelRequestError(reqErr); quotaErr != nil {
 				ttftGuard.Stop()
 				h.store.Release(account)
@@ -875,7 +911,7 @@ func (h *Handler) forwardResponsesWebSocketTurn(c *gin.Context, conn *websocket.
 			timedOut := ttftGuard.TimedOut()
 			ttftGuard.Stop()
 			if timedOut {
-				reqErr = firstTokenTimeoutError(currentFirstTokenTimeout())
+				reqErr = firstTokenTimeoutError(ttftGuard.duration())
 			}
 			kind := classifyTransportFailure(reqErr)
 			if wsHTTPFallback.ForceHTTP() && !useWebsocket {
@@ -959,7 +995,7 @@ func (h *Handler) forwardResponsesWebSocketTurn(c *gin.Context, conn *websocket.
 				return errResponsesWSClientGone
 			}
 
-			if !invalidEncryptedContentRetried && isInvalidEncryptedContentError(resp.StatusCode, errBody) {
+			if !invalidEncryptedContentRetried && isInvalidEncryptedContentError(resp.StatusCode, errBody) && !isPersistentResponsesRequest(upstreamBody) {
 				strippedRawBody, rawChanged := stripInvalidEncryptedContentFromResponsesBody(rawBody)
 				strippedCodexBody, codexChanged := stripInvalidEncryptedContentFromResponsesBody(codexBody)
 				if rawChanged || codexChanged {
@@ -1016,14 +1052,14 @@ func (h *Handler) forwardResponsesWebSocketTurn(c *gin.Context, conn *websocket.
 				Transport: upstreamPromptPolicyTransport(true, useWebsocket), StatusCode: resp.StatusCode,
 				AccountID: account.ID(), AttemptIndex: attempt + 1,
 			}))
-			decision := h.applyCooldownForModel(account, resp.StatusCode, errBody, resp, effectiveModel)
+			decision := h.applyCooldownForModel(account, resp.StatusCode, errBody, resp, attemptEffectiveModel)
 			shouldRetry := retryEnabled && shouldRetryHTTPStatus(resp.StatusCode, errBody, &generalRetries, &rateLimitRetries, maxRetries, maxRateLimitRetries, continuousRetryPolicy)
 			usageTiers := resolveUsageServiceTiers("", serviceTier)
 			h.logUsageForRequest(c, &database.UsageLogInput{
 				AccountID:              account.ID(),
 				Endpoint:               "/v1/responses",
 				Model:                  logModel,
-				EffectiveModel:         logEffectiveModel,
+				EffectiveModel:         attemptLogEffectiveModel,
 				StatusCode:             resp.StatusCode,
 				DurationMs:             durationMs,
 				ReasoningEffort:        reasoningEffort,
@@ -1076,7 +1112,7 @@ func (h *Handler) forwardResponsesWebSocketTurn(c *gin.Context, conn *websocket.
 		}
 		preserveAffinity := preserveContinuationBinding()
 		allowContinuationDegrade := canDegradeContinuation()
-		if err := h.streamResponsesWSUpstream(c, conn, resp, account, proxyURL, affinityKey, affinityGuard, preserveAffinity, allowContinuationDegrade, logModel, effectiveModel, logEffectiveModel, reasoningEffort, serviceTier, respCacheOwner, lineageScope, attemptReplay, start, ttftGuard, retryEnabled, hideUpstreamErrors, useWebsocket, fallbackLog, attempt+1, options, continuousRetryPolicy, reqGuard, upstreamCancel); err != nil {
+		if err := h.streamResponsesWSUpstream(c, conn, resp, account, proxyURL, affinityKey, affinityGuard, preserveAffinity, allowContinuationDegrade, logModel, attemptEffectiveModel, attemptLogEffectiveModel, reasoningEffort, serviceTier, relayTier, respCacheOwner, lineageScope, attemptReplay, start, ttftGuard, retryEnabled, hideUpstreamErrors, useWebsocket, fallbackLog, attempt+1, options, continuousRetryPolicy, reqGuard, upstreamCancel); err != nil {
 			if continuousRetryDeadlineExceeded(c.Request.Context()) {
 				return errResponsesWSClientGone
 			}
@@ -1192,6 +1228,7 @@ func (h *Handler) streamResponsesWSUpstream(
 	logEffectiveModel string,
 	reasoningEffort string,
 	serviceTier string,
+	relayTier string,
 	respCacheOwner string,
 	lineageScope string,
 	replayInput *responsesWSReplaySource,
@@ -1297,6 +1334,65 @@ func (h *Handler) streamResponsesWSUpstream(
 		return true
 	}
 
+	commitResponse := func() {
+		if len(completedResponsePayload) > 0 {
+			if options != nil && options.onResponseCompleted != nil && gjson.GetBytes(completedResponsePayload, "type").String() == "response.completed" {
+				options.onResponseCompleted(append([]byte(nil), completedResponsePayload...))
+			}
+			// Committed completed/incomplete responses can be continuation history.
+			// Failed attempts and locally blocked/unwritable replays leave no cache.
+			if !outputCollector.overflow {
+				committedInput := replayInput.Input()
+				cacheCommittedResponsesWSContext(nativeWSCompletedContext{owner: respCacheOwner, input: committedInput,
+					completed: completedResponsePayload, outputs: outputCollector.Items(), provenance: replayInput.committedProvenance()})
+				if committedInput != "" && options != nil && options.lineage != nil {
+					options.lineage.remember(gjson.GetBytes(completedResponsePayload, "response.id").String(), respCacheOwner, lineageScope)
+				}
+			}
+		}
+	}
+	logResponse := func(outcome streamOutcome, totalDuration int, promptPolicyIncidentID string) {
+		usageTiers := resolveRelayUsageTiers(actualServiceTier, serviceTier, relayTier)
+		c.Set("x-service-tier", usageTiers.ServiceTier)
+		logInput := &database.UsageLogInput{
+			AccountID:              account.ID(),
+			Endpoint:               "/v1/responses",
+			Model:                  model,
+			EffectiveModel:         logEffectiveModel,
+			StatusCode:             outcome.logStatusCode,
+			DurationMs:             totalDuration,
+			FirstTokenMs:           firstTokenMs,
+			ReasoningEffort:        reasoningEffort,
+			InboundEndpoint:        "/v1/responses",
+			UpstreamEndpoint:       upstreamEndpoint,
+			Stream:                 true,
+			ViaWebsocket:           viaWebsocket,
+			ServiceTier:            usageTiers.ServiceTier,
+			RequestedServiceTier:   usageTiers.RequestedServiceTier,
+			ActualServiceTier:      usageTiers.ActualServiceTier,
+			BillingServiceTier:     usageTiers.BillingServiceTier,
+			PromptPolicyIncidentID: promptPolicyIncidentID,
+			AttemptIndex:           fallbackAttempt,
+		}
+		if outcome.logStatusCode != http.StatusOK {
+			logInput.ErrorMessage = usageLogFailureMessage(outcome.logStatusCode, outcome.failureMessage)
+			logInput.UpstreamErrorKind = outcome.failureKind
+		}
+		if usage != nil {
+			logInput.PromptTokens = usage.PromptTokens
+			logInput.CompletionTokens = usage.CompletionTokens
+			logInput.TotalTokens = usage.TotalTokens
+			logInput.InputTokens = usage.InputTokens
+			logInput.OutputTokens = usage.OutputTokens
+			logInput.ReasoningTokens = usage.ReasoningTokens
+			logInput.CachedTokens = usage.CachedTokens
+			logInput.ImageInputTokens, logInput.ImageOutputTokens, logInput.CachedImageInputTokens = usage.ImageInputTokens, usage.ImageOutputTokens, usage.CachedImageInputTokens
+		}
+		applyImageUsageLogInfo(logInput, imageLogInfo)
+		// WS 轮终态记账：attempt 实发模型优先（effectiveModel），兜底客户端请求模型。
+		applyUpstreamResponseModelObservation(logInput, responseModelObserver, upstreamSentModelForAudit(effectiveModel, model), account.ID())
+		h.logUsageForRequest(c, logInput)
+	}
 	readErr = readSSEStreamWithContinuousRetryKeepalive(c.Request.Context(), resp.Body, func(sseEvent string, data []byte) bool {
 		observeResponsesWSInterruptAck(c.Request.Context(), data)
 		if gotTerminal && !isResponsesWSInterruptAck(gjson.GetBytes(data, "type").String()) {
@@ -1321,12 +1417,50 @@ func (h *Handler) streamResponsesWSUpstream(
 			clientGone = true
 			return false
 		}
+		eventType := normalizedUpstreamSSEEventType(sseEvent, data)
+		data, steering, err := observeWSSteer(c.Request.Context(), eventType, data)
+		if err != nil {
+			writeErr = err
+			upstreamCancel()
+			return false
+		}
+		if steering.end {
+			gotTerminal = true
+		}
+		if steering.hold || len(steering.successor) > 0 {
+			allowContinuationDegrade = false
+		}
+		if len(steering.successor) > 0 {
+			// Each automatic successor has independent usage and continuation
+			// history. Never replay the control frame as a create upstream.
+			if clientGone || writeErr != nil || len(completedResponsePayload) == 0 || outputBuffer != nil {
+				return false
+			}
+			commitResponse()
+			finishContextCommit()
+			finishLineageCommit()
+			logResponse(streamOutcome{logStatusCode: http.StatusOK}, int(time.Since(start).Milliseconds()), "")
+			if outputCollector.overflow || replayInput.Input() == "" {
+				replayInput = nil
+			} else {
+				replayInput = newResponsesWSReplaySource(steering.successor, respCacheOwner)
+				replayInput.setAccount(account)
+			}
+			completedResponsePayload = nil
+			outputCollector = newResponseOutputCollector()
+			emptyIncomplete = &emptyIncompleteTracker{}
+			responseModelObserver = &upstreamResponseModelObserver{}
+			firstTokenMs, deltaCharCount = 0, 0
+			ttftRecorded, contentTokenSeen = false, false
+			usage, actualServiceTier = nil, ""
+			imageLogInfo = imageUsageLogInfo{}
+			start = time.Now()
+		}
 		if wsReplay == nil {
 			h.recordCompactionProvenanceFromPayload(context.Background(), account, data)
 		}
 		outputCollector.Add(data)
 		parsed := gjson.ParseBytes(data)
-		eventType := normalizedUpstreamSSEEventType(sseEvent, data)
 		ApplyCodexUsageEventFrame(h.store, account, eventType, parsed, time.Now())
 		eventType, data, parsed = rewriteEmptyIncompleteTerminal(emptyIncomplete, eventType, data, parsed)
 		clientData := data
@@ -1366,7 +1500,7 @@ func (h *Handler) streamResponsesWSUpstream(
 			if eventType == "response.completed" || eventType == "response.incomplete" {
 				completedResponsePayload = append([]byte(nil), data...)
 			}
-			gotTerminal = true
+			gotTerminal = !steering.hold
 			preContentErrorCandidate = nil
 		}
 		if eventType == "response.failed" {
@@ -1419,7 +1553,7 @@ func (h *Handler) streamResponsesWSUpstream(
 			shouldDefer := shouldDeferPreContentSSEEvent(eventType, contentTokenSeen, gotTerminal, preflightPassthrough) ||
 				(!contentTokenSeen && !wroteAnyBody && !gotTerminal && isRetryableUpstreamErrorFrame(eventType, data, continuousRetryPolicy)) ||
 				(allowContinuationDegrade && !contentTokenSeen && !gotTerminal && eventType == "error" && isPreviousResponseNotFoundBody(data))
-			if shouldDefer {
+			if shouldDefer && !steering.immediate && !steering.hold {
 				pendingFirstTokenMessages = append(pendingFirstTokenMessages, append([]byte(nil), clientData...))
 				pendingFirstTokenBytes += len(clientData)
 				if pendingFirstTokenBytes <= 1024*1024 {
@@ -1478,8 +1612,8 @@ func (h *Handler) streamResponsesWSUpstream(
 				}
 			}
 		}
-		return !standaloneErrorAfterOutput &&
-			(!isResponsesTerminalEvent(eventType) || awaitingResponsesWSInterruptAck(c.Request.Context())) &&
+		return !standaloneErrorAfterOutput && !steering.end &&
+			(steering.hold || !isResponsesTerminalEvent(eventType) || awaitingResponsesWSInterruptAck(c.Request.Context())) &&
 			!(gotTerminal && isResponsesWSInterruptAck(eventType))
 	})
 	// clientGone（guard 命中或下游写失败）后抑制未决 interrupt 的失败确认帧：
@@ -1527,7 +1661,7 @@ func (h *Handler) streamResponsesWSUpstream(
 		terminalFailureEventType = gjson.GetBytes(terminalFailurePayload, "type").String()
 	}
 	if ttftGuard.TimedOut() && !ttftRecorded && !gotTerminal {
-		outcome = firstTokenTimeoutOutcome(currentFirstTokenTimeout())
+		outcome = firstTokenTimeoutOutcome(ttftGuard.duration())
 	}
 	ttftGuard.Stop()
 	var responseFailedDecision codex429Decision
@@ -1627,21 +1761,7 @@ func (h *Handler) streamResponsesWSUpstream(
 				return nil
 			})
 		}
-		if len(completedResponsePayload) > 0 {
-			if options != nil && options.onResponseCompleted != nil && gjson.GetBytes(completedResponsePayload, "type").String() == "response.completed" {
-				options.onResponseCompleted(append([]byte(nil), completedResponsePayload...))
-			}
-			// Committed completed/incomplete responses can be continuation history.
-			// Failed attempts and locally blocked/unwritable replays leave no cache.
-			if !outputCollector.overflow {
-				committedInput := replayInput.Input()
-				cacheCommittedResponsesWSContext(nativeWSCompletedContext{owner: respCacheOwner, input: committedInput,
-					completed: completedResponsePayload, outputs: outputCollector.Items(), provenance: replayInput.committedProvenance()})
-				if committedInput != "" && options != nil && options.lineage != nil {
-					options.lineage.remember(gjson.GetBytes(completedResponsePayload, "response.id").String(), respCacheOwner, lineageScope)
-				}
-			}
-		}
+		commitResponse()
 	}
 	finishContextCommit()
 	finishLineageCommit()
@@ -1664,46 +1784,7 @@ func (h *Handler) streamResponsesWSUpstream(
 		}
 	}
 
-	usageTiers := resolveUsageServiceTiers(actualServiceTier, serviceTier)
-	c.Set("x-service-tier", usageTiers.ServiceTier)
-	logInput := &database.UsageLogInput{
-		AccountID:              account.ID(),
-		Endpoint:               "/v1/responses",
-		Model:                  model,
-		EffectiveModel:         logEffectiveModel,
-		StatusCode:             outcome.logStatusCode,
-		DurationMs:             totalDuration,
-		FirstTokenMs:           firstTokenMs,
-		ReasoningEffort:        reasoningEffort,
-		InboundEndpoint:        "/v1/responses",
-		UpstreamEndpoint:       upstreamEndpoint,
-		Stream:                 true,
-		ViaWebsocket:           viaWebsocket,
-		ServiceTier:            usageTiers.ServiceTier,
-		RequestedServiceTier:   usageTiers.RequestedServiceTier,
-		ActualServiceTier:      usageTiers.ActualServiceTier,
-		BillingServiceTier:     usageTiers.BillingServiceTier,
-		PromptPolicyIncidentID: promptPolicyIncidentID,
-		AttemptIndex:           fallbackAttempt,
-	}
-	if outcome.logStatusCode != http.StatusOK {
-		logInput.ErrorMessage = usageLogFailureMessage(outcome.logStatusCode, outcome.failureMessage)
-		logInput.UpstreamErrorKind = outcome.failureKind
-	}
-	if usage != nil {
-		logInput.PromptTokens = usage.PromptTokens
-		logInput.CompletionTokens = usage.CompletionTokens
-		logInput.TotalTokens = usage.TotalTokens
-		logInput.InputTokens = usage.InputTokens
-		logInput.OutputTokens = usage.OutputTokens
-		logInput.ReasoningTokens = usage.ReasoningTokens
-		logInput.CachedTokens = usage.CachedTokens
-		logInput.ImageInputTokens, logInput.ImageOutputTokens, logInput.CachedImageInputTokens = usage.ImageInputTokens, usage.ImageOutputTokens, usage.CachedImageInputTokens
-	}
-	applyImageUsageLogInfo(logInput, imageLogInfo)
-	// WS 轮终态记账：attempt 实发模型优先（effectiveModel），兜底客户端请求模型。
-	applyUpstreamResponseModelObservation(logInput, responseModelObserver, upstreamSentModelForAudit(effectiveModel, model), account.ID())
-	h.logUsageForRequest(c, logInput)
+	logResponse(outcome, totalDuration, promptPolicyIncidentID)
 
 	resp.Body.Close()
 	if outcome.penalize {
@@ -1838,7 +1919,7 @@ func normalizeResponsesWebSocketClientPayload(raw []byte) ([]byte, string, *api.
 			"hint":  "send response.create with previous_response_id",
 		})
 	case "response.steer":
-		return nil, "", api.NewAPIErrorWithDetails(api.ErrCodeUnsupportedFeature, "response.steer is not supported by this gateway", api.ErrorTypeInvalidRequest, map[string]any{
+		return nil, "", api.NewAPIErrorWithDetails(api.ErrCodeUnsupportedFeature, "response.steer requires an active response on this WebSocket connection", api.ErrorTypeInvalidRequest, map[string]any{
 			"event": "response.steer",
 			"hint":  "wait for the current turn, then send response.create with previous_response_id and the new input",
 		})
@@ -1846,6 +1927,9 @@ func normalizeResponsesWebSocketClientPayload(raw []byte) ([]byte, string, *api.
 		return nil, "", api.NewAPIError(api.ErrCodeInvalidRequest, fmt.Sprintf("unsupported websocket request type: %s", eventType), api.ErrorTypeInvalidRequest)
 	}
 
+	if gjson.GetBytes(normalized, "background").Bool() {
+		return nil, "", api.NewAPIError(api.ErrCodeUnsupportedFeature, "background=true requires HTTP POST /v1/responses", api.ErrorTypeInvalidRequest)
+	}
 	model := strings.TrimSpace(gjson.GetBytes(normalized, "model").String())
 	if model == "" {
 		return nil, "", api.NewAPIError(api.ErrCodeMissingField, "model is required in response.create payload", api.ErrorTypeInvalidRequest)

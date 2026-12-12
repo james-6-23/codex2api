@@ -1,3 +1,4 @@
+import { isAstra63 } from './astra.ts'
 import type { ModelPricingOverride } from '../types.ts'
 
 export type PricingPreviewRate = {
@@ -40,7 +41,9 @@ function hasRate(value: PricingPreviewRate | null): value is PricingPreviewRate 
 
 export function buildModelPricingPreview(
   pricing: ModelPricingOverride = {},
+  model = '',
 ): ModelPricingPreview {
+  const astra = isAstra63(model)
   const standard = rate(pricing.input, pricing.cached_input, pricing.output)
   const threshold = Math.max(
     0,
@@ -63,9 +66,11 @@ export function buildModelPricingPreview(
   const baseExpression = image
     ? `text_input * ${standard.input} + image_input * ${image.input} + cached_text * ${standard.cached} + cached_image * ${image.cached} + image_output * ${image.output}`
     : long
-    ? `(len < ${threshold} ? tier("standard", ${rateExpression(standard)}) : tier("long_context", ${rateExpression(long)}))`
+    ? `(len ${astra ? '<=' : '<'} ${threshold} ? tier("standard", ${rateExpression(standard)}) : tier("long_context", ${rateExpression(long)}))`
     : `tier("standard", ${rateExpression(standard)})`
-  const withServiceTiers = priority || long
+  const withServiceTiers = astra
+    ? `${baseExpression} * (param("service_tier") == "priority" ? 2 : 1)`
+    : priority || long
     ? `${baseExpression} * (param("service_tier") == "flex" ? 0.5 : 1) * (param("service_tier") == "priority" ? 2 : 1)`
     : baseExpression
 
@@ -76,7 +81,7 @@ export function buildModelPricingPreview(
     standard,
     long,
     priority,
-    flexMultiplier: priority || long ? 0.5 : null,
+    flexMultiplier: !astra && (priority || long) ? 0.5 : null,
     expression: withServiceTiers,
   }
 }

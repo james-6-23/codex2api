@@ -33,6 +33,7 @@ type responsesWSInterruptState struct {
 	acknowledged bool
 	binding      uint64
 	send         func([]byte) error
+	steering     responsesWSSteering
 }
 
 type responsesWSInterruptRegistry struct {
@@ -55,6 +56,8 @@ func (r *responsesWSInterruptRegistry) finish(state *responsesWSInterruptState) 
 	state.mu.Lock()
 	defer state.mu.Unlock()
 	state.finished, state.send = true, nil
+	state.steering.clear()
+	state.steering.target = nil
 	if state.responseID == "" {
 		return
 	}
@@ -132,7 +135,7 @@ func validateResponsesWSEnvelopeFields(root gjson.Result) *api.APIError {
 		name := key.String()
 		canonical := strings.ToLower(name)
 		switch canonical {
-		case "type", "stream_id", "response_id", "mode", "input", "previous_response_id":
+		case "type", "stream_id", "response_id", "mode", "input", "previous_response_id", "background":
 			if seen[canonical] || name != canonical {
 				apiErr = api.NewAPIError(api.ErrCodeInvalidRequest, fmt.Sprintf("websocket field %q must appear once with its canonical spelling", canonical), api.ErrorTypeInvalidRequest)
 				return false
@@ -205,6 +208,9 @@ func (state *responsesWSInterruptState) interrupt(conn *websocket.Conn, raw []by
 	defer state.mu.Unlock()
 	if state.requested {
 		return nil
+	}
+	if state.steering.lease.Parent != "" {
+		return state.writeAck(conn, "steering_in_progress")
 	}
 	if state.finished {
 		return state.acknowledgeFinishedLocked(conn)
@@ -287,6 +293,10 @@ func writeResponsesWSObservedMessage(ctx context.Context, conn *websocket.Conn, 
 		state.sequence = sequence.Int() + 1
 	}
 	if id := root.Get("response.id"); id.Type == gjson.String && len(id.String()) <= responsesWSLineageMaxIDBytes {
+		if root.Get("type").String() == "response.created" {
+			state.steering.createdID = id.String()
+			state.finished = false
+		}
 		state.responseID = id.String()
 	}
 	if isResponsesTerminalEvent(root.Get("type").String()) {

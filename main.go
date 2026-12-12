@@ -510,6 +510,7 @@ func main() {
 	handler := proxy.NewHandler(store, db, cfg, deviceCfg)
 	handler.SetRuntimeCache(tc)
 	handler.StartPromptRequestRetention(backgroundCtx)
+	handler.StartBackgroundResponseWorker(backgroundCtx)
 	adminHandler.StartPromptTraceExport(backgroundCtx, cfg.PromptTraceExport)
 	defer handler.CloseAPIKeyAuthCache()
 	adminHandler.SetAPIKeyAuthCacheHandler(handler)

@@ -37,9 +37,9 @@ func TestPinnedAccountVersionFollowsSyncOnHTTPCompactAndMaintenance(t *testing.T
 		"Originator": {"Codex Desktop"},
 	}
 	for _, test := range []struct{ mode, synced, want string }{
-		{ClientCompatModeForce, "0.169.0", "0.170.0"},
-		{ClientCompatModeForce, "0.171.0", "0.171.0"},
-		{ClientCompatModePreserve, "0.172.0", "0.172.0"},
+		{ClientCompatModeForce, "0.169.0", latestCodexCLIVersion},
+		{ClientCompatModeForce, "0.178.0", "0.178.0"},
+		{ClientCompatModePreserve, "0.179.0", "0.179.0"},
 	} {
 		settings := old
 		settings.ClientCompatMode, settings.CodexSyncedCLIVersion = test.mode, test.synced
@@ -79,7 +79,7 @@ func TestPinnedAccountVersionPreservesLiteralsAndUsesSafeFallback(t *testing.T) 
 	old := CurrentRuntimeSettings()
 	t.Cleanup(func() { ApplyRuntimeSettings(old) })
 	account := &auth.Account{CustomHeaders: map[string]string{"User-Agent": "codex-tui/0.160.0", "Version": "0.160.0", "X-Custom": CodexCLIVersionPlaceholder}}
-	for _, synced := range []string{"0.171.0", "invalid", "0.1.0", ""} {
+	for _, synced := range []string{"0.178.0", "invalid", "0.1.0", ""} {
 		settings := old
 		settings.CodexSyncedCLIVersion = synced
 		ApplyRuntimeSettings(settings)
@@ -88,7 +88,7 @@ func TestPinnedAccountVersionPreservesLiteralsAndUsesSafeFallback(t *testing.T) 
 		}
 		template := &auth.Account{CustomHeaders: map[string]string{"Version": CodexCLIVersionPlaceholder}}
 		want := latestCodexCLIVersion
-		if synced == "0.171.0" {
+		if synced == "0.178.0" {
 			want = synced
 		}
 		if got := CodexAccountCustomHeaders(template)["Version"]; got != want {

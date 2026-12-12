@@ -224,6 +224,8 @@ flowchart LR
 
 ## 对外接口
 
+内置 [GPT-6.3 Astra](docs/API.md#gpt-63-astra)，支持日期快照、固定推理强度、持久推理与音频输入。详见[计费规则](docs/CONFIGURATION.md#gpt-63-astra-计费)。原生 Responses 中转可按需开启[后台任务](docs/API.md#responses-后台任务)，支持查询、断流续读和取消。
+
 所有公共端点均同时挂载在 `/v1/*` 与无前缀路径下（兼容不带 `/v1` 的客户端），并额外提供 `/backend-api/codex/*` 原生转发路径。
 
 | 端点 | 协议与用途 |

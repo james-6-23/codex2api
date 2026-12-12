@@ -66,6 +66,7 @@ const (
 )
 
 type RuntimeSettings struct {
+	database.PersistentSettings
 	ClientCompatMode      string
 	CodexMinCLIVersion    string
 	CodexUserAgentConfig  string
@@ -150,6 +151,7 @@ type RuntimeSettings struct {
 	// AutoResetCreditsEnabled 控制 Plus/Pro 主动重置次数的临期自动消费（默认 false）。
 	AutoResetCreditsEnabled             bool
 	AutoResetCreditsOnExhaustionEnabled bool
+	AutoResetCredits5hExhaustionEnabled bool
 	// AutoResetCreditsBeforeExpiryMin 是进入自动消费窗口的提前分钟数（默认 60）。
 	AutoResetCreditsBeforeExpiryMin int
 	// AutoActivate5hWindowEnabled 控制 5h 窗口重置后是否发送一次最小真实 /responses 启动下一轮窗口（默认 false，issue #581）。
@@ -182,6 +184,7 @@ func init() {
 
 func DefaultRuntimeSettings() RuntimeSettings {
 	return RuntimeSettings{
+		PersistentSettings:               database.DefaultPersistentSettings(),
 		ClientCompatMode:                 defaultClientCompatMode,
 		CodexMinCLIVersion:               defaultCodexMinCLIVersion,
 		CodexUserAgentConfig:             DefaultCodexUserAgentConfigJSON(),
@@ -350,6 +353,7 @@ func ApplyRuntimeSettingsFromSystem(settings *database.SystemSettings) RuntimeSe
 
 	next := DefaultRuntimeSettings()
 	if settings != nil {
+		next.PersistentSettings = database.ParsePersistentSettings(settings.PersistentSettingsJSON)
 		next.ClientCompatMode = settings.ClientCompatMode
 		next.CodexMinCLIVersion = settings.CodexMinCLIVersion
 		next.CodexUserAgentConfig = settings.CodexUserAgentConfig
@@ -400,6 +404,7 @@ func ApplyRuntimeSettingsFromSystem(settings *database.SystemSettings) RuntimeSe
 		next.CodexCLIVersionSyncIntervalHours = settings.CodexCLIVersionSyncIntervalHours
 		next.AutoResetCreditsEnabled = settings.AutoResetCreditsEnabled
 		next.AutoResetCreditsOnExhaustionEnabled = settings.AutoResetCreditsOnExhaustionEnabled
+		next.AutoResetCredits5hExhaustionEnabled = settings.AutoResetCredits5hExhaustionEnabled
 		next.AutoResetCreditsBeforeExpiryMin = settings.AutoResetCreditsBeforeExpiryMin
 		next.AutoActivate5hWindowEnabled = settings.AutoActivate5hWindowEnabled
 		next.UTLSShutdownTimeoutMin = settings.UTLSShutdownTimeoutMinutes

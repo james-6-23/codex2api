@@ -8,6 +8,8 @@ import (
 var (
 	versionedGPTPricingID = regexp.MustCompile(`^gpt-\d+(?:\.\d+)?(?:-|$)`)
 	gptPricingSnapshot    = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+	// Only published model spellings share the base rate. Keep future variants independent.
+	gpt63AstraPricingID = regexp.MustCompile(`^gpt-?6\.3-astra(?:-\d{4}-\d{2}-\d{2})?(?:-(?:none|minimal|low|medium|high|xhigh|max|ultra)|\((?:none|minimal|low|medium|high|xhigh|max|ultra)\))?(?:-openai-compact)?$`)
 )
 
 // discoveredGPTPricingKey 为尚未内置的 GPT 型号保留独立价格键。

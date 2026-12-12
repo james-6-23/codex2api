@@ -590,6 +590,17 @@ func ApplyPayloadRulesToBody(body []byte, model string, headers http.Header, ide
 			}
 		}
 	}
+	// A broad priority rule must not force an unavailable tier on Astra.
+	// Keep the original tier for both the executor and billing. A caller's
+	// own unsupported selection remains visible to final request validation.
+	if isGPT63AstraModel(model) && normalizeServiceTierValue(extractServiceTier(out)) == "ultrafast" {
+		if tier := extractServiceTier(body); tier != "" {
+			out, _ = sjson.SetBytes(out, "service_tier", tier)
+		} else {
+			out, _ = sjson.DeleteBytes(out, "service_tier")
+		}
+		out, _ = sjson.DeleteBytes(out, "serviceTier")
+	}
 	return out
 }
 

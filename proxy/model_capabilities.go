@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -19,7 +20,8 @@ import (
 // Store only capability fields. Instructions, credentials and provider-specific
 // opaque payloads from the model descriptor are never persisted or synthesized.
 var codexCapabilityKinds = map[string]string{
-	"supports_search_tool": "bool", "use_responses_lite": "bool", "prefer_websockets": "bool",
+	"supports_reasoning_effort_updates": "bool",
+	"supports_search_tool":              "bool", "use_responses_lite": "bool", "prefer_websockets": "bool",
 	"supports_parallel_tool_calls": "bool", "support_verbosity": "bool",
 	"experimental_supported_tools": "string_list",
 	"apply_patch_tool_type":        "string", "comp_hash": "string", "tool_mode": "string",
@@ -351,6 +353,27 @@ func (h *Handler) applyUpstreamModelCapabilities(ctx context.Context, row *datab
 	return h.applyModelCapabilities(ctx, row, body, true)
 }
 
+// The Codex and public Responses endpoints support Astra audio. An unknown
+// relay must declare it independently, even with a live Codex descriptor.
+func astraDefaultAudio(account *auth.Account, target string) bool {
+	if !isGPT63AstraModel(target) {
+		return false
+	}
+	if !account.IsRelayStyle() {
+		return true
+	}
+	if !account.IsOpenAIResponsesAPI() {
+		return false
+	}
+	base, _ := account.OpenAIResponsesCredentials()
+	u, err := url.Parse(base)
+	if err != nil || u.Scheme != "https" {
+		return false
+	}
+	host := strings.TrimRight(strings.ToLower(u.Hostname()), ".")
+	return host == "api.openai.com" || strings.HasSuffix(host, ".api.openai.com")
+}
+
 func (h *Handler) applyModelCapabilities(ctx context.Context, row *database.APIKeyRow, body []byte, upstream bool) []byte {
 	var root map[string]json.RawMessage
 	var models []map[string]json.RawMessage
@@ -404,6 +427,8 @@ func (h *Handler) applyModelCapabilities(ctx context.Context, row *database.APIK
 		eligible := 0
 		websocketEligible := accountFilterForResponsesWebSocket(slug)
 		allWebsocketEligible := true
+		astra := isGPT63AstraModel(slug)
+		allAudioEligible := true
 		for _, account := range accounts {
 			if !filter(account) {
 				continue
@@ -421,6 +446,11 @@ func (h *Handler) applyModelCapabilities(ctx context.Context, row *database.APIK
 			var fields map[string]json.RawMessage
 			if observed {
 				fields, observed = snapshot.Models[strings.ToLower(strings.TrimSpace(target))]
+			}
+			if astra && !astraDefaultAudio(account, target) {
+				if raw := fields["input_modalities"]; !validCodexCapability("modalities", raw) || !gjson.GetBytes(raw, `#(=="audio")`).Exists() {
+					allAudioEligible = false
+				}
 			}
 			// Against a live descriptor, an account without a current observation
 			// of this model (relay-style upstreams never learn; new or rotated
@@ -444,6 +474,9 @@ func (h *Handler) applyModelCapabilities(ctx context.Context, row *database.APIK
 					}
 				}
 			}
+			if astra && !upstream && snapshotsLoaded && !observed && astraDefaultAudio(account, target) {
+				validated["input_modalities"] = json.RawMessage(`["text","image","audio"]`)
+			}
 			// Kiro advertises image input and parallel calls without per-model capability selection.
 			if account.IsKiro() {
 				validated["supports_parallel_tool_calls"] = json.RawMessage("true")
@@ -459,6 +492,21 @@ func (h *Handler) applyModelCapabilities(ctx context.Context, row *database.APIK
 			candidates = append(candidates, live)
 		}
 		effective := intersectCodexCapabilities(candidates)
+		if astra && !allAudioEligible {
+			var inputs []string
+			if raw := effective["input_modalities"]; json.Unmarshal(raw, &inputs) == nil && len(inputs) > 0 {
+				allowed := inputs[:0]
+				for _, v := range inputs {
+					if v != "audio" {
+						allowed = append(allowed, v)
+					}
+				}
+				if len(allowed) == 0 {
+					allowed = []string{"text"}
+				}
+				effective["input_modalities"], _ = json.Marshal(allowed)
+			}
+		}
 		// Unknown observations cannot widen the transports actually available
 		// to this key. HTTP-only relays never learn a capability snapshot.
 		if !allWebsocketEligible {

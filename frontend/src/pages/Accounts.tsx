@@ -19,7 +19,7 @@ import { useIntelligenceBars } from "../hooks/useIntelligenceBars";
 import AccountIntelligenceBar, { AccountIntelligenceActions } from "../components/AccountIntelligenceBar";
 import type { IntelligenceBar } from "../lib/intelligenceCheck";
 import { accountGroupChanges } from "../lib/accountQuickConfig";
-import { responsesIdentitySettingsFromAccount } from "../lib/responsesIdentity";
+import { isCustomResponsesRelay, responsesIdentitySettingsFromAccount } from "../lib/responsesIdentity";
 import { saveAccountScheduler, schedulerAPIKeyOptions } from "../lib/accountScheduler";
 import type { ChangeEvent, DragEvent, ReactNode } from "react";
 import { memo, useCallback, useEffect, useRef, useState, useMemo } from "react";
@@ -660,6 +660,28 @@ function parseModelTokens(value: string): string[] {
 /** Codex 官方 OAuth/AT 账号（非 OpenAI Responses 中转、非 Grok），即走 Codex 出站路径的账号。 */
 function isCodexOfficialAccount(account: AccountRow): boolean {
   return !account.openai_responses_api && !account.grok_api;
+}
+
+function RelayBillingOption({ baseURL, checked, onChange }: {
+  baseURL: string;
+  checked?: boolean;
+  onChange: (value: boolean) => void;
+}) {
+  const { t } = useTranslation();
+  if (!isCustomResponsesRelay(baseURL)) return null;
+  return (
+    <div className="flex items-center justify-between gap-4 rounded-lg border border-border/70 p-3 sm:col-span-2">
+      <div>
+        <div className="text-sm font-medium">{t("accounts.ignoreDefaultTier")}</div>
+        <p className="mt-1 text-xs text-muted-foreground">{t("accounts.ignoreDefaultTierHint")}</p>
+      </div>
+      <Switch
+        aria-label={t("accounts.ignoreDefaultTier")}
+        checked={checked ?? false}
+        onCheckedChange={onChange}
+      />
+    </div>
+  );
 }
 
 interface TimezoneSelectProps {
@@ -5935,6 +5957,7 @@ export default function Accounts() {
       balance_query_url: account.balance_query_url ?? "",
       models: account.models ?? [],
       ...responsesIdentitySettingsFromAccount(account),
+      ignore_default_tier_downgrade: account.ignore_default_tier_downgrade ?? false,
       responses_upstream_transport:
         account.responses_upstream_transport ?? "http",
       proxy_url: account.proxy_url ?? "",
@@ -8512,6 +8535,7 @@ export default function Accounts() {
                     onChange={(event: ChangeEvent<HTMLInputElement>) =>
                       setOpenAIForm((form) => ({
                         ...form,
+                        ignore_default_tier_downgrade: false,
                         base_url: event.target.value,
                       }))
                     }
@@ -8551,6 +8575,14 @@ export default function Accounts() {
                     {t("accounts.apiBalanceQueryUrlHint")}
                   </p>
                 </div>
+                <RelayBillingOption
+                  baseURL={openAIForm.base_url}
+                  checked={openAIForm.ignore_default_tier_downgrade}
+                  onChange={(value) => setOpenAIForm((form) => ({
+                    ...form,
+                    ignore_default_tier_downgrade: value,
+                  }))}
+                />
                 <div>
                   <label className="block mb-2 text-sm font-semibold text-muted-foreground">
                     {t("accounts.responsesIdentityMode")}
@@ -9794,6 +9826,7 @@ export default function Accounts() {
                             onChange={(event: ChangeEvent<HTMLInputElement>) =>
                               setEditOpenAIForm((form) => ({
                                 ...form,
+                                ignore_default_tier_downgrade: false,
                                 base_url: event.target.value,
                               }))
                             }
@@ -9844,6 +9877,14 @@ export default function Accounts() {
                         <span>{t("accounts.protocolTransport")}</span>
                       </div>
                       <div className="grid gap-3.5 sm:grid-cols-2">
+                        <RelayBillingOption
+                          baseURL={editOpenAIForm.base_url}
+                          checked={editOpenAIForm.ignore_default_tier_downgrade}
+                          onChange={(value) => setEditOpenAIForm((form) => ({
+                            ...form,
+                            ignore_default_tier_downgrade: value,
+                          }))}
+                        />
                         <div className="sm:col-span-2">
                           <label className="mb-1.5 block text-xs font-semibold text-muted-foreground">
                             {t("accounts.responsesIdentityMode")}

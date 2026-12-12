@@ -154,6 +154,17 @@ func validateCodexRelayResponsesCompatibility(rawBody []byte) *api.APIError {
 	}
 	var model string
 	_ = json.Unmarshal(body["model"], &model)
+	if isGPT63AstraModel(model) {
+		var includes []string
+		if json.Unmarshal(body["include"], &includes) == nil {
+			for _, item := range includes {
+				if item == outputLogprobsInclude {
+					addIssue("include", "gpt-6.3-astra does not support message.output_text.logprobs")
+					break
+				}
+			}
+		}
+	}
 	checkEffort := func(field string, value json.RawMessage) {
 		var requested string
 		if json.Unmarshal(value, &requested) != nil || normalizeReasoningEffortForModel(requested, model) != strings.ToLower(strings.TrimSpace(requested)) {

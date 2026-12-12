@@ -440,7 +440,9 @@ func (t *utlsRoundTripper) CloseIdleConnections() {
 	t.closeIdleConnections(utlsCloseIdleGrace)
 }
 
-func (t *utlsRoundTripper) closeIdleConnections(grace time.Duration) {
+// Return whether the pool is empty, including dials in progress. A TTL sweep
+// can retire the outer client once every live stream has drained naturally.
+func (t *utlsRoundTripper) closeIdleConnections(grace time.Duration) bool {
 	now := time.Now()
 
 	// 先在锁内摘除，再在锁外关闭：Close 会触发 h2 内部锁与回调，持锁关闭
@@ -453,11 +455,13 @@ func (t *utlsRoundTripper) closeIdleConnections(grace time.Duration) {
 			reclaimed = append(reclaimed, entry.conn)
 		}
 	}
+	empty := len(t.connections) == 0 && len(t.pending) == 0
 	t.mu.Unlock()
 
 	for _, conn := range reclaimed {
 		_ = conn.Close()
 	}
+	return empty
 }
 
 // CloseAllConnections 摘除并关闭该 transport 持有的全部连接。

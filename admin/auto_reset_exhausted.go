@@ -37,7 +37,7 @@ func autoResetCreditsAccountEligible(account *auth.Account, settings autoResetCr
 		return false
 	}
 	return (settings.Enabled && isAutoResetCreditsPlan(account.GetPlanType())) ||
-		(settings.OnExhaustionEnabled && exhaustedResetAccountEligible(account))
+		(settings.exhaustionEnabled() && exhaustedResetAccountEligible(account))
 }
 
 func selectAutoResetCredit(account *auth.Account, settings autoResetCreditsConfig, credits []proxy.WhamResetCreditItem, usage *proxy.WhamUsage, observedAt, now time.Time) (proxy.WhamResetCreditItem, time.Time, string, bool) {
@@ -51,7 +51,7 @@ func selectAutoResetCredit(account *auth.Account, settings autoResetCreditsConfi
 			return credit, expiresAt, "expiring", true
 		}
 	}
-	if settings.OnExhaustionEnabled && exhaustedResetAccountEligible(account) && resetUsageExhausted(usage, observedAt, now) {
+	if settings.exhaustionEnabled() && exhaustedResetAccountEligible(account) && settings.resetUsageExhausted(usage, observedAt, now) {
 		// Exhaustion has no imminence requirement; still reject expired/malformed coupons.
 		credit, expiresAt, ok := earliestAutoResetCredit(credits, now, time.Duration(1<<63-1))
 		return credit, expiresAt, "exhausted", ok
@@ -59,7 +59,7 @@ func selectAutoResetCredit(account *auth.Account, settings autoResetCreditsConfi
 	return proxy.WhamResetCreditItem{}, time.Time{}, "", false
 }
 
-func resetUsageExhausted(usage *proxy.WhamUsage, observedAt, now time.Time) bool {
+func (s autoResetCreditsConfig) resetUsageExhausted(usage *proxy.WhamUsage, observedAt, now time.Time) bool {
 	if usage == nil || observedAt.IsZero() || now.Sub(observedAt) > autoResetCreditsAccountTimeout {
 		return false
 	}
@@ -69,10 +69,14 @@ func resetUsageExhausted(usage *proxy.WhamUsage, observedAt, now time.Time) bool
 	if credits := usage.RateLimitResetCredits; credits != nil && credits.AvailableCount <= 0 {
 		return false
 	}
-	// Only the shared long (7d-slot) window counts; a full 5h window recovers on its
-	// own within hours and is not worth a credit. Model-specific Spark is excluded.
+	// Only explicitly selected shared windows qualify. Never infer the duration
+	// from the slot position or redeem on a model-specific Spark window.
 	for _, window := range []*proxy.WhamUsageWindow{usage.RateLimit.PrimaryWindow, usage.RateLimit.SecondaryWindow} {
-		if window == nil || math.IsNaN(window.UsedPercent) || math.IsInf(window.UsedPercent, 0) || window.UsedPercent < 100 || !proxy.IsWhamLongWindowSeconds(window.LimitWindowSeconds) {
+		if window == nil || math.IsNaN(window.UsedPercent) || math.IsInf(window.UsedPercent, 0) || window.UsedPercent < 100 {
+			continue
+		}
+		if !(s.On5hExhaustionEnabled && proxy.IsWham5hWindowSeconds(window.LimitWindowSeconds)) &&
+			!(s.OnExhaustionEnabled && proxy.IsWhamLongWindowSeconds(window.LimitWindowSeconds)) {
 			continue
 		}
 		resetAt := time.Unix(window.ResetAt, 0)

@@ -1,3 +1,4 @@
+import { isAstra63 } from '../lib/astra'
 import { createLucideIcon, DatabaseZap } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '../lib/utils'
@@ -7,6 +8,8 @@ import { computeOutputTokensPerSec, durationTone, firstTokenTone, formatLatencyM
 import UsageTimingBadge from './UsageTimingBadge'
 
 type UsageMetricLog = {
+  model?: string
+  effective_model?: string
   channel?: string
   status_code: number
   input_tokens: number
@@ -90,7 +93,7 @@ export function UsageCacheBadges({ log, align = 'end' }: { log: UsageMetricLog; 
     return <span className={`${usageTableNumClass} text-muted-foreground/45`}>—</span>
   }
   const readTitle = t('usage.cacheReadTooltip', { tokens: formatTokens(tokens.cacheReadTokens, true) })
-  const writeTitle = t('usage.cacheCreateTooltip', {
+  const writeTitle = t(isAstra63(log.effective_model || log.model || '') ? 'usage.cacheCreateAstraTooltip' : 'usage.cacheCreateTooltip', {
     tokens: formatTokens(tokens.cacheWriteTokens, true),
     m5: formatTokens(tokens.cacheWrite5mTokens, true),
     h1: formatTokens(tokens.cacheWrite1hTokens, true),

@@ -1,3 +1,4 @@
+import { isAstra63 } from '../lib/astra'
 import { ImageBillingCost } from '../components/image-studio/ImageBillingCost'
 import { mediaBillingUnit, type MediaBillingUnit } from '../lib/imageBilling'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -395,6 +396,7 @@ function UsageCostCell({ log }: { log: UsageLog }) {
   const userBilled = safeNumber(log.user_billed)
   const totalCost = safeNumber(log.total_cost)
   const displayCost = userBilled > 0 ? userBilled : accountBilled
+  const astra = isAstra63(log.effective_model || log.model)
   const longContextThreshold = safeNumber(log.long_context_threshold)
   const requestedTier = log.requested_service_tier || ''
   // legacy 行（三字段拆分前）只有 service_tier 可用；新行 actual 为空表示上游未回传，
@@ -455,10 +457,10 @@ function UsageCostCell({ log }: { log: UsageLog }) {
             <CostTooltipRow label={t('usage.cacheReadCost')} value={formatUSD(log.cache_read_cost)} />
           )}
           {(log.cache_write_5m_tokens ?? 0) > 0 && (
-            <CostTooltipRow label={t('usage.cacheWrite5mCost')} value={formatUSD(log.cache_write_5m_cost)} />
+            <CostTooltipRow label={t(astra ? 'usage.cacheWrite30mCost' : 'usage.cacheWrite5mCost')} value={formatUSD(log.cache_write_5m_cost)} />
           )}
           {(log.cache_write_1h_tokens ?? 0) > 0 && (
-            <CostTooltipRow label={t('usage.cacheWrite1hCost')} value={formatUSD(log.cache_write_1h_cost)} />
+            <CostTooltipRow label={t(astra ? 'usage.cacheWrite12hCost' : 'usage.cacheWrite1hCost')} value={formatUSD(log.cache_write_1h_cost)} />
           )}
           {log.input_tokens > 0 && (
             <CostTooltipRow label={t('usage.inputUnitPrice')} value={formatTokenPricePerMillion(log.input_price_per_mtoken)} valueClassName="text-sky-300" />
@@ -470,10 +472,10 @@ function UsageCostCell({ log }: { log: UsageLog }) {
             <CostTooltipRow label={t('usage.cacheReadUnitPrice')} value={formatTokenPricePerMillion(log.cache_read_price_per_mtoken)} valueClassName="text-cyan-300" />
           )}
           {(log.cache_write_5m_tokens ?? 0) > 0 && (log.cache_write_5m_price_per_mtoken ?? 0) > 0 && (
-            <CostTooltipRow label={t('usage.cacheWrite5mUnitPrice')} value={formatTokenPricePerMillion(log.cache_write_5m_price_per_mtoken)} valueClassName="text-amber-300" />
+            <CostTooltipRow label={t(astra ? 'usage.cacheWrite30mUnitPrice' : 'usage.cacheWrite5mUnitPrice')} value={formatTokenPricePerMillion(log.cache_write_5m_price_per_mtoken)} valueClassName="text-amber-300" />
           )}
           {(log.cache_write_1h_tokens ?? 0) > 0 && (log.cache_write_1h_price_per_mtoken ?? 0) > 0 && (
-            <CostTooltipRow label={t('usage.cacheWrite1hUnitPrice')} value={formatTokenPricePerMillion(log.cache_write_1h_price_per_mtoken)} valueClassName="text-amber-300" />
+            <CostTooltipRow label={t(astra ? 'usage.cacheWrite12hUnitPrice' : 'usage.cacheWrite1hUnitPrice')} value={formatTokenPricePerMillion(log.cache_write_1h_price_per_mtoken)} valueClassName="text-amber-300" />
           )}
           {requestedTier && (
             <CostTooltipRow label={t('usage.requestedTier')} value={formatServiceTierLabel(t, requestedTier)} valueClassName="text-slate-200" />

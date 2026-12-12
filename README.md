@@ -207,6 +207,8 @@ For deep architectural internals, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.m
 
 ## Public API
 
+[GPT-6.3 Astra](docs/API.md#gpt-63-astra) supports pinned snapshots, fixed reasoning levels, persistent reasoning and audio input. See the [pricing rules](docs/CONFIGURATION.md#gpt-63-astra-计费) for the long-context threshold and Codex subscription policy. See [background responses](docs/API.md#responses-后台任务) for opt-in HTTP job creation, retrieval, stream resumption and cancellation.
+
 All public endpoints are available under `/v1/*` and also as prefixless routes (for clients whose `base_url` already omits `/v1`). Codex native passthrough is also exposed under `/backend-api/codex/*`.
 
 | Endpoint | Protocol / Purpose |

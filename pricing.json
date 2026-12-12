@@ -148,6 +148,17 @@
     "cached_input_long": 0.8,
     "output_long": 60
   },
+  "gpt-6.3-astra": {
+    "input": 8,
+    "cached_input": 0.4,
+    "cache_write_5m": 10,
+    "cache_write_1h": 20,
+    "output": 40,
+    "input_long": 16,
+    "cached_input_long": 0.8,
+    "output_long": 60,
+    "long_context_threshold_tokens": 272000
+  },
   "gpt-6-sol": {
     "input": 2,
     "cached_input": 0.2,

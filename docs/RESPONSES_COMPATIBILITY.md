@@ -52,7 +52,15 @@ HTTP Responses/Compact 在处理原始 JSON 时拒绝重复的顶层 `input` 或
 
 `stream_id` 决定排序，`previous_response_id` 决定历史来源。对于 `store:false` 原生 WS 缓存，同一客户端连接可以从另一个流**已提交**的响应分叉，新响应写入自己的流缓存。连接内索引最多保留 256 个响应标识，仍须命中完整上下文并满足账号/密钥、路由分组、凭据和缓存限制。另一个客户端连接不能凭这个索引读取未观察到的跨流历史；索引淘汰、缓存过期或重启后，客户端应提供完整历史。Memory 与 Redis 的恢复规则详见 [Responses 上下文](API.md#responses-上下文不可用)。
 
-`response.append` 和官方 GPT-6 `response.steer` 目前返回 `status:400`、错误码 `unsupported_feature` 的 WebSocket 错误帧。本次没有实现生成中改向；等待当前轮终止后发送新的 `response.create` 是另一轮请求。真正的 steering 还需要覆盖 accepted/pending/failed、原响应 incomplete、自动后继响应、工具结果、配额与提交状态，不能仅转发一帧控制消息后宣称成功。
+实时 GPT-6 单代理轮次可在收到 `response.created` 后，通过同一条下游 WebSocket 追加用户文字。使用当前响应 ID，控制帧不要带 `stream_id`、模型或其他设置。
+
+```json
+{"type":"response.steer","previous_response_id":"resp_current","input":"请先检查数据库迁移能否回滚。"}
+```
+
+网关校验目标、权限、输入和预算，并将指令送往正在生成的上游连接。每个目标最多一条待处理指令。上游确认后，原响应可能以 `incomplete` 结束，继续读取上游自动创建的后继响应，两个响应分别记账。若目标不存在、存在歧义或上游拒绝，客户端应按实际错误处理。
+
+仅支持用户纯文本或只包含用户文本的消息数组。客户端工具、审批、多代理、自动压缩、`conversation`、整轮缓冲、启用高级输出检测或缺少实时上游 WS 控制通道时无法改向。可在原轮结束后用 `response.create` 和 `previous_response_id` 继续。`response.append` 仍不支持。下游 WS 禁止 `background:true`，请使用 [HTTP 后台任务](API.md#responses-后台任务)。
 
 Codex 的中断控制事件与 `response.steer` 不同：
 
@@ -64,7 +72,7 @@ Codex 的中断控制事件与 `response.steer` 不同：
 
 已结束轮次的迟到中断会本地确认，重复中断不重复转发；连接内最多记住最近 256 个已结束轮次，不能用旧 ID 取消下一轮或其他连接的请求。中断确认等待上限为 30 秒，超时销毁对应上游连接，避免残留确认进入后续租约。未知目标返回带相同 `response_id` 的 `response.interrupt.failed`；无 WebSocket 控制通道的上游返回 `interrupt_not_supported`。缺少或类型错误的 `response_id`、不支持的 `mode`、非法 JSON、非对象载荷及重复的路由/控制字段返回请求错误。
 
-`response.incomplete` 的 `interrupted`、`steered`、`content_filter` 和 `max_messages` 原因即使输出为零也保留原终态，不进入空回复修复或自动重试。已完成输出与用量继续按原续链和计费路径处理，未完成输出是否丢弃由上游 `discard_partial_items` 语义决定。
+`response.incomplete` 的 `interrupted`、`steered`、`reasoning_deadline_exceeded`、`content_filter` 和 `max_messages` 原因即使输出为零也保留原终态，不进入空回复修复或自动重试。已完成输出与用量继续按原续链和计费路径处理，未完成输出是否丢弃由上游 `discard_partial_items` 语义决定。
 
 ## 能力目录与工具边界
 
@@ -76,7 +84,7 @@ Codex 的中断控制事件与 `response.steer` 不同：
 | strict / parallel 工具 | 保留可传递字段，严格模式拒绝已知有损 schema；不同 WS 流可独立进行工具回合 | 目录中的并行工具声明不代表支持 steering |
 | compact / previous_response_id | 按实际上游保留或转换，默认完整快照恢复失败时明确报错；显式启用 `CODEX_WS_CONTINUATION_FAIL_OPEN=true` 会开启有损降级 | 不伪造官方 Conversations 或存储查询生命周期 |
 | hosted tools / MCP / 文件 / 图像 / 音频 | 支持的原生请求交给相应上游执行和校验 | 授权、资源归属、模型及协议限制仍由上游决定；不会从本地工具声明合成官方托管能力 |
-| background / conversation | Responses 中转保留请求，由上游验证；原生 Codex 严格模式拒绝不支持的语义 | 没有新增完整的查询、取消、Conversations 或后台任务端点 |
+| background / conversation | HTTP 中转可按设置开启后台创建、查询、断流续读与取消 | 下游 WS、原生 OAuth 和压缩端点不接受后台创建。未提供 Conversations 端点 |
 
 ## 本地验证与真实验收
 

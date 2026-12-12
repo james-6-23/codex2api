@@ -68,6 +68,9 @@ func codexModelReasoning(model string, levels, defaultLevel json.RawMessage) mod
 			continue
 		}
 		level.Effort = strings.ToLower(strings.TrimSpace(level.Effort))
+		if isGPT63AstraModel(model) && !isGPT63FixedReasoningEffort(level.Effort) {
+			continue
+		}
 		if level.Effort == "" || seen[level.Effort] || normalizeReasoningEffortForModel(level.Effort, model) != level.Effort {
 			continue
 		}

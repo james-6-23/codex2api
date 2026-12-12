@@ -31,12 +31,17 @@ type autoResetCreditsScanStats struct {
 }
 
 type autoResetCreditsConfig struct {
-	Enabled             bool
-	OnExhaustionEnabled bool
-	BeforeExpiryMin     int
+	Enabled               bool
+	OnExhaustionEnabled   bool
+	On5hExhaustionEnabled bool
+	BeforeExpiryMin       int
 }
 
-// StartAutoResetCredits 启动主动重置次数的后台临期/窗口用尽扫描。两项默认关闭；开启或修改
+func (s autoResetCreditsConfig) exhaustionEnabled() bool {
+	return s.OnExhaustionEnabled || s.On5hExhaustionEnabled
+}
+
+// StartAutoResetCredits 启动主动重置次数的后台临期/窗口用尽扫描。各项默认关闭；开启或修改
 // 提前时间时，UpdateSettings 会唤醒本循环立即扫描，之后每 5 分钟扫描一次。
 func (h *Handler) StartAutoResetCredits(ctx context.Context) {
 	if h == nil || h.store == nil {
@@ -123,7 +128,7 @@ func (h *Handler) triggerAutoResetCreditsScan() {
 
 func (h *Handler) runAutoResetCreditsScan(ctx context.Context, now time.Time) autoResetCreditsScanStats {
 	settings, settingsErr := h.loadAutoResetCreditsConfig(ctx)
-	stats := autoResetCreditsScanStats{Enabled: settings.Enabled || settings.OnExhaustionEnabled}
+	stats := autoResetCreditsScanStats{Enabled: settings.Enabled || settings.exhaustionEnabled()}
 	if settingsErr != nil {
 		stats.Failed = 1
 		log.Printf("[auto-reset-credits] 读取系统设置失败，已跳过本轮扫描: %v", settingsErr)
@@ -222,7 +227,7 @@ func (h *Handler) autoResetCreditsForAccount(ctx context.Context, account *auth.
 	var usage *proxy.WhamUsage
 	var usageObservedAt time.Time
 	_, _, _, expiryCandidate := selectAutoResetCredit(account, settings, credits, nil, time.Time{}, autoResetCreditsDecisionTime(now))
-	if !expiryCandidate && settings.OnExhaustionEnabled && exhaustedResetAccountEligible(account) {
+	if !expiryCandidate && settings.exhaustionEnabled() && exhaustedResetAccountEligible(account) {
 		usage, err = h.queryResetUsageWithRefresh(ctx, account)
 		usageObservedAt = autoResetCreditsDecisionTime(now)
 		if err != nil {
@@ -266,9 +271,10 @@ func (h *Handler) autoResetCreditsForAccount(ctx context.Context, account *auth.
 func (h *Handler) loadAutoResetCreditsConfig(ctx context.Context) (autoResetCreditsConfig, error) {
 	runtimeSettings := proxy.CurrentRuntimeSettings()
 	config := autoResetCreditsConfig{
-		Enabled:             runtimeSettings.AutoResetCreditsEnabled,
-		OnExhaustionEnabled: runtimeSettings.AutoResetCreditsOnExhaustionEnabled,
-		BeforeExpiryMin:     runtimeSettings.AutoResetCreditsBeforeExpiryMin,
+		Enabled:               runtimeSettings.AutoResetCreditsEnabled,
+		OnExhaustionEnabled:   runtimeSettings.AutoResetCreditsOnExhaustionEnabled,
+		On5hExhaustionEnabled: runtimeSettings.AutoResetCredits5hExhaustionEnabled,
+		BeforeExpiryMin:       runtimeSettings.AutoResetCreditsBeforeExpiryMin,
 	}
 	if h == nil || h.db == nil {
 		return config, nil
@@ -281,9 +287,10 @@ func (h *Handler) loadAutoResetCreditsConfig(ctx context.Context) (autoResetCred
 		return autoResetCreditsConfig{BeforeExpiryMin: proxy.DefaultRuntimeSettings().AutoResetCreditsBeforeExpiryMin}, nil
 	}
 	return autoResetCreditsConfig{
-		Enabled:             settings.AutoResetCreditsEnabled,
-		OnExhaustionEnabled: settings.AutoResetCreditsOnExhaustionEnabled,
-		BeforeExpiryMin:     settings.AutoResetCreditsBeforeExpiryMin,
+		Enabled:               settings.AutoResetCreditsEnabled,
+		OnExhaustionEnabled:   settings.AutoResetCreditsOnExhaustionEnabled,
+		On5hExhaustionEnabled: settings.AutoResetCredits5hExhaustionEnabled,
+		BeforeExpiryMin:       settings.AutoResetCreditsBeforeExpiryMin,
 	}, nil
 }
 

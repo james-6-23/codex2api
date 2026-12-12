@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { responsesIdentitySettingsFromAccount } from './responsesIdentity.ts'
+import { responsesIdentitySettingsFromAccount, isCustomResponsesRelay } from './responsesIdentity.ts'
 
 test('new and legacy account forms retain the Codex-compatible defaults', () => {
   const expected = {
@@ -34,4 +34,12 @@ test('Standard API settings survive save and reload without clearing inactive Co
     responsesIdentitySettingsFromAccount(JSON.parse(JSON.stringify(codexForm))),
     { ...saved, responses_identity_mode: 'codex' },
   )
+})
+
+test('relay billing override only appears for custom HTTP(S) hosts', () => {
+  for (const url of ['', 'not a URL', 'https://API.OpenAI.com.:443/v1', 'https://eu.api.openai.com', 'https://chatgpt.com/backend-api', 'ftp://relay.example']) {
+    assert.equal(isCustomResponsesRelay(url), false, url)
+  }
+  assert.equal(isCustomResponsesRelay('https://relay.example/v1'), true)
+  assert.equal(isCustomResponsesRelay('http://localhost:3000'), true)
 })

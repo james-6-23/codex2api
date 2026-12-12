@@ -213,5 +213,9 @@ func ResolveCodexRequestEgress(ctx context.Context, account *auth.Account, targe
 	if websocket {
 		return ResolveCodexWebsocketEgress(account, targetURL, proxyURL)
 	}
-	return ResolveCodexEgress(account, targetURL, proxyURL)
+	egress := ResolveCodexEgress(account, targetURL, proxyURL)
+	if account != nil && egress.client == nil && IsPersistentResponsesTurn(ctx) {
+		egress.client = getRequestClient(ctx, account, egress.DialProxyURL)
+	}
+	return egress
 }

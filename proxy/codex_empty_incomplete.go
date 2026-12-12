@@ -66,7 +66,7 @@ func isEmptyIncompleteResponse(response gjson.Result) bool {
 		return false
 	}
 	switch response.Get("incomplete_details.reason").String() {
-	case "interrupted", "steered", "content_filter", "max_messages":
+	case "interrupted", "steered", "content_filter", "max_messages", "reasoning_deadline_exceeded":
 		return false
 	}
 	if output := response.Get("output"); output.IsArray() && len(output.Array()) > 0 {

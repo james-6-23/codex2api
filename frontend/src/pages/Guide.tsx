@@ -58,6 +58,7 @@ const FALLBACK_MODELS = [
   "gpt-5.6-sol",
   "gpt-5.6-luna",
   "gpt-6-astra",
+  "gpt-6.3-astra",
   "claude-sonnet-4-5",
 ];
 

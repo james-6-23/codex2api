@@ -71,7 +71,7 @@ func parseReasoningEffortModelEntries(value string, supportedModels []string, st
 		effort := normalizeConfiguredReasoningEffort(entry.Effort, model)
 		if model == "" || effort == "" {
 			if strict {
-				return nil, fmt.Errorf("reasoning_effort_models[%d] 需要非空 model 且 effort 必须是 none/minimal/low/medium/high/xhigh/ultra", i)
+				return nil, fmt.Errorf("reasoning_effort_models[%d] 需要非空 model 和该模型支持的推理强度", i)
 			}
 			continue
 		}
@@ -104,6 +104,9 @@ func normalizeReasoningEffortBaseModel(model string, supportedModels []string) s
 // normalizeConfiguredReasoningEffort 归一化设置里配置的思考强度档位。
 // max 仅 gpt-5.6 起的模型放行,旧模型配置 max 会被钳到 xhigh(上游不接受)。
 func normalizeConfiguredReasoningEffort(effort, model string) string {
+	if isGPT63AstraModel(model) && !isGPT63FixedReasoningEffort(strings.ToLower(strings.TrimSpace(effort))) {
+		return ""
+	}
 	switch strings.ToLower(strings.TrimSpace(effort)) {
 	case "none", "minimal", "low", "medium", "high", "xhigh", "ultra":
 		return strings.ToLower(strings.TrimSpace(effort))
@@ -117,10 +120,29 @@ func normalizeConfiguredReasoningEffort(effort, model string) string {
 	}
 }
 
+// A fixed-effort suffix selects the underlying model before key checks and
+// account selection. Keep the date on pinned requests and never reinterpret
+// an explicitly declared relay ID or another model's suffix.
+func astra63EffortAlias(model string, supported []string) (ReasoningEffortModel, bool) {
+	id := strings.ToLower(strings.TrimSpace(model))
+	if !strings.HasPrefix(id, astra63Model+"-") {
+		return ReasoningEffortModel{}, false
+	}
+	dash := strings.LastIndexByte(id, '-')
+	base, effort := id[:dash], id[dash+1:]
+	if !(isGPT63FixedReasoningEffort(effort) || effort == "minimal" || effort == "none") || !isGPT63AstraModel(base) || strings.HasSuffix(base, compactOpenAIModelSuffix) || modelIDInList(id, supported) || !modelIDInList(base, supported) {
+		return ReasoningEffortModel{}, false
+	}
+	return ReasoningEffortModel{Model: base, Effort: effort}, true
+}
+
 func resolveReasoningEffortModelAlias(model string, settingsJSON string, supportedModels []string) (ReasoningEffortModel, bool) {
 	model = strings.TrimSpace(model)
 	if model == "" {
 		return ReasoningEffortModel{}, false
+	}
+	if entry, ok := astra63EffortAlias(model, supportedModels); ok {
+		return entry, true
 	}
 	entries, _ := parseReasoningEffortModelEntries(settingsJSON, supportedModels, false)
 	for _, entry := range entries {

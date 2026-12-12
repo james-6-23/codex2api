@@ -33,7 +33,7 @@ type ClientProfile struct {
 
 const (
 	latestCodexClientName          = "codex-tui"
-	latestCodexCLIVersion          = "0.170.0"
+	latestCodexCLIVersion          = "0.177.3"
 	latestCodexCLIUserAgentPrefix  = "codex-tui/" + latestCodexCLIVersion
 	defaultCodexUserAgentOSName    = "Mac OS"
 	defaultCodexUserAgentOSVersion = "15.5.0"

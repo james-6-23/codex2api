@@ -21,6 +21,9 @@ var modelVersionNumberRE = regexp.MustCompile(`\d+`)
 
 // preferredBillingModelOrder 定价列表优先展示 GPT-6，再展示 GPT-5.6。
 var preferredBillingModelOrder = []string{
+	"gpt-6.3-astra",
+	"gpt-6.2-astra",
+	"gpt-6.2-sol",
 	"gpt-6-astra",
 	"gpt-6-sol",
 	"gpt-6-luna",

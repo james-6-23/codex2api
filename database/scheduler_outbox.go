@@ -178,8 +178,8 @@ func (db *DB) CleanupSchedulerOutboxThrough(ctx context.Context, olderThan time.
 // installSchedulerOutboxTriggers keeps the routing projection event log in the
 // same transaction as the source mutation.  The request path never writes or
 // polls the database because the auth.Store consumes this log in the
-// background.  API-key usage counters are intentionally excluded: only fields
-// that can change routing eligibility emit an event.
+// background. Account-specific billing policy is sampled during dispatch.
+// API-key usage counters are intentionally excluded.
 func (db *DB) installSchedulerOutboxTriggers(ctx context.Context) error {
 	if db == nil || db.conn == nil {
 		return nil
@@ -234,6 +234,7 @@ func (db *DB) installSQLiteSchedulerOutboxTriggers(ctx context.Context) error {
 		  OR COALESCE(json_extract(OLD.credentials,'$.models'),'') IS NOT COALESCE(json_extract(NEW.credentials,'$.models'),'')
 		  OR COALESCE(json_extract(OLD.credentials,'$.models_revision'),'') IS NOT COALESCE(json_extract(NEW.credentials,'$.models_revision'),'')
 		  OR COALESCE(json_extract(OLD.credentials,'$.model_mapping'),'') IS NOT COALESCE(json_extract(NEW.credentials,'$.model_mapping'),'')
+		  OR COALESCE(json_extract(OLD.credentials,'$.ignore_default_tier_downgrade'),0) IS NOT COALESCE(json_extract(NEW.credentials,'$.ignore_default_tier_downgrade'),0)
 		  OR COALESCE(json_extract(OLD.credentials,'$.custom_headers'),'') IS NOT COALESCE(json_extract(NEW.credentials,'$.custom_headers'),'')
 		  OR COALESCE(json_extract(OLD.credentials,'$.upstream_request_id_header'),'') IS NOT COALESCE(json_extract(NEW.credentials,'$.upstream_request_id_header'),'')
 		  OR COALESCE(json_extract(OLD.credentials,'$.allowed_api_key_ids'),'') IS NOT COALESCE(json_extract(NEW.credentials,'$.allowed_api_key_ids'),'')
@@ -383,6 +384,7 @@ func (db *DB) installPostgresSchedulerOutboxTriggers(ctx context.Context) error 
 			COALESCE(OLD.credentials->'models','null'::jsonb) IS DISTINCT FROM COALESCE(NEW.credentials->'models','null'::jsonb) OR
 			COALESCE(OLD.credentials->'models_revision','null'::jsonb) IS DISTINCT FROM COALESCE(NEW.credentials->'models_revision','null'::jsonb) OR
 			COALESCE(OLD.credentials->>'model_mapping','') IS DISTINCT FROM COALESCE(NEW.credentials->>'model_mapping','') OR
+			COALESCE(OLD.credentials->>'ignore_default_tier_downgrade','false') IS DISTINCT FROM COALESCE(NEW.credentials->>'ignore_default_tier_downgrade','false') OR
 			COALESCE(OLD.credentials->'custom_headers','null'::jsonb) IS DISTINCT FROM COALESCE(NEW.credentials->'custom_headers','null'::jsonb) OR
 			COALESCE(OLD.credentials->>'upstream_request_id_header','') IS DISTINCT FROM COALESCE(NEW.credentials->>'upstream_request_id_header','') OR
 			COALESCE(OLD.credentials->'allowed_api_key_ids','null'::jsonb) IS DISTINCT FROM COALESCE(NEW.credentials->'allowed_api_key_ids','null'::jsonb) OR

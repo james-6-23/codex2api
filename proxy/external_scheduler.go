@@ -37,26 +37,46 @@ const (
 // modelRateLimitGate selects whether request filters also drop accounts whose
 // requested model is under an upstream-observed rate limit. Pinned requests
 // evaluate capability only and leave that call to the external scheduler.
-type modelRateLimitGate bool
+type modelRateLimitGate struct {
+	ignore bool
+	// Run once, after the account's routing rules and capability checks.
+	sharedAllows func(*auth.Account, string) bool
+}
 
-const (
-	enforceModelRateLimits modelRateLimitGate = true
-	ignoreModelRateLimits  modelRateLimitGate = false
+var (
+	enforceModelRateLimits = modelRateLimitGate{}
+	ignoreModelRateLimits  = modelRateLimitGate{ignore: true}
 )
 
 func (g modelRateLimitGate) blocks(account *auth.Account, model string) bool {
-	return bool(g) && model != "" && account.IsModelRateLimited(model)
+	return !g.ignore && model != "" && account.IsModelRateLimited(model)
 }
 
 func (g modelRateLimitGate) blocksAntigravity(account *auth.Account, model, wireModel string) bool {
-	return bool(g) && antigravityAccountModelRateLimited(account, model, wireModel)
+	return !g.ignore && antigravityAccountModelRateLimited(account, model, wireModel)
 }
 
-func modelRateLimitGateFor(pin *pinnedAccountDispatch) modelRateLimitGate {
+func (g modelRateLimitGate) allowsShared(account *auth.Account, routedModel string) bool {
+	return g.ignore || g.sharedAllows == nil || g.sharedAllows(account, routedModel)
+}
+
+func (h *Handler) requestModelRateLimitGate(c *gin.Context, effectiveModel string, pin *pinnedAccountDispatch) modelRateLimitGate {
 	if pin != nil {
 		return ignoreModelRateLimits
 	}
-	return enforceModelRateLimits
+	if h == nil || h.store == nil {
+		return enforceModelRateLimits
+	}
+	ctx := c.Request.Context()
+	defaultFilter := h.withRequestModelCooldownFilter(c, ctx, effectiveModel, nil)
+	return modelRateLimitGate{sharedAllows: func(account *auth.Account, routedModel string) bool {
+		// The default filter also checks Antigravity's wire and family keys.
+		// Only relays can replace the public model with an account-specific ID.
+		if routedModel == effectiveModel {
+			return defaultFilter(account)
+		}
+		return h.store.ModelCooldownAllowsContext(ctx, account, routedModel)
+	}}
 }
 
 type externalSchedulerRoute int
@@ -77,7 +97,7 @@ func classifyExternalSchedulerRoute(method, route string) externalSchedulerRoute
 	switch method {
 	case http.MethodPost:
 		switch route {
-		case "/v1/responses", "/responses", "/backend-api/codex/responses",
+		case "/v1/responses/:response_id/cancel", "/responses/:response_id/cancel", "/v1/responses", "/responses", "/backend-api/codex/responses",
 			"/v1/chat/completions", "/chat/completions",
 			"/v1/messages", "/messages":
 			return externalSchedulerRoutePinned
@@ -88,6 +108,8 @@ func classifyExternalSchedulerRoute(method, route string) externalSchedulerRoute
 		}
 	case http.MethodGet:
 		switch route {
+		case "/v1/responses/:response_id", "/responses/:response_id":
+			return externalSchedulerRoutePinned
 		case "/v1/models", "/models", "/backend-api/codex/models":
 			return externalSchedulerRouteNoInference
 		}

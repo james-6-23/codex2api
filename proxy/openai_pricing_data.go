@@ -148,10 +148,14 @@ func openAIIslandRow(value any) (officialPricingRow, error) {
 		return officialPricingRow{"model": ""}, nil
 	}
 	row := officialPricingRow{"model": model}
-	for key, index := range map[string]int{"input": 1, "cached input": 2, "output": len(cells) - 1} {
+	columns := map[string]int{"input": 1, "cached input": 2, "output": len(cells) - 1}
+	if model == "gpt-6.3-astra" && len(cells) == openAILatestPriceColumns {
+		columns["30m write"] = 3
+	}
+	for key, index := range columns {
 		switch value := cells[index].(type) {
 		case nil:
-			if key != "cached input" {
+			if key == "input" || key == "output" {
 				return nil, fmt.Errorf("OpenAI 必要价格数据缺失")
 			}
 			row[key] = "-"

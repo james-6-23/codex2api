@@ -9,8 +9,9 @@ import (
 )
 
 type firstTokenTimeoutGuard struct {
+	mu      sync.Mutex
+	start   time.Time
 	timeout time.Duration
-	cancel  context.CancelFunc
 	timer   *time.Timer
 	fired   atomic.Bool
 	once    sync.Once
@@ -21,8 +22,8 @@ func newFirstTokenTimeoutGuard(timeout time.Duration, cancel context.CancelFunc)
 		return nil
 	}
 	guard := &firstTokenTimeoutGuard{
+		start:   time.Now(),
 		timeout: timeout,
-		cancel:  cancel,
 	}
 	guard.timer = time.AfterFunc(timeout, func() {
 		guard.fired.Store(true)
@@ -36,10 +37,48 @@ func (g *firstTokenTimeoutGuard) Stop() {
 		return
 	}
 	g.once.Do(func() {
+		g.mu.Lock()
+		defer g.mu.Unlock()
 		if g.timer != nil {
 			g.timer.Stop()
+			g.timer = nil
 		}
 	})
+}
+
+type firstTokenGuardKey struct{}
+
+// Each retry has its own upstream context and cancellation function. Keep the
+// original watchdog active during preparation. Only the final outbound payload
+// can opt this attempt into the longer persistent-mode deadline.
+func withFirstTokenTimeoutGuard(ctx context.Context, guard *firstTokenTimeoutGuard) context.Context {
+	if guard == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, firstTokenGuardKey{}, guard)
+}
+
+func (g *firstTokenTimeoutGuard) extendTo(timeout time.Duration) {
+	if g == nil || timeout <= 0 {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if timeout <= g.timeout || g.timer == nil || !g.timer.Stop() {
+		return
+	}
+	// Never restart the budget at the time of a remap or an internal retry.
+	g.timeout = timeout
+	g.timer.Reset(time.Until(g.start.Add(timeout)))
+}
+
+func (g *firstTokenTimeoutGuard) duration() time.Duration {
+	if g == nil {
+		return 0
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.timeout
 }
 
 func (g *firstTokenTimeoutGuard) MarkEvent(eventType string) {

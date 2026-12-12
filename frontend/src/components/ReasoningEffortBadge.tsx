@@ -6,6 +6,7 @@ const EFFORT_STYLES: Record<string, string> = {
   high: 'bg-orange-500/[0.09] text-orange-700 ring-orange-500/20 dark:bg-orange-500/15 dark:text-orange-300',
   xhigh: 'bg-rose-500/[0.09] text-rose-700 ring-rose-500/20 dark:bg-rose-500/15 dark:text-rose-300',
   ultra: 'bg-violet-500/[0.10] text-violet-700 ring-violet-500/20 dark:bg-violet-500/18 dark:text-violet-300',
+  persistent: 'bg-cyan-500/[0.10] text-cyan-700 ring-cyan-500/20 dark:bg-cyan-500/15 dark:text-cyan-300',
 }
 const EFFORT_ALIASES: Record<string, string> = { off: 'none', min: 'minimal', med: 'medium', max: 'xhigh' }
 

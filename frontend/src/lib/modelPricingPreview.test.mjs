@@ -75,3 +75,14 @@ test('service-tier multipliers apply to both context tiers, not only the long on
     '(len < 272000 ? tier("standard", p * 10 + c * 50 + cr * 1) : tier("long_context", p * 20 + c * 75 + cr * 2)) * (param("service_tier") == "flex" ? 0.5 : 1) * (param("service_tier") == "priority" ? 2 : 1)',
   )
 })
+
+test('6.3 Astra pricing keeps the boundary in the standard tier and excludes Flex', () => {
+  for (const model of ['gpt-6.3-astra', 'gpt-6.3-astra-2026-12-11']) {
+    const preview = buildModelPricingPreview({
+      input: 8, output: 40, input_long: 16, output_long: 60, long_context_threshold_tokens: 272000,
+    }, model)
+    assert.match(preview.expression, /len <= 272000/)
+    assert.doesNotMatch(preview.expression, /flex/)
+    assert.equal(preview.flexMultiplier, null)
+  }
+})

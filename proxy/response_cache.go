@@ -751,6 +751,10 @@ func trimResponseContextTail(items []json.RawMessage, maxItems int) []json.RawMe
 
 func responseContextPairType(typ string) (callType string, isCall, isOutput bool) {
 	switch typ {
+	case "clock_call":
+		return "clock_call", true, false
+	case "clock_call_output":
+		return "clock_call", false, true
 	case "function_call", "tool_call", "local_shell_call", "shell_call",
 		"apply_patch_call", "tool_search_call", "custom_tool_call", "mcp_tool_call":
 		return typ, true, false

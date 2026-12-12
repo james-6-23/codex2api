@@ -451,16 +451,16 @@ func isSparkPlanCandidate(planType string) bool {
 // accountFilterForResponsesWebSocket 在 Codex 选号之外，放行打开了上游 WebSocket
 // 的 OpenAI Responses 中转账号。Grok、Antigravity、Claude 以及仍走 HTTP 的中转账号继续排除。
 func accountFilterForResponsesWebSocket(model string) auth.AccountFilter {
-	model = strings.TrimSpace(model)
-	codex := accountFilterForModel(model)
+	return accountFilterForResponsesWebSocketWithGate(model, model, enforceModelRateLimits)
+}
+
+func accountFilterForResponsesWebSocketWithGate(originalModel, effectiveModel string, gate modelRateLimitGate) auth.AccountFilter {
+	route := accountFilterForResponsesModelWithGate(originalModel, effectiveModel, true, gate)
 	return func(account *auth.Account) bool {
-		if account != nil && account.OpenAIResponsesUsesUpstreamWebsocket() {
-			if model == "" || account.IsModelRateLimited(model) {
-				return false
-			}
-			return relayAccountSupportsModel(account, model)
+		if account == nil || (account.IsRelayStyle() && !account.OpenAIResponsesUsesUpstreamWebsocket()) {
+			return false
 		}
-		return codex(account)
+		return route(account)
 	}
 }
 
@@ -615,7 +615,11 @@ func accountFilterForResponsesModelWithGate(originalModel string, effectiveModel
 }
 
 func accountFilterForCompactResponsesModelWithOriginal(originalModel string, effectiveModel string, allowCodexAccounts bool) auth.AccountFilter {
-	inner := accountFilterForInlineCompactionModelWithOriginal(originalModel, effectiveModel, allowCodexAccounts)
+	return accountFilterForCompactResponsesModelWithGate(originalModel, effectiveModel, allowCodexAccounts, enforceModelRateLimits)
+}
+
+func accountFilterForCompactResponsesModelWithGate(originalModel, effectiveModel string, allowCodexAccounts bool, gate modelRateLimitGate) auth.AccountFilter {
+	inner := accountFilterForInlineCompactionModelWithGate(originalModel, effectiveModel, allowCodexAccounts, gate)
 	return func(account *auth.Account) bool {
 		// The dedicated compact executor has no Grok, Kiro, or OpenCode adapter. Inline compaction
 		// on ordinary Responses has a separate provider capability boundary.
@@ -667,7 +671,7 @@ func accountFilterForResponsesModelResolver(effectiveModel string, allowCodexAcc
 				return false
 			}
 			wireModel, supported := antigravityResolvePublicModelForAccount(account, effectiveModel)
-			return supported && !gate.blocksAntigravity(account, effectiveModel, wireModel)
+			return supported && !gate.blocksAntigravity(account, effectiveModel, wireModel) && gate.allowsShared(account, effectiveModel)
 		}
 		if account.IsRelayStyle() {
 			routedModel := effectiveModel
@@ -675,12 +679,12 @@ func accountFilterForResponsesModelResolver(effectiveModel string, allowCodexAcc
 				routedModel = mappedModel
 			}
 			supported := relayAccountSupportsModel(account, routedModel)
-			return supported && !gate.blocks(account, routedModel)
+			return supported && !gate.blocks(account, routedModel) && gate.allowsShared(account, routedModel)
 		}
 		if !allowCodexAccounts {
 			return false
 		}
-		return codexFilter(account)
+		return codexFilter(account) && gate.allowsShared(account, effectiveModel)
 	}
 }
 
@@ -1715,8 +1719,8 @@ func (h *Handler) logUsage(input *database.UsageLogInput) {
 	// failure and transport-retry paths cannot accidentally omit it. A retry
 	// that switches accounts naturally resolves the replacement account here.
 	// Non-Grok and unresolved accounts deliberately remain legacy/unscoped (0).
-	input = database.SnapshotUsageLogBilling(input)
 	h.populateUsageCredentialGeneration(input)
+	input = database.SnapshotUsageLogBilling(input)
 	// scope 维度预算（issue #439）在日志落库前先吃到这笔消耗，抵掉窗口聚合缓存的滞后。
 	h.recordAPIKeyScopeUsage(input)
 	// 渠道在写入时按调度账号固化（内存索引查询），供仪表盘分渠道聚合；
@@ -1753,10 +1757,16 @@ func (h *Handler) populateUsageCredentialGeneration(input *database.UsageLogInpu
 		return
 	}
 	account := h.store.FindByID(input.AccountID)
-	if account == nil || !account.IsGrokAPI() {
+	if account == nil {
 		return
 	}
-	input.CredentialGeneration = account.GetCredentialGeneration()
+	// Internal calls without a dispatch trace fall back to the selected account.
+	if input.RequestID == "" {
+		input.CodexSubscription = !account.IsRelayStyle() && !account.IsCodexAgentIdentity()
+	}
+	if account.IsGrokAPI() {
+		input.CredentialGeneration = account.GetCredentialGeneration()
+	}
 }
 
 func populateAPIKeyMetaFromContext(c *gin.Context, input *database.UsageLogInput) {
@@ -3408,6 +3418,10 @@ func (h *Handler) RegisterRoutes(r *gin.Engine) {
 	v1.POST("/chat/completions", h.requireChatCompletionsAllowed, h.RecordModelRequest, h.ChatCompletions)
 	v1.POST("/responses", h.RecordModelRequest, h.Responses)
 	v1.GET("/responses", h.ResponsesWebSocket)
+	for _, prefix := range []string{"/v1/responses", "/responses"} {
+		r.GET(prefix+"/:response_id", h.APIKeyReadAuthMiddleware(), h.BackgroundResponse)
+		r.POST(prefix+"/:response_id/cancel", h.APIKeyReadAuthMiddleware(), h.BackgroundResponse)
+	}
 	v1.GET("/realtime", h.RealtimeWebSocket)
 	v1.POST("/responses/compact", h.RecordModelRequest, h.ResponsesCompact)
 	v1.POST("/images/generations", h.RecordModelRequest, h.ImagesGenerations)
@@ -3570,7 +3584,8 @@ func (h *Handler) authMiddlewareWithQuotaRead(allowQuotaRead bool) gin.HandlerFu
 			c.Abort()
 			return
 		}
-		readOnly := allowQuotaRead && (c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead)
+		readOnly := allowQuotaRead && (c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead ||
+			(c.Request.Method == http.MethodPost && (c.FullPath() == "/v1/responses/:response_id/cancel" || c.FullPath() == "/responses/:response_id/cancel")))
 		if apiKeyRow.IsQuotaExhausted() && !readOnly {
 			maskedKey := security.MaskAPIKey(key)
 			security.SecurityAuditLog("AUTH_FAILED_QUOTA_EXHAUSTED", fmt.Sprintf("path=%s ip=%s key=%s", c.Request.URL.Path, c.ClientIP(), maskedKey))
@@ -4186,7 +4201,7 @@ func (h *Handler) Responses(c *gin.Context) {
 		api.SendError(c, api.NewAPIError(api.ErrCodeInvalidRequest, "Failed to read request body", api.ErrorTypeInvalidRequest))
 		return
 	}
-	if rejectDuplicateJSONField(c, rawBody, "input") {
+	if rejectDuplicateJSONField(c, rawBody, "background") || rejectDuplicateJSONField(c, rawBody, "previous_response_id") || rejectDuplicateJSONField(c, rawBody, "input") {
 		return
 	}
 	if rejectExcessiveJSONArray(c, rawBody, "input", maxResponsesInputItems) {
@@ -4201,14 +4216,7 @@ func (h *Handler) Responses(c *gin.Context) {
 	if outputGuardHTTPGateArmed() && !RequireOutputGuardReadyHTTP(c) {
 		return
 	}
-	guardSnapshot := CurrentOutputGuardConfig()
-	reqGuard := outputguard.NewRequestGuard(outputguard.Config{
-		Enabled:               guardSnapshot.Enabled,
-		MaxToolArgumentBytes:  guardSnapshot.MaxToolArgumentBytes,
-		MaxToolArgumentDeltas: guardSnapshot.MaxToolArgumentDeltas,
-		MaxChannelBytes:       guardSnapshot.MaxChannelBytes,
-		MaxRequestBytes:       guardSnapshot.MaxRequestBytes,
-	})
+	reqGuard := newResponsesGuard()
 	h.capturePromptRequestIngress(c, rawBody)
 	bodyReadDone := time.Now()
 	compactionMeta := requestCompactionMetaForHTTP(c, rawBody)
@@ -4224,6 +4232,15 @@ func (h *Handler) Responses(c *gin.Context) {
 	// 非流式 body-signal 仍提升到 compact 专用链路，兼容只实现
 	// /responses/compact 的中转（issue #361：流式不能走一次性 JSON）。
 	bodySignalCompact := compactionMeta.ProtocolTriggered
+	background := wantsBackgroundResponse(rawBody)
+	if background && (rejectDuplicateJSONField(c, rawBody, "store") || rejectDuplicateJSONField(c, rawBody, "stream") || !h.allowBackgroundResponse(c, rawBody, bodySignalCompact)) {
+		return
+	}
+	relayParent, parentErr := h.responseParent(c, rawBody)
+	if parentErr != nil {
+		api.SendError(c, parentErr)
+		return
+	}
 	nativeRemoteCompactionV2 := bodySignalCompact && gjson.GetBytes(rawBody, "stream").Bool()
 	if bodySignalCompact && !nativeRemoteCompactionV2 {
 		h.ResponsesCompact(c)
@@ -4327,6 +4344,9 @@ func (h *Handler) Responses(c *gin.Context) {
 	isStream := gjson.GetBytes(rawBody, "stream").Bool()
 	pin := pinnedAccountDispatchForRequest(c)
 	continuousRetryPolicy := pin.continuousRetryPolicy(continuousRetryPolicyForCall(nil))
+	if background {
+		continuousRetryPolicy = database.ContinuousRetryPolicy{}
+	}
 	rememberContinuousRetryPolicyForRequest(c, continuousRetryPolicy)
 	sessionIdentity := resolveRequestSessionIdentity(c.Request.Header, rawBody)
 	apiKeyID := requestAPIKeyID(c)
@@ -4355,9 +4375,39 @@ func (h *Handler) Responses(c *gin.Context) {
 	if codexMultiAgentV2CompatEnabled() {
 		c.Request = c.Request.WithContext(withCodexMultiAgentV2State(c.Request.Context(), multiAgentV2State))
 	}
-	bodyPreparation := prepareResponsesBodyForOwnerDetailed(rawBody, respCacheOwner)
+	persistentOwner := ""
+	if isGPT63AstraModel(model) && relayParent == nil && !background {
+		persistentOwner = persistentHTTPPrefix + responsesWSLineageScope(c, sessionIdentity, h.db.RuntimeCacheScope())
+		if id := gjson.GetBytes(rawBody, "previous_response_id").String(); id != "" && waitNativeWSCommit(c.Request.Context(), persistentOwner, id) != nil {
+			sendResponseContextUnavailable(c, http.StatusServiceUnavailable, "context_commit_pending", responsesBodyPreparation{PreviousResponseID: id})
+			return
+		}
+	}
+	bodyPreparation := prepareResponsesBodyWithHistory(rawBody, respCacheOwner, persistentOwner)
 	codexBody, expandedInputRaw := bodyPreparation.Body, bodyPreparation.ExpandedInputRaw
 	continuationStatus, continuationReason, continuationUnavailable := responseCachePreparationFailure(bodyPreparation)
+	parent := bodyPreparation.CacheLookup.nativeProvenance
+	if parent != nil {
+		if continuationUnavailable {
+			sendResponseContextUnavailable(c, continuationStatus, continuationReason, bodyPreparation)
+			return
+		}
+		if !parent.matches(nativeWSAccountProvenance(h.store.FindByID(parent.accountID))) {
+			sendResponseContextUnavailable(c, http.StatusConflict, "incompatible_persistent_context", bodyPreparation)
+			return
+		}
+	}
+	if parent == nil && persistentOwner != "" && !isPersistentResponsesRequest(codexBody) {
+		persistentOwner = ""
+	}
+	var finishPersistentCommit func()
+	if persistentOwner != "" {
+		defer func() {
+			if finishPersistentCommit != nil {
+				finishPersistentCommit()
+			}
+		}()
+	}
 	// strip 策略：剥离网关注入及客户端携带的图片工具能力声明，作为普通文本请求继续（issue #411）。
 	codexBody = applyImageGenerationStripPolicy(c, codexBody)
 	var openAIResponsesBody []byte
@@ -4390,21 +4440,22 @@ func (h *Handler) Responses(c *gin.Context) {
 	allowCodexAccounts := modelIDInList(effectiveModel, SupportedModelIDs(c.Request.Context(), h.db))
 	// A pinned request keeps only capability checks; cooldowns and pool
 	// routing belong to the external scheduler.
-	rateLimitGate := modelRateLimitGateFor(pin)
+	rateLimitGate := h.requestModelRateLimitGate(c, effectiveModel, pin)
 	var accountFilter auth.AccountFilter
 	if nativeRemoteCompactionV2 {
 		accountFilter = accountFilterForInlineCompactionModelWithGate(logModel, effectiveModel, allowCodexAccounts, rateLimitGate)
 	} else {
 		accountFilter = accountFilterForResponsesModelWithGate(logModel, effectiveModel, allowCodexAccounts, rateLimitGate)
 	}
-	if pin == nil {
-		accountFilter = h.withRequestModelCooldownFilter(c, c.Request.Context(), effectiveModel, accountFilter)
-	}
 	if continuationUnavailable {
 		accountFilter = responsesContinuationRelayFilter(accountFilter)
 	}
+	if parent != nil {
+		accountFilter = persistentReplayAccountFilter(accountFilter, parent)
+	}
 	accountFilter = h.applyUpstreamChannelFilterWithGate(c, effectiveModel, accountFilter, rateLimitGate)
 	accountFilter = excludeClaudeAccountsFilter(accountFilter)
+	accountFilter = responseBindingFilter(accountFilter, relayParent, background)
 	if pin != nil {
 		accountFilter = daybreakAccountFilter(c, accountFilter)
 	} else {
@@ -4426,7 +4477,7 @@ func (h *Handler) Responses(c *gin.Context) {
 	defer h.ReleaseAPIKeyScopeConcurrency(c)
 	stopRetryDeadline := installContinuousRetryHTTPDeadline(c, continuousRetryPolicy, continuousRetryProtocolResponses)
 	defer stopRetryDeadline()
-	stopRetryKeepalive := installContinuousRetrySSEKeepalive(c, isStream, "text/event-stream")
+	stopRetryKeepalive := installContinuousRetrySSEKeepalive(c, isStream && !background, "text/event-stream")
 	defer stopRetryKeepalive()
 	activateContinuousRetryKeepalive(c.Request.Context())
 
@@ -4587,6 +4638,11 @@ func (h *Handler) Responses(c *gin.Context) {
 			c.JSON(http.StatusServiceUnavailable, clientErrorH(c, noAvailableAccountError(effectiveModel)))
 			return
 		}
+		if (background && !account.IsOpenAIResponsesAPI()) || (relayParent != nil && !bindingMatchesAccount(relayParent, account)) {
+			h.store.Release(account)
+			responseRequestError(c, 409, "response_unavailable", "Response account unavailable")
+			return
+		}
 		if attempt > 0 {
 			clearNewAPIUpstreamCyberPolicyDecision(c)
 		}
@@ -4597,6 +4653,11 @@ func (h *Handler) Responses(c *gin.Context) {
 		if compatibilityErr := selectedCodexResponsesCompatibilityError(c, account, rawBody); compatibilityErr != nil {
 			h.store.Release(account)
 			sendResponsesCompatibilityError(c, compatibilityErr)
+			return
+		}
+		if parent != nil && !parent.matches(nativeWSAccountProvenance(account)) {
+			h.store.Release(account)
+			sendResponseContextUnavailable(c, http.StatusConflict, "incompatible_persistent_context", bodyPreparation)
 			return
 		}
 		h.AcquireAPIKeyScopeConcurrency(c, account)
@@ -4665,6 +4726,7 @@ func (h *Handler) Responses(c *gin.Context) {
 			ttftGuard := (*firstTokenTimeoutGuard)(nil)
 			if isStream {
 				ttftGuard = newFirstTokenTimeoutGuard(firstTokenTimeoutForRequest(currentFirstTokenTimeout(), bodySignalCompact), upstreamCancel)
+				upstreamCtx = withFirstTokenTimeoutGuard(upstreamCtx, ttftGuard)
 			}
 			stopTTFTGuard := func() {
 				if ttftGuard != nil {
@@ -4676,6 +4738,10 @@ func (h *Handler) Responses(c *gin.Context) {
 			}
 			upstreamEndpoint := relayUpstreamEndpointForProtocol(account, GrokProtocolResponses, attemptEffectiveModel)
 			upstreamBody := getOpenAIResponsesBody()
+			if account.IsOpenAIResponsesAPI() {
+				serviceTier = extractServiceTier(rawBody)
+			}
+			relayTier := relayBillingTier(account, upstreamBody)
 			if account.IsAntigravityAPI() {
 				// Antigravity has no upstream previous_response_id store. Use the
 				// owner-scoped, locally expanded body so a later function_call_output
@@ -4697,8 +4763,22 @@ func (h *Handler) Responses(c *gin.Context) {
 			}
 			if accountMappingApplied {
 				upstreamBody = mappedBody
+				if account.IsOpenAIResponsesAPI() {
+					upstreamBody = mappedOpenAIEffort(upstreamBody, rawBody, mappedModel, GrokProtocolResponses)
+				}
 				attemptEffectiveModel = mappedModel
 				attemptLogEffectiveModel = usageEffectiveModelForMapping(logModel, attemptEffectiveModel, true)
+			}
+			if background {
+				stopTTFTGuard()
+				defer h.store.Release(account)
+				h.submitBackgroundResponse(c, account, upstreamBody, proxyURL, logModel, effectiveModel, reqGuard)
+				return
+			}
+			var persistentRelay *database.ResponseBinding
+			if h.db != nil && apiKeyID > 0 && account.IsOpenAIResponsesAPI() && gjson.GetBytes(upstreamBody, "store").Type != gjson.False && (isPersistentResponsesRequest(upstreamBody) || relayParent != nil) {
+				b := newResponseBinding(c, account, upstreamBody, logModel, effectiveModel)
+				persistentRelay = &b
 			}
 			resp, reqErr := executeHTTPWithContinuousRetryKeepalive(upstreamCtx, func() (*http.Response, error) {
 				if account.IsAntigravityAPI() {
@@ -4723,7 +4803,7 @@ func (h *Handler) Responses(c *gin.Context) {
 				timedOut := ttftTimedOut()
 				stopTTFTGuard()
 				if timedOut {
-					reqErr = firstTokenTimeoutError(currentFirstTokenTimeout())
+					reqErr = firstTokenTimeoutError(ttftGuard.duration())
 				}
 				kind := classifyTransportFailure(reqErr)
 				if wsHTTPFallback.ForceHTTP() {
@@ -5125,6 +5205,11 @@ func (h *Handler) Responses(c *gin.Context) {
 					}
 					parsed := gjson.ParseBytes(data)
 					eventType := normalizedUpstreamSSEEventType(sseEvent, data)
+					if persistentRelay != nil && (eventType == "response.completed" || eventType == "response.incomplete") {
+						if err := h.bindPersistentRelay(persistentRelay, parsed.Get("response")); err != nil {
+							log.Print("无法保存持续模式响应绑定")
+						}
+					}
 					ApplyCodexUsageEventFrame(h.store, account, eventType, parsed, time.Now())
 					ttftGuard.MarkProgress(eventType)
 					isFirstToken := isLooseFirstTokenResult(parsed)
@@ -5269,6 +5354,21 @@ func (h *Handler) Responses(c *gin.Context) {
 							terminalFailurePayload = nil
 						})
 					} else {
+						if persistentRelay != nil {
+							if err := h.bindPersistentRelay(persistentRelay, gjson.ParseBytes(respBody)); err != nil {
+								log.Print("无法保存持续模式响应绑定")
+							}
+						}
+						if account.IsOpenAIResponsesAPI() && backgroundPending(gjson.GetBytes(respBody, "status").String()) {
+							// A non-background upstream accepted work unexpectedly. A retry could duplicate it.
+							stopTTFTGuard()
+							resp.Body.Close()
+							h.store.Release(account)
+							if claimContinuousRetryTerminal(c, continuousRetryProtocolResponses) {
+								responseRequestError(c, 502, "unexpected_background_response", "Upstream accepted asynchronous work for a synchronous request")
+							}
+							return
+						}
 						nonStreamResponseBody = append([]byte(nil), respBody...)
 						usage = extractUsageFromResult(gjson.GetBytes(respBody, "usage"))
 						actualServiceTier = gjson.GetBytes(respBody, "service_tier").String()
@@ -5300,7 +5400,7 @@ func (h *Handler) Responses(c *gin.Context) {
 				abortedForHTTPError = true
 			}
 			if ttftGuard.TimedOut() && !ttftRecorded && !gotTerminal {
-				outcome = firstTokenTimeoutOutcome(currentFirstTokenTimeout())
+				outcome = firstTokenTimeoutOutcome(ttftGuard.duration())
 			}
 			outcome = annotateStreamBreakDiagnostics(outcome, streamDiag)
 			ttftGuard.Stop()
@@ -5465,7 +5565,7 @@ func (h *Handler) Responses(c *gin.Context) {
 				}
 			}
 
-			usageTiers := resolveUsageServiceTiers(actualServiceTier, serviceTier)
+			usageTiers := resolveRelayUsageTiers(actualServiceTier, serviceTier, relayTier)
 			c.Set("x-service-tier", usageTiers.ServiceTier)
 			logInput := &database.UsageLogInput{
 				AccountID:              account.ID(),
@@ -5539,9 +5639,14 @@ func (h *Handler) Responses(c *gin.Context) {
 		upstreamCtx = WithPayloadRuleIdentity(upstreamCtx, attemptIdentity)
 		lastUpstreamCancel = upstreamCancel
 		ttftGuard := newFirstTokenTimeoutGuard(firstTokenTimeoutForRequest(currentFirstTokenTimeout(), bodySignalCompact), upstreamCancel)
+		upstreamCtx = withFirstTokenTimeoutGuard(upstreamCtx, ttftGuard)
 		// WebSocket 上游下剥离自动注入的图片工具，防止模型自主生图产生大体积
 		// 数据卡死 WS 流（issue #220）。显式生图请求已在上面强制走 HTTP。
 		upstreamBody := codexBody
+		var persistentProvenance *nativeWSReplayProvenance
+		if persistentOwner != "" {
+			persistentProvenance = nativeWSAccountProvenance(account)
+		}
 		if useWebsocket {
 			upstreamBody = stripResponsesImageGenerationTool(codexBody)
 		}
@@ -5566,7 +5671,7 @@ func (h *Handler) Responses(c *gin.Context) {
 			timedOut := ttftGuard.TimedOut()
 			ttftGuard.Stop()
 			if timedOut {
-				reqErr = firstTokenTimeoutError(currentFirstTokenTimeout())
+				reqErr = firstTokenTimeoutError(ttftGuard.duration())
 			}
 			kind := classifyTransportFailure(reqErr)
 			if wsHTTPFallback.ForceHTTP() && !useWebsocket {
@@ -5654,7 +5759,7 @@ func (h *Handler) Responses(c *gin.Context) {
 			}
 			accountReleasedForOverflow := false
 
-			if !invalidEncryptedContentRetried && isInvalidEncryptedContentError(resp.StatusCode, errBody) {
+			if persistentOwner == "" && !invalidEncryptedContentRetried && isInvalidEncryptedContentError(resp.StatusCode, errBody) {
 				strippedRawBody, rawChanged := stripInvalidEncryptedContentFromResponsesBody(rawBody)
 				strippedCodexBody, codexChanged := stripInvalidEncryptedContentFromResponsesBody(codexBody)
 				if rawChanged || codexChanged {
@@ -5790,6 +5895,25 @@ func (h *Handler) Responses(c *gin.Context) {
 		outputCollector := newResponseOutputCollector()
 		var completedResponseData []byte
 		var completedResponseOutputItems []json.RawMessage
+		recordCompletedHistory := func(data []byte) {
+			completedResponseData = append(completedResponseData[:0], data...)
+			completedResponseOutputItems = append(completedResponseOutputItems[:0], outputCollector.Items()...)
+			// An SSE client may continue as soon as it sees the terminal event.
+			// Hold that lookup until publication or a failed downstream commit.
+			if persistentOwner != "" && finishPersistentCommit == nil && !outputCollector.overflow && responseCacheWriteAllowed(respCacheOwner) {
+				finishPersistentCommit = beginNativeWSCommit(persistentOwner, gjson.GetBytes(data, "response.id").String())
+			}
+		}
+		cacheCommittedHistory := func() {
+			cacheCodexHTTPHistory(respCacheOwner, nativeWSCompletedContext{
+				owner: persistentOwner, input: expandedInputRaw, completed: completedResponseData,
+				outputs: completedResponseOutputItems, provenance: persistentProvenance,
+			}, outputCollector.overflow)
+			if finishPersistentCommit != nil {
+				finishPersistentCommit()
+				finishPersistentCommit = nil
+			}
+		}
 		var compactionProvenancePayloads [][]byte
 		promptPolicyIncidentID := ""
 		upstreamCyberPolicyLogged := false
@@ -5921,8 +6045,7 @@ func (h *Handler) Responses(c *gin.Context) {
 						// Cache only after the private replay reaches the downstream.
 						// Otherwise a local filter/write failure would publish an ID that
 						// the client never received. Truncated terminals remain uncached.
-						completedResponseData = append(completedResponseData[:0], data...)
-						completedResponseOutputItems = append(completedResponseOutputItems[:0], outputCollector.Items()...)
+						recordCompletedHistory(data)
 					}
 					gotTerminal = true
 					preContentErrorCandidate = nil
@@ -6176,8 +6299,7 @@ func (h *Handler) Responses(c *gin.Context) {
 						actualServiceTier = tier
 					}
 					if eventType == "response.completed" {
-						completedResponseData = append(completedResponseData[:0], data...)
-						completedResponseOutputItems = append(completedResponseOutputItems[:0], outputCollector.Items()...)
+						recordCompletedHistory(data)
 					}
 					gotTerminal = true
 					lastResponseData = data
@@ -6214,7 +6336,7 @@ func (h *Handler) Responses(c *gin.Context) {
 			abortedForHTTPError = true
 		}
 		if ttftGuard.TimedOut() && !ttftRecorded && !gotTerminal {
-			outcome = firstTokenTimeoutOutcome(currentFirstTokenTimeout())
+			outcome = firstTokenTimeoutOutcome(ttftGuard.duration())
 		}
 		outcome = annotateStreamBreakDiagnostics(outcome, streamDiag)
 		ttftGuard.Stop()
@@ -6308,7 +6430,7 @@ func (h *Handler) Responses(c *gin.Context) {
 					h.recordCompactionProvenanceFromPayload(context.Background(), account, payload)
 				}
 				if isStream && len(completedResponseData) > 0 {
-					cacheCompletedResponseWithOutputItems(respCacheOwner, []byte(expandedInputRaw), completedResponseData, completedResponseOutputItems)
+					cacheCommittedHistory()
 				}
 			}
 		}
@@ -6403,7 +6525,7 @@ func (h *Handler) Responses(c *gin.Context) {
 						h.recordCompactionProvenanceFromPayload(context.Background(), account, payload)
 					}
 					if len(completedResponseData) > 0 {
-						cacheCompletedResponseWithOutputItems(respCacheOwner, []byte(expandedInputRaw), completedResponseData, completedResponseOutputItems)
+						cacheCommittedHistory()
 					}
 				}
 			} else {
@@ -6494,7 +6616,7 @@ func (h *Handler) ResponsesCompact(c *gin.Context) {
 		api.SendError(c, api.NewAPIError(api.ErrCodeInvalidRequest, "Failed to read request body", api.ErrorTypeInvalidRequest))
 		return
 	}
-	if rejectDuplicateJSONField(c, rawBody, "input") {
+	if rejectDuplicateJSONField(c, rawBody, "background") || rejectDuplicateJSONField(c, rawBody, "previous_response_id") || !h.allowBackgroundResponse(c, rawBody, true) || rejectDuplicateJSONField(c, rawBody, "input") {
 		return
 	}
 	if rejectExcessiveJSONArray(c, rawBody, "input", maxResponsesInputItems) {
@@ -6612,12 +6734,18 @@ func (h *Handler) ResponsesCompact(c *gin.Context) {
 	}
 	// compact 同时允许官方 Codex OAuth 账号与中转（OpenAI Responses API）账号：
 	// 中转账号会命中上游自身的 /responses/compact，使仅接入中转的用户也能压缩（issue #174）。
-	accountFilter := accountFilterForCompactResponsesModelWithOriginal(routingModel, effectiveModel, modelIDInList(effectiveModel, SupportedModelIDs(c.Request.Context(), h.db)))
-	accountFilter = h.withRequestModelCooldownFilter(c, c.Request.Context(), effectiveModel, accountFilter)
+	allowCodexAccounts := modelIDInList(effectiveModel, SupportedModelIDs(c.Request.Context(), h.db))
+	accountFilter := accountFilterForCompactResponsesModelWithGate(routingModel, effectiveModel, allowCodexAccounts, h.requestModelRateLimitGate(c, effectiveModel, nil))
 	accountFilter = excludeClaudeAccountsFilter(accountFilter)
 	if continuationUnavailable {
 		accountFilter = responsesContinuationRelayFilter(accountFilter)
 	}
+	relayParent, parentErr := h.responseParent(c, rawBody)
+	if parentErr != nil {
+		api.SendError(c, parentErr)
+		return
+	}
+	accountFilter = responseBindingFilter(accountFilter, relayParent, false)
 	accountFilter = applyAffinityGroupRouting(c, sessionIdentity, accountFilter)
 	accountFilter = h.applyScopeBudgetFilter(c, accountFilter)
 	// resolveCompactionAffinity 只在已知来源相互冲突时报错；缓存故障按未知
@@ -6754,8 +6882,9 @@ func (h *Handler) ResponsesCompact(c *gin.Context) {
 			upstreamEndpoint := auth.OpenAIResponsesEndpoint(baseURL, "/v1/responses/compact")
 			upstreamCtx, identityMode := withOpenAIResponsesIdentitySnapshot(c.Request.Context(), account)
 			upstreamBody := preserveOpenAIResponsesAPIMetadata(identityMode, rawBody, openAIResponsesBody)
+			relayTier := relayBillingTier(account, upstreamBody)
 			if mappedBody, mappedModel, ok := h.applyAccountCompactModelMappingToBody(upstreamBody, account, routingModel, effectiveModel); ok {
-				upstreamBody = mappedBody
+				upstreamBody = mappedOpenAIEffort(mappedBody, rawBody, mappedModel, GrokProtocolResponses)
 				attemptEffectiveModel = mappedModel
 				attemptLogEffectiveModel = usageEffectiveModelForMapping(logModel, attemptEffectiveModel, true)
 			}
@@ -6947,7 +7076,7 @@ func (h *Handler) ResponsesCompact(c *gin.Context) {
 			cachedTokens := int(gjson.GetBytes(respBody, "usage.input_tokens_details.cached_tokens").Int())
 
 			actualServiceTier := gjson.GetBytes(respBody, "service_tier").String()
-			usageTiers := resolveUsageServiceTiers(actualServiceTier, serviceTier)
+			usageTiers := resolveRelayUsageTiers(actualServiceTier, serviceTier, relayTier)
 
 			c.Set("x-account-email", baseURL)
 			c.Set("x-account-proxy", proxyURL)
@@ -7525,11 +7654,8 @@ func (h *Handler) ChatCompletions(c *gin.Context) {
 	// 翻译后的请求体本身就是 Responses 形态，中转账号直接以 HTTP 转发（issue #181）。
 	// A pinned request keeps only capability checks; cooldowns and pool
 	// routing belong to the external scheduler.
-	rateLimitGate := modelRateLimitGateFor(pin)
+	rateLimitGate := h.requestModelRateLimitGate(c, effectiveModel, pin)
 	accountFilter := accountFilterForResponsesModelWithGate(logModel, effectiveModel, modelIDInList(effectiveModel, SupportedModelIDs(c.Request.Context(), h.db)), rateLimitGate)
-	if pin == nil {
-		accountFilter = h.withRequestModelCooldownFilter(c, c.Request.Context(), effectiveModel, accountFilter)
-	}
 	accountFilter = h.applyUpstreamChannelFilterWithGate(c, effectiveModel, accountFilter, rateLimitGate)
 	accountFilter = excludeClaudeAccountsFilter(accountFilter)
 	if pin != nil {
@@ -7698,6 +7824,7 @@ func (h *Handler) ChatCompletions(c *gin.Context) {
 
 		// 身份按 attempt 附加实际选中账号维度：account_* 门随重试换号重新匹配（issue #410）。
 		attemptIdentity := ruleIdentity.WithSelectedAccount(account, h.store)
+		var relayTier string
 		// service_tier 记账按 payload 规则改写后的值归因（覆写 service_tier 的规则才生效）。
 		// 仅 Codex 路径（ExecuteRequest）套用规则；relay 账号不套用，保持原值。
 		// 按尝试重算：不同尝试的生效模型/账号可能不同，规则按模型或账号门匹配则结果随之变化。
@@ -7724,6 +7851,7 @@ func (h *Handler) ChatCompletions(c *gin.Context) {
 		var ttftGuard *firstTokenTimeoutGuard
 		if !bufferAntigravity {
 			ttftGuard = newFirstTokenTimeoutGuard(currentFirstTokenTimeout(), upstreamCancel)
+			upstreamCtx = withFirstTokenTimeoutGuard(upstreamCtx, ttftGuard)
 		}
 		var resp *http.Response
 		var reqErr error
@@ -7744,10 +7872,17 @@ func (h *Handler) ChatCompletions(c *gin.Context) {
 			upstreamBody := codexBody
 			if mappedBody, mappedModel, ok := h.applyAccountModelMappingToBodyForModels(upstreamBody, account, logModel, effectiveModel); ok {
 				upstreamBody = mappedBody
+				if account.IsOpenAIResponsesAPI() {
+					upstreamBody = mappedOpenAIEffort(upstreamBody, rawBody, mappedModel, GrokProtocolChatCompletions)
+				}
 				attemptEffectiveModel = mappedModel
 				attemptLogEffectiveModel = usageEffectiveModelForMapping(logModel, attemptEffectiveModel, true)
 			}
 			upstreamBody = withRelayPromptCacheKey(upstreamBody, account, sessionIdentity.explicitUpstreamID, upstreamSessionID)
+			if account.IsOpenAIResponsesAPI() {
+				serviceTier = extractServiceTier(rawBody)
+				relayTier = relayBillingTier(account, upstreamBody)
+			}
 			resp, reqErr = executeHTTPWithContinuousRetryKeepalive(upstreamCtx, func() (*http.Response, error) {
 				return ExecuteRelayStyleProtocolRequest(upstreamCtx, account, GrokProtocolChatCompletions, rawBody, upstreamBody, proxyURL, downstreamHeaders)
 			})
@@ -7775,7 +7910,7 @@ func (h *Handler) ChatCompletions(c *gin.Context) {
 			timedOut := ttftGuard.TimedOut()
 			ttftGuard.Stop()
 			if timedOut {
-				reqErr = firstTokenTimeoutError(currentFirstTokenTimeout())
+				reqErr = firstTokenTimeoutError(ttftGuard.duration())
 			}
 			kind := classifyTransportFailure(reqErr)
 			if wsHTTPFallback.ForceHTTP() && !useWebsocket {
@@ -8375,7 +8510,7 @@ func (h *Handler) ChatCompletions(c *gin.Context) {
 			abortedForHTTPError = true
 		}
 		if ttftGuard.TimedOut() && !ttftRecorded && !gotTerminal {
-			outcome = firstTokenTimeoutOutcome(currentFirstTokenTimeout())
+			outcome = firstTokenTimeoutOutcome(ttftGuard.duration())
 		}
 		ttftGuard.Stop()
 		if outcome.verifyAccountAuth {
@@ -8535,7 +8670,7 @@ func (h *Handler) ChatCompletions(c *gin.Context) {
 			}
 		}
 
-		usageTiers := resolveUsageServiceTiers(actualServiceTier, serviceTier)
+		usageTiers := resolveRelayUsageTiers(actualServiceTier, serviceTier, relayTier)
 		c.Set("x-service-tier", usageTiers.ServiceTier)
 
 		logInput := &database.UsageLogInput{
@@ -9871,7 +10006,8 @@ func (h *Handler) ListModels(c *gin.Context) {
 		api.SendList(c, "list", h.scopedModelChoices(c, ctx, row))
 		return
 	}
-	modelIDs := h.supportedModelIDs(ctx)
+	catalog, _ := ListModelCatalog(ctx, h.db)
+	modelIDs := h.supportedModelIDsWithAccounts(catalog.Models)
 	models := make([]api.Model, 0, len(modelIDs))
 	for _, id := range modelIDs {
 		models = append(models, api.Model{

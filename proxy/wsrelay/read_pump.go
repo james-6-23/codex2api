@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/codex2api/proxy/internal/wssteer"
 	"github.com/gorilla/websocket"
 	"github.com/tidwall/gjson"
 )
@@ -75,6 +76,7 @@ type wsReadState struct {
 	leaseTerminalQueued     bool
 	interruptResponseID     string
 	interruptTerminalQueued bool
+	steer                   wssteer.Lease
 	pumpStarted             bool
 	readerErr               error
 	readerStopped           bool
@@ -343,13 +345,17 @@ func (wc *WsConnection) enqueueBusinessFrameForCapturedLease(messageType int, pa
 		return errReadPumpQueueOverflow
 	}
 
+	interruptAck := gjson.GetBytes(payload, "type").String()
+	steerStep, err := state.steer.Advance(interruptAck, payload)
+	if err != nil {
+		return err
+	}
 	state.appendQueueItemLocked(readPumpItem{
 		messageType: messageType,
 		payload:     payload,
 		leaseID:     leaseID,
 		captured:    captured,
 	})
-	interruptAck := gjson.GetBytes(payload, "type").String()
 	if interruptAck == "response.interrupt.accepted" || interruptAck == "response.interrupt.failed" {
 		if state.interruptResponseID == "" || state.interruptResponseID != gjson.GetBytes(payload, "response_id").String() {
 			return fmt.Errorf("unexpected response interruption acknowledgement")
@@ -358,7 +364,7 @@ func (wc *WsConnection) enqueueBusinessFrameForCapturedLease(messageType int, pa
 	}
 	if isInterruptCompletion(payload) && state.interruptResponseID != "" {
 		state.interruptTerminalQueued = true
-	} else if isReadLeaseTerminal(payload) || state.interruptTerminalQueued && state.interruptResponseID == "" {
+	} else if steerStep == wssteer.End || (steerStep != wssteer.Hold && isReadLeaseTerminal(payload)) || state.interruptTerminalQueued && state.interruptResponseID == "" {
 		state.interruptTerminalQueued = false
 		if captured.write != nil && !captured.write.resolved {
 			state.leaseTerminalQueued = true
@@ -783,11 +789,21 @@ func (wc *WsConnection) waitForEarlyReadFailure(ctx context.Context, grace time.
 // frame silence is only a liveness checkpoint: a recently active connection or
 // one that answers a correlated Ping remains readable for long-running turns.
 func (wc *WsConnection) ReadMessage() (int, []byte, error) {
+	return wc.readTurnMessage(false)
+}
+
+func (wc *WsConnection) readTurnMessage(silenceExempt bool) (int, []byte, error) {
+	// Persistent turns may intentionally produce no business frames for a
+	// long time. Transport failure, ping/pong checks and cancellation stay live.
+	var maxSilence time.Duration
+	if !silenceExempt {
+		maxSilence = activeReadMaxTurnSilence()
+	}
 	return wc.readMessageWithLiveness(
 		ReadLivenessCheckInterval,
 		ActiveReadRecentInboundWindow,
 		ActiveReadProbeTimeout,
-		activeReadMaxTurnSilence(),
+		maxSilence,
 	)
 }
 

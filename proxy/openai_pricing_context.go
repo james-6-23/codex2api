@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"regexp"
 	"strings"
 
@@ -16,9 +15,13 @@ import (
 )
 
 var (
-	openAILongBinding = regexp.MustCompile(`longContextRows:([A-Za-z_$][\w$]*)`)
-	openAIJSKey       = regexp.MustCompile(`([{,])([A-Za-z_$][\w$]*):`)
-	openAIJSFraction  = regexp.MustCompile(`:\.(\d+)`)
+	openAIComponentPath = regexp.MustCompile(`^/_astro/pricing\.[\w-]+\.js(?:\?dpl=[\w-]+)?$`)
+	openAIDataImport    = regexp.MustCompile(`\bimport\s*\{([^{};]+)\}\s*from\s*["'](\./pricing-data\.[\w-]+\.js(?:\?dpl=[\w-]+)?)["']`)
+	openAIDataExport    = regexp.MustCompile(`\bexport\s*\{([^{};]+)\}`)
+	openAIJSIdentifier  = regexp.MustCompile(`^[A-Za-z_$][\w$]*$`)
+	openAILongBinding   = regexp.MustCompile(`longContextRows:\s*([A-Za-z_$][\w$]*)`)
+	openAIJSKey         = regexp.MustCompile(`([{,])([A-Za-z_$][\w$]*):`)
+	openAIJSFraction    = regexp.MustCompile(`:\.(\d+)`)
 )
 
 type openAIPriceData map[string]database.ModelPricingOverride
@@ -33,7 +36,7 @@ func (prices openAIPriceData) supplementContext(ctx context.Context, client *htt
 	if err != nil {
 		return err
 	}
-	rates, err := parseOpenAIContextData(string(script))
+	rates, err := parseOpenAIContextData(ctx, client, string(script))
 	if err != nil {
 		return err
 	}
@@ -64,8 +67,7 @@ func openAIPricingAsset(body []byte) string {
 	walkPricingHTML(doc, func(node *html.Node) bool {
 		if pricingNodeAttribute(node, "component-export") == "TextTokenPricingTables" {
 			candidate := pricingNodeAttribute(node, "component-url")
-			parsed, err := url.Parse(candidate)
-			if err == nil && parsed.Host == "" && parsed.Scheme == "" && strings.HasPrefix(parsed.Path, "/_astro/pricing.") && strings.HasSuffix(parsed.Path, ".js") {
+			if openAIComponentPath.MatchString(candidate) {
 				asset = "https://developers.openai.com" + candidate
 			}
 		}
@@ -82,7 +84,10 @@ func fetchOpenAIPricingAsset(ctx context.Context, client *http.Client, asset str
 		return nil, err
 	}
 	req.Header.Set("User-Agent", subscriptionsBrowserUserAgent)
-	resp, err := client.Do(req)
+	// 组件和数据模块都只能来自固定的官方目录，不能经重定向改为其他地址。
+	assetClient := *client
+	assetClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := assetClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -100,17 +105,55 @@ func fetchOpenAIPricingAsset(ctx context.Context, client *http.Client, asset str
 	return body, nil
 }
 
+// openAIJSBinding 读取命名导入或导出列表的原始标识符，例如从 "a as b" 的 b 找到 a。
+func openAIJSBinding(bindings, name string) string {
+	for _, item := range strings.Split(bindings, ",") {
+		parts := strings.Fields(item)
+		if len(parts) == 1 && parts[0] == name {
+			return name
+		}
+		if len(parts) == 3 && parts[1] == "as" && parts[2] == name && openAIJSIdentifier.MatchString(parts[0]) {
+			return parts[0]
+		}
+	}
+	return ""
+}
+
 // parseOpenAIContextData 通过组件的 longContextRows 默认绑定定位数据，仅解码 JSON 子集，绝不执行 JS。
-func parseOpenAIContextData(script string) (map[string]map[string]database.ModelPricingOverride, error) {
+func parseOpenAIContextData(ctx context.Context, client *http.Client, script string) (map[string]map[string]database.ModelPricingOverride, error) {
 	binding := openAILongBinding.FindStringSubmatch(script)
 	if len(binding) != 2 {
 		return nil, fmt.Errorf("OpenAI 长上下文组件结构已变化")
 	}
-	reference := regexp.MustCompile(`\b` + regexp.QuoteMeta(binding[1]) + `\?\?([A-Za-z_$][\w$]*)\[[^]]+\]\?\?\{\}`).FindStringSubmatch(script)
+	reference := regexp.MustCompile(`(?:^|[^\w$])` + regexp.QuoteMeta(binding[1]) + `\s*\?\?\s*([A-Za-z_$][\w$]*)\[[^]]+\]\s*\?\?\s*\{\}`).FindStringSubmatch(script)
 	if len(reference) != 2 {
 		return nil, fmt.Errorf("OpenAI 长上下文数据绑定缺失")
 	}
-	declaration := regexp.MustCompile(`\b` + regexp.QuoteMeta(reference[1]) + `=(\{)`).FindStringSubmatchIndex(script)
+	// 新版组件将数据拆到同目录的一个 pricing-data.*.js 中。只跟随选中符号
+	// 的静态导入，并根据导出表反查变量名，避免误读同一文件内其他数据。
+	name := reference[1]
+	for _, imp := range openAIDataImport.FindAllStringSubmatch(script, -1) {
+		exported := openAIJSBinding(imp[1], name)
+		if exported == "" {
+			continue
+		}
+		module, err := fetchOpenAIPricingAsset(ctx, client, "https://developers.openai.com/_astro/"+strings.TrimPrefix(imp[2], "./"))
+		if err != nil {
+			return nil, err
+		}
+		script = string(module)
+		name = ""
+		for _, exp := range openAIDataExport.FindAllStringSubmatch(script, -1) {
+			if name = openAIJSBinding(exp[1], exported); name != "" {
+				break
+			}
+		}
+		if name == "" {
+			return nil, fmt.Errorf("OpenAI 长上下文数据导出缺失")
+		}
+		break
+	}
+	declaration := regexp.MustCompile(`(?:^|[^\w$])` + regexp.QuoteMeta(name) + `\s*=\s*(\{)`).FindStringSubmatchIndex(script)
 	if len(declaration) != 4 {
 		return nil, fmt.Errorf("OpenAI 长上下文数据缺失")
 	}

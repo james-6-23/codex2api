@@ -39,15 +39,15 @@ func TestExhaustedResetWindowDecision(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			u := &proxy.WhamUsage{}
 			u.RateLimit.PrimaryWindow = &proxy.WhamUsageWindow{UsedPercent: tt.pct, LimitWindowSeconds: tt.seconds, ResetAt: tt.reset, ResetAfterSeconds: tt.after}
-			if got := resetUsageExhausted(u, now, now); got != tt.want {
+			if got := (autoResetCreditsConfig{OnExhaustionEnabled: true}).resetUsageExhausted(u, now, now); got != tt.want {
 				t.Fatalf("got %v want %v", got, tt.want)
 			}
 			u.RateLimit.SecondaryWindow = u.RateLimit.PrimaryWindow
 			u.RateLimit.PrimaryWindow = nil
-			if got := resetUsageExhausted(u, now, now); got != tt.want {
+			if got := (autoResetCreditsConfig{OnExhaustionEnabled: true}).resetUsageExhausted(u, now, now); got != tt.want {
 				t.Fatalf("secondary got %v want %v", got, tt.want)
 			}
-			if resetUsageExhausted(u, now.Add(-time.Minute), now) {
+			if (autoResetCreditsConfig{OnExhaustionEnabled: true}).resetUsageExhausted(u, now.Add(-time.Minute), now) {
 				t.Fatal("stale snapshot consumed")
 			}
 		})
@@ -60,12 +60,32 @@ func TestExhaustedResetOnlyLongWindowTriggers(t *testing.T) {
 	u := &proxy.WhamUsage{}
 	u.RateLimit.PrimaryWindow = &proxy.WhamUsageWindow{UsedPercent: 100, LimitWindowSeconds: 18000, ResetAt: reset}
 	u.RateLimit.SecondaryWindow = &proxy.WhamUsageWindow{UsedPercent: 80, LimitWindowSeconds: 604800, ResetAt: reset}
-	if resetUsageExhausted(u, now, now) {
+	if (autoResetCreditsConfig{OnExhaustionEnabled: true}).resetUsageExhausted(u, now, now) {
 		t.Fatal("full 5h window with 7d below 100% must not consume a credit")
 	}
 	u.RateLimit.SecondaryWindow.UsedPercent = 100
-	if !resetUsageExhausted(u, now, now) {
+	if !(autoResetCreditsConfig{OnExhaustionEnabled: true}).resetUsageExhausted(u, now, now) {
 		t.Fatal("full 7d window must consume a credit")
+	}
+}
+
+func TestExhaustedResetWindowSelection(t *testing.T) {
+	now := time.Now()
+	for _, tc := range []struct {
+		short, long bool
+		seconds     int64
+		want        bool
+	}{
+		{true, false, 18000, true}, {false, true, 18000, false}, {true, false, 604800, false},
+		{true, true, 604800, true}, {false, false, 18000, false}, {true, false, 2592000, false},
+		{true, true, 86400, false}, {true, true, 0, false},
+	} {
+		cfg := autoResetCreditsConfig{On5hExhaustionEnabled: tc.short, OnExhaustionEnabled: tc.long}
+		u := &proxy.WhamUsage{}
+		u.RateLimit.SecondaryWindow = &proxy.WhamUsageWindow{UsedPercent: 100, LimitWindowSeconds: tc.seconds, ResetAt: now.Add(time.Hour).Unix()}
+		if got := cfg.resetUsageExhausted(u, now, now); got != tc.want {
+			t.Errorf("settings=%+v seconds=%d: got %v", cfg, tc.seconds, got)
+		}
 	}
 }
 
@@ -220,55 +240,59 @@ func TestExhaustedResetSettingsHTTP(t *testing.T) {
 		router.ServeHTTP(rec, req)
 		return rec
 	}
-	check := func(want bool) {
+	check := func(want, short bool) {
 		t.Helper()
 		rec := request(http.MethodGet, "", false)
 		var response settingsResponse
 		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &response) != nil {
 			t.Fatalf("GET %d %s", rec.Code, rec.Body.String())
 		}
-		if response.AutoResetCreditsOnExhaustionEnabled != want || response.AutoResetCreditsEnabled {
+		if response.AutoResetCredits5hExhaustionEnabled != short || response.AutoResetCreditsOnExhaustionEnabled != want || response.AutoResetCreditsEnabled {
 			t.Fatalf("GET exhaustion=%v expiry=%v", response.AutoResetCreditsOnExhaustionEnabled, response.AutoResetCreditsEnabled)
 		}
 		saved, err := db.GetSystemSettings(context.Background())
 		if err != nil {
 			t.Fatal(err)
 		}
-		if saved.AutoResetCreditsOnExhaustionEnabled != want || proxy.CurrentRuntimeSettings().AutoResetCreditsOnExhaustionEnabled != want {
+		if saved.AutoResetCredits5hExhaustionEnabled != short || proxy.CurrentRuntimeSettings().AutoResetCredits5hExhaustionEnabled != short || saved.AutoResetCreditsOnExhaustionEnabled != want || proxy.CurrentRuntimeSettings().AutoResetCreditsOnExhaustionEnabled != want {
 			t.Fatal("database/runtime mismatch")
 		}
 	}
-	check(false)
+	check(false, false)
 	rec := request(http.MethodPut, `{"auto_reset_credits_on_exhaustion_enabled":true}`, true)
 	if rec.Code != 500 {
 		t.Fatalf("failed save status %d", rec.Code)
 	}
-	check(false)
+	check(false, false)
 	rec = request(http.MethodPut, `{"auto_reset_credits_on_exhaustion_enabled":true}`, false)
 	if rec.Code != 200 {
 		t.Fatalf("PUT %d %s", rec.Code, rec.Body.String())
 	}
-	check(true)
+	check(true, false)
 	select {
 	case <-h.autoResetCreditsWake:
 	default:
 		t.Fatal("enable did not wake scanner")
 	}
+	if rec = request(http.MethodPut, `{"auto_reset_credits_on_5h_exhaustion_enabled":true}`, false); rec.Code != 200 {
+		t.Fatalf("5h PUT %d %s", rec.Code, rec.Body.String())
+	}
+	check(true, true)
 	// Simulate another instance having an older in-memory value.
 	proxy.ApplyRuntimeSettings(proxy.DefaultRuntimeSettings())
 	rec = request(http.MethodPut, `{"site_name":"Exhaustion test"}`, false)
 	if rec.Code != 200 {
 		t.Fatalf("partial PUT %d %s", rec.Code, rec.Body.String())
 	}
-	check(true)
+	check(true, true)
 	saved, _ := db.GetSystemSettings(context.Background())
 	proxy.ApplyRuntimeSettingsFromSystem(saved)
-	check(true)
+	check(true, true)
 	rec = request(http.MethodPut, `{"auto_reset_credits_on_exhaustion_enabled":false}`, false)
 	if rec.Code != 200 {
 		t.Fatalf("disable PUT %d %s", rec.Code, rec.Body.String())
 	}
-	check(false)
+	check(false, true)
 }
 
 func TestExhaustedResetLiveUsageHTTP(t *testing.T) {
@@ -355,13 +379,13 @@ func TestExhaustedResetUsage401RefreshAndUnavailableCredits(t *testing.T) {
 	if err != nil || calls != 2 || refreshes != 1 {
 		t.Fatalf("usage calls=%d refreshes=%d err=%v", calls, refreshes, err)
 	}
-	if !resetUsageExhausted(u, now, now) {
+	if !(autoResetCreditsConfig{OnExhaustionEnabled: true}).resetUsageExhausted(u, now, now) {
 		t.Fatal("applicable=0 must not block an exhausted window with available credits")
 	}
 	none := &proxy.WhamUsage{}
 	_ = json.Unmarshal([]byte(`{"rate_limit_reset_credits":{"available_count":0,"applicable_available_count":0}}`), none)
 	none.RateLimit.PrimaryWindow = u.RateLimit.PrimaryWindow
-	if resetUsageExhausted(none, now, now) {
+	if (autoResetCreditsConfig{OnExhaustionEnabled: true}).resetUsageExhausted(none, now, now) {
 		t.Fatal("consumed when upstream reported no available credits")
 	}
 }

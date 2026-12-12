@@ -132,6 +132,7 @@ func (h *Handler) runResponsesWSMultiplex(c *gin.Context, conn *websocket.Conn, 
 	ctx, cancel := context.WithCancel(ctx)
 	var workers sync.WaitGroup
 	var pending []responsesWSLaneTurn
+	interrupts := newResponsesWSInterruptRegistry()
 	defer func() {
 		cancel()
 		for _, turn := range pending {
@@ -139,12 +140,14 @@ func (h *Handler) runResponsesWSMultiplex(c *gin.Context, conn *websocket.Conn, 
 		}
 		_ = conn.Close()
 		workers.Wait()
+		for state := range interrupts.active {
+			interrupts.finish(state)
+		}
 	}()
 	results := make(chan responsesWSLaneResult, responsesWSMaxActiveStreams)
 	running := map[string]bool{}
 	names := map[string]bool{}
 	lineage := newResponsesWSLineage()
-	interrupts := newResponsesWSInterruptRegistry()
 	active := 0
 	for {
 		for i := 0; i < len(pending) && active < responsesWSMaxActiveStreams; {
@@ -240,6 +243,14 @@ func (h *Handler) runResponsesWSMultiplex(c *gin.Context, conn *websocket.Conn, 
 			}
 			if eventType == "response.interrupt" {
 				err := interrupts.handle(conn, message.payload, streamID)
+				message.releaseQueueBudget()
+				if err != nil {
+					return
+				}
+				continue
+			}
+			if eventType == "response.steer" {
+				err := h.handleWSSteer(c, conn, interrupts, message)
 				message.releaseQueueBudget()
 				if err != nil {
 					return

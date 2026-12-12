@@ -23,9 +23,9 @@ func TestPinnedAccountVersionFollowsSyncOnWebsocketHandshake(t *testing.T) {
 		"Originator": {"Codex Desktop"},
 	}
 	for _, test := range []struct{ mode, synced, want string }{
-		{proxy.ClientCompatModeForce, "0.169.0", "0.170.0"},
-		{proxy.ClientCompatModeForce, "0.171.0", "0.171.0"},
-		{proxy.ClientCompatModePreserve, "0.172.0", "0.172.0"},
+		{proxy.ClientCompatModeForce, "0.169.0", "0.177.3"},
+		{proxy.ClientCompatModeForce, "0.178.0", "0.178.0"},
+		{proxy.ClientCompatModePreserve, "0.179.0", "0.179.0"},
 	} {
 		settings := old
 		settings.ClientCompatMode, settings.CodexSyncedCLIVersion = test.mode, test.synced

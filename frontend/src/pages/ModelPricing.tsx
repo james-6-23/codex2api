@@ -1,3 +1,4 @@
+import { isAstra63 } from '../lib/astra'
 import { isImage25Model } from '../lib/imageStudioModels'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -112,6 +113,12 @@ const PRIMARY_FIELDS: FieldDef[] = [
   { key: 'cache_write_1h', labelKey: 'settings.pricing.cacheWrite1h', shortKey: 'settings.pricing.shortCacheWrite1h', tone: 'neutral' },
 ]
 
+const ASTRA_PRIMARY_FIELDS: FieldDef[] = PRIMARY_FIELDS.map(field => {
+  if (field.key === 'cache_write_5m') return { ...field, labelKey: 'settings.pricing.cacheWrite30m', shortKey: 'settings.pricing.shortCacheWrite30m' }
+  if (field.key === 'cache_write_1h') return { ...field, labelKey: 'settings.pricing.cacheWrite12h', shortKey: 'settings.pricing.shortCacheWrite12h' }
+  return field
+})
+
 const IMAGE_FIELDS: FieldDef[] = [
   { key: 'image_input', labelKey: 'settings.pricing.imageInput', shortKey: 'settings.pricing.imageInput', tone: 'neutral' },
   { key: 'cached_image_input', labelKey: 'settings.pricing.cachedImageInput', shortKey: 'settings.pricing.cachedImageInput', tone: 'neutral' },
@@ -177,7 +184,7 @@ function getOutputMultiplier(input: number, output: number): string | null {
   return ratio.toFixed(1).replace(/\.0$/, '')
 }
 
-const PREFERRED_MODEL_ORDER = ['gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna'] as const
+const PREFERRED_MODEL_ORDER = ['gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna'] as const
 
 function modelPreferredRank(model: string): number {
   const lower = model.trim().toLowerCase()
@@ -302,9 +309,9 @@ function formatPreviewRate(rate: PricingPreviewRate) {
   return `$${formatPriceDisplay(rate.input)} / $${formatPriceDisplay(rate.cached)} / $${formatPriceDisplay(rate.output)}`
 }
 
-function BillingRulePreview({ pricing }: { pricing: ModelPricingOverride }) {
+function BillingRulePreview({ pricing, model }: { pricing: ModelPricingOverride; model: string }) {
   const { t } = useTranslation()
-  const preview = buildModelPricingPreview(pricing)
+  const preview = buildModelPricingPreview(pricing, model)
   const rates = [
     { key: 'standard', label: 'settings.pricing.standardRate', rate: preview.standard },
     ...(preview.image ? [{ key: 'image', label: 'settings.pricing.imageRate', rate: preview.image }] : []),
@@ -611,7 +618,8 @@ function PricingModelRow({ row: r, draft, expanded, advancedOpen, busy, isNew, h
   const mediaUnit = r.media_unit || mediaBillingUnit(pricingModel)
   const imageModel = supportsImageBilling(pricingModel)
   const perImage = imageModel && draft.user_billing_mode === 'per_image'
-  const primaryFields = imageModel ? [...PRIMARY_FIELDS.filter(field => !field.key.startsWith('cache_write')), ...(isImage25Model(pricingModel) ? IMAGE_FIELDS : [])] : PRIMARY_FIELDS
+  const astra = isAstra63(pricingModel)
+  const primaryFields = imageModel ? [...PRIMARY_FIELDS.filter(field => !field.key.startsWith('cache_write')), ...(isImage25Model(pricingModel) ? IMAGE_FIELDS : [])] : astra ? ASTRA_PRIMARY_FIELDS : PRIMARY_FIELDS
   const supportsLongContextPricing = !imageModel
   const advancedFields = imageModel ? [] : supportsLongContextPricing ? ADVANCED_FIELDS : ADVANCED_FIELDS.filter(field => !field.key.includes('_long'))
   const hasLongContextPricing = supportsLongContextPricing && (normalizePrice(draft.long_context_threshold_tokens) > 0 || normalizePrice(draft.input_long) > 0 || normalizePrice(draft.cached_input_long) > 0 || normalizePrice(draft.output_long) > 0)
@@ -635,9 +643,9 @@ function PricingModelRow({ row: r, draft, expanded, advancedOpen, busy, isNew, h
               <span className={cn('pricing-source-badge', source.className)}><i className={source.dot} />{t(source.labelKey)}</span>
               {!mediaUnit && !imageModel && (normalizePrice(draft.cache_write_5m) > 0 || normalizePrice(draft.cache_write_1h) > 0) && (
                 <span className="pricing-cache-write-chip">
-                  {normalizePrice(draft.cache_write_5m) > 0 && `5m $${formatPriceDisplay(normalizePrice(draft.cache_write_5m))}`}
+                  {normalizePrice(draft.cache_write_5m) > 0 && `${astra ? '30m' : '5m'} $${formatPriceDisplay(normalizePrice(draft.cache_write_5m))}`}
                   {normalizePrice(draft.cache_write_5m) > 0 && normalizePrice(draft.cache_write_1h) > 0 && ' · '}
-                  {normalizePrice(draft.cache_write_1h) > 0 && `1h $${formatPriceDisplay(normalizePrice(draft.cache_write_1h))}`}
+                  {normalizePrice(draft.cache_write_1h) > 0 && `${astra ? '12h' : '1h'} $${formatPriceDisplay(normalizePrice(draft.cache_write_1h))}`}
                 </span>
               )}
               {r.is_alias && r.canonical_model && <span className="pricing-alias" title={t('settings.pricing.aliasOf', { model: r.canonical_model })}><Link2 size={11} aria-hidden="true" />{r.canonical_model}</span>}
@@ -687,7 +695,7 @@ function PricingModelRow({ row: r, draft, expanded, advancedOpen, busy, isNew, h
                   </div>
                 )}
               </fieldset>
-              <BillingRulePreview pricing={draft} />
+              <BillingRulePreview pricing={draft} model={pricingModel} />
             </div>}
             <div className="pricing-editor-footer">
               <div className="pricing-editor-notes">{r.is_alias && r.canonical_model ? <span><Link2 size={13} aria-hidden="true" />{t('settings.pricing.aliasOf', { model: r.canonical_model })}</span> : <span><Check size={13} aria-hidden="true" />{t(source.labelKey)}</span>}{multiplier && <span>{t('settings.pricing.outputRatio', { ratio: multiplier })}</span>}</div>

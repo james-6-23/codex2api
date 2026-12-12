@@ -31,18 +31,20 @@ func requestProxyURL(ctx context.Context, fallback string) string {
 }
 
 func getRequestClient(ctx context.Context, account *auth.Account, fallback string) *http.Client {
+	headerWait := responsesTurnFromContext(ctx).headerWait
 	if route, ok := AccountBoundEgress(ctx); ok {
-		return getPooledClientForRoute(account, route, true)
+		return getPooledClientForRoute(account, route, true, headerWait)
 	}
-	return getPooledClient(account, fallback)
+	return getPooledClientForRoute(account, fallback, false, headerWait)
 }
 
 func recycleRequestClient(ctx context.Context, account *auth.Account, fallback string) {
+	headerWait := responsesTurnFromContext(ctx).headerWait
 	if route, ok := AccountBoundEgress(ctx); ok {
-		recyclePooledClientForRoute(account, route, true)
+		recyclePooledClientForRoute(account, route, true, headerWait)
 		return
 	}
-	recyclePooledClient(account, fallback)
+	recyclePooledClientForRoute(account, fallback, false, headerWait)
 }
 
 type accountBoundProxyErrorTransport struct{}

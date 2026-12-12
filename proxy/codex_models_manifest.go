@@ -212,6 +212,7 @@ func (h *Handler) writeCodexManifest(c *gin.Context, body []byte, etag string) {
 type codexReasoningLevel = api.ModelReasoningLevel
 
 type scopedCodexManifestItem struct {
+	MinimalClientVersion       string                `json:"minimal_client_version,omitempty"`
 	ServiceTiers               []map[string]string   `json:"service_tiers,omitempty"`
 	Slug                       string                `json:"slug"`
 	DisplayName                string                `json:"display_name"`
@@ -268,6 +269,10 @@ func buildScopedCodexManifest(models []api.Model) ([]byte, error) {
 			BaseInstructions:           "You are a helpful coding assistant.",
 			ExperimentalSupportedTools: []string{},
 			TruncationPolicy:           map[string]any{"mode": "tokens", "limit": 10000},
+		}
+		if isGPT63AstraModel(slug) {
+			item.MinimalClientVersion = "0.177.0"
+			item.DisplayName = "GPT-6.3 Astra"
 		}
 		if model.OwnedBy == "kiro" || model.ImageInput || strings.Contains(key, "image") {
 			item.InputModalities = []string{"text", "image"}

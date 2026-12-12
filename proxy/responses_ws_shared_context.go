@@ -52,7 +52,7 @@ func nativeWSReplayAccountFilter(filter auth.AccountFilter, source *responsesWSR
 			break
 		}
 	}
-	if !hasOpaque || previous.nativeProvenance.accountID <= 0 {
+	if (!hasOpaque && !hasPersistentTimingItems(previous.Items)) || previous.nativeProvenance.accountID <= 0 {
 		return filter
 	}
 	return func(account *auth.Account) bool {

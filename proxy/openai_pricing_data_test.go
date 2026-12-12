@@ -6,6 +6,24 @@ import (
 	"github.com/codex2api/database"
 )
 
+func TestParseGPT63OfficialPricingMergesCacheWriteColumns(t *testing.T) {
+	body := []byte(`
+<table>
+  <tr><th>Model</th><th>Input</th><th>Output</th><th>Cached input</th><th>30m write</th><th>12h write</th></tr>
+  <tr><td>gpt-6.3-astra</td><td>$8</td><td>$40</td><td>$0.40</td><td>$10</td><td>$20</td></tr>
+</table>
+<astro-island component-export="TextTokenPricingTables" props='{"tier":[0,"standard"],"rows":[1,[[1,[[0,"gpt-6.3-astra"],[0,8],[0,0.4],[0,10],[0,40]]]]]}'></astro-island>
+<astro-island component-export="TextTokenPricingTables" props='{"tier":[0,"fast"],"rows":[1,[[1,[[0,"gpt-6.3-astra"],[0,16],[0,0.8],[0,20],[0,80]]]]]}'></astro-island>`)
+	got, err := ParseOpenAIOfficialPricingHTML(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	astra := got["gpt-6.3-astra"]
+	if astra.CacheWrite5m != 10 || astra.CacheWrite1h != 20 || astra.InputPriority != 16 || astra.OutputPriority != 80 {
+		t.Fatalf("unexpected cache write or Fast price: %+v", astra)
+	}
+}
+
 // 2026-11 官方价格页把已下线模型的名字包进 {"label":[0,"gpt-…"]}，同时保留
 // 4 列（旧格式）与 5 列（含缓存写入）两种行；这里按真实页面结构固定回归。
 func TestParseOpenAIPricingIslandsReadsWrappedModelLabels(t *testing.T) {

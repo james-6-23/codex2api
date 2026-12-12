@@ -42,7 +42,7 @@ func UsageLogCostBreakdown(log *UsageLogInput) CostBreakdown {
 	if GPTImage25BillingModel(model) == "" {
 		// 按记录自身的计费时间解析 Ultrafast 倍率，历史日志在促销期结束后不会被
 		// 按当前时钟重算；CreatedAt 为零值时回退当前时间。
-		return CalculateCostBreakdownWithCacheWritesAt(log.InputTokens, log.OutputTokens, log.CachedTokens, log.CacheWrite5mTokens, log.CacheWrite1hTokens, model, usageLogBillingServiceTier(log), log.CreatedAt)
+		return calculateTokenCostAt(log.InputTokens, log.OutputTokens, log.CachedTokens, log.CacheWrite5mTokens, log.CacheWrite1hTokens, model, usageLogBillingServiceTier(log), log.CreatedAt, log.CodexSubscription)
 	}
 	return imageTokenCostBreakdown(log.InputTokens, log.OutputTokens, log.CachedTokens, log.ImageInputTokens, log.ImageOutputTokens, log.CachedImageInputTokens, GetModelPricing(model))
 }

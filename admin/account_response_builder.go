@@ -283,6 +283,7 @@ func (h *Handler) buildAccountResponse(
 		Models:                       row.GetCredentialStringSlice("models"),
 		ModelMapping:                 modelMapping,
 		ResponsesIdentityMode:        responsesIdentityMode,
+		IgnoreDefaultTier:            includeDetails && isOpenAIResponsesAccount && row.GetCredentialBool(auth.IgnoreDefaultTierKey) && auth.CustomResponsesRelay(baseURL),
 		CodexClientMetadataMode:      codexClientMetadataMode,
 		CodexPassthroughMode:         codexPassthroughMode,
 		ResponsesUpstreamTransport:   responsesUpstreamTransport,
@@ -586,6 +587,7 @@ func stripAccountDetailFields(resp *accountResponse) {
 	}
 	resp.ModelMapping = ""
 	resp.ResponsesIdentityMode = ""
+	resp.IgnoreDefaultTier = false
 	resp.CodexClientMetadataMode = ""
 	resp.CodexPassthroughMode = ""
 	resp.CustomHeaders = nil

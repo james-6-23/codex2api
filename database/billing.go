@@ -20,9 +20,7 @@ type ModelPricing struct {
 	OutputPricePerMTokenPriority    float64
 	CacheReadPricePerMToken         float64
 	CacheReadPricePerMTokenPriority float64
-	// CacheWrite* are Anthropic prompt-cache creation prices (USD / 1M tokens).
-	// They are surfaced for transparent pricing, while cost calculation continues
-	// to use CacheReadPricePerMToken for cached input tokens.
+	// The short/long cache write buckets represent 5m/1h for Anthropic, 30m/12h for Codex.
 	CacheWrite5mPricePerMToken float64
 	CacheWrite1hPricePerMToken float64
 
@@ -149,6 +147,19 @@ var (
 			LongCacheReadPricePerMToken: 0.8,
 			UltrafastMultiplier:         3.0,
 			UltrafastMultiplierAfter:    6.0,
+		}},
+		// https://developers.openai.com/api/docs/models/gpt-6.3-astra
+		// Fast doubles all rates. GPT-6.3 does not have the GPT-6.2 Ultrafast promotion.
+		{model: "gpt-6.3-astra", pricing: ModelPricing{
+			InputPricePerMToken:         8,
+			OutputPricePerMToken:        40,
+			CacheReadPricePerMToken:     0.4,
+			CacheWrite5mPricePerMToken:  10,
+			CacheWrite1hPricePerMToken:  20,
+			LongInputPricePerMToken:     16,
+			LongOutputPricePerMToken:    60,
+			LongCacheReadPricePerMToken: 0.8,
+			LongContextThresholdTokens:  longContextThreshold,
 		}},
 		{model: "gpt-6-luna", pricing: ModelPricing{
 			InputPricePerMToken:         0.1,
@@ -498,6 +509,10 @@ func CalculateCostBreakdownWithCacheWrites(inputTokens, outputTokens, cachedToke
 // 但按 at 指定的计费时间解析 Ultrafast 倍率：历史日志应传记录的计费时间，避免促销期
 // 结束后按当前时钟重算导致历史总额漂移；at 为零值时用当前时间。
 func CalculateCostBreakdownWithCacheWritesAt(inputTokens, outputTokens, cachedTokens, cacheWrite5mTokens, cacheWrite1hTokens int, model string, serviceTier string, at time.Time) CostBreakdown {
+	return calculateTokenCostAt(inputTokens, outputTokens, cachedTokens, cacheWrite5mTokens, cacheWrite1hTokens, model, serviceTier, at, false)
+}
+
+func calculateTokenCostAt(inputTokens, outputTokens, cachedTokens, cacheWrite5mTokens, cacheWrite1hTokens int, model, serviceTier string, at time.Time, codexSubscription bool) CostBreakdown {
 	if at.IsZero() {
 		at = ultrafastNow()
 	}
@@ -510,6 +525,17 @@ func CalculateCostBreakdownWithCacheWritesAt(inputTokens, outputTokens, cachedTo
 		threshold = pricing.LongContextThresholdTokens
 	}
 	isLong := inputTokens >= threshold
+	astra63 := gpt63AstraPricingID.MatchString(normalizeBillingModelName(model))
+	if astra63 {
+		// GPT-6.3 charges the entire request only *above* the threshold.
+		// A subscription is exempt unless the operator explicitly priced the long tier.
+		isLong = inputTokens > threshold
+		if isLong && codexSubscription {
+			ov, _ := lookupModelPricingOverride(PricingManagementModelKey(model))
+			isLong = ov.Source == ModelPricingSourceCustom && (ov.InputLong > 0 || ov.OutputLong > 0 || ov.CachedInputLong > 0 ||
+				(usePriorityPricing(serviceTier, pricing) && (ov.InputLongPriority > 0 || ov.OutputLongPriority > 0 || ov.CachedInputLongPriority > 0)))
+		}
+	}
 	longContextApplied := false
 
 	inputPrice := pricing.InputPricePerMToken
@@ -566,6 +592,18 @@ func CalculateCostBreakdownWithCacheWritesAt(inputTokens, outputTokens, cachedTo
 	cacheWrite1hPrice := pricing.CacheWrite1hPricePerMToken
 	if cacheWrite1hPrice <= 0 {
 		cacheWrite1hPrice = inputPrice * 2
+	}
+	if astra63 {
+		// Cache writes have one pair of standard prices. Synced Fast prices
+		// replace the tier multiplier for input/output/read only.
+		if longContextApplied {
+			cacheWrite5mPrice *= 2
+			cacheWrite1hPrice *= 2
+		}
+		if usePriorityPricing(serviceTier, pricing) {
+			cacheWrite5mPrice *= 2
+			cacheWrite1hPrice *= 2
+		}
 	}
 
 	uncachedInputTokens := inputTokens
@@ -635,6 +673,8 @@ func normalizeCodexBillingModel(model string) (string, bool) {
 		return "gpt-6.2-sol", true
 	case strings.HasPrefix(compact, "gpt-6.2-astra") || strings.HasPrefix(compact, "gpt6.2-astra"):
 		return "gpt-6.2-astra", true
+	case gpt63AstraPricingID.MatchString(compact):
+		return "gpt-6.3-astra", true
 	case strings.HasPrefix(compact, "gpt-6-luna") || strings.HasPrefix(compact, "gpt6-luna"):
 		return "gpt-6-luna", true
 	// 未知 gpt-6 变体按 astra 兜底，避免掉进 $1/$2 的默认价严重低估。

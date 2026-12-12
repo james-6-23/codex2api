@@ -241,9 +241,21 @@ func mapHTTPStatusToAnthropicError(statusCode int) string {
 // 本路径的 codexBody 已是 Responses 形态且不再经过 PrepareResponsesBody 净化，
 // 顶层字段原样发到上游会触发 400 Unsupported parameter（issue #412），在此剥离。
 func (h *Handler) applyMessagesModelMapping(codexBody []byte, supportedModels []string) []byte {
-	codexBody, _, _, _ = h.applyConfiguredModelMappingToBody(codexBody, supportedModels)
-	codexBody, _ = sjson.DeleteBytes(codexBody, "reasoning_effort")
-	return codexBody
+	body, _ := h.mapMessagesModelAndEffort(codexBody, nil, supportedModels)
+	return body
+}
+
+func (h *Handler) mapMessagesModelAndEffort(codexBody, source []byte, supportedModels []string) ([]byte, bool) {
+	body, _, model, mapped := h.applyConfiguredModelMappingToBody(codexBody, supportedModels)
+	// Translation only produces nested reasoning. A top-level effort here
+	// was injected by an explicit alias and must win over output_config.
+	fixed := gjson.GetBytes(body, "reasoning_effort").Exists()
+	if fixed {
+		body, _ = sjson.DeleteBytes(body, "reasoning_effort")
+	} else if mapped && len(source) != 0 {
+		body = mappedOpenAIEffort(body, source, model, GrokProtocolMessages)
+	}
+	return body, fixed
 }
 
 // hasNativeClaudeAccountForModel 判断池中是否有能服务该模型的 Claude Code OAuth
@@ -518,13 +530,15 @@ func (h *Handler) resolveMessagesRoutingBodyForRequest(c *gin.Context, rawBody [
 		stub, _ = sjson.DeleteBytes(stub, "reasoning_effort")
 		return stub
 	}
-	return h.applyMessagesModelMapping(stub, supportedModels)
+	body, _ := h.mapMessagesModelAndEffort(stub, rawBody, supportedModels)
+	return body
 }
 
 type anthropicCodexTranslation struct {
-	body []byte
-	err  error
-	done bool
+	body        []byte
+	err         error
+	done        bool
+	fixedEffort bool
 }
 
 func (h *Handler) translateAnthropicMessagesToCodexOnce(c *gin.Context, state *anthropicCodexTranslation, rawBody []byte, supportedModels []string) ([]byte, error) {
@@ -539,7 +553,11 @@ func (h *Handler) translateAnthropicMessagesToCodexOnce(c *gin.Context, state *a
 	// 归一的 effort）才与选号时一致。
 	body, _, err := translateAnthropicToCodexForRoute(rawBody, mappingJSON, supportedModels, h.messagesDirectModelCheck(c))
 	if err == nil {
-		body = h.applyMessagesModelMapping(body, supportedModels)
+		var fixed bool
+		body, fixed = h.mapMessagesModelAndEffort(body, rawBody, supportedModels)
+		if state != nil {
+			state.fixedEffort = fixed
+		}
 	} else {
 		body = nil
 	}
@@ -686,7 +704,7 @@ func (h *Handler) Messages(c *gin.Context) {
 	// 使仅接入中转的用户也能使用 Claude Code（issue #181）。
 	// A pinned request keeps only capability checks; cooldowns and pool
 	// routing belong to the external scheduler.
-	rateLimitGate := modelRateLimitGateFor(pin)
+	rateLimitGate := h.requestModelRateLimitGate(c, effectiveModel, pin)
 	accountFilter := accountFilterForResponsesModelWithGate(effectiveModel, effectiveModel, modelIDInList(effectiveModel, SupportedModelIDs(c.Request.Context(), h.db)), rateLimitGate)
 	if foldAntigravityLogical {
 		fixedTierFilter := accountFilter
@@ -701,9 +719,6 @@ func (h *Handler) Messages(c *gin.Context) {
 			}
 			return fixedTierFilter(account)
 		}
-	}
-	if pin == nil {
-		accountFilter = h.withRequestModelCooldownFilter(c, c.Request.Context(), effectiveModel, accountFilter)
 	}
 	accountFilter = h.applyUpstreamChannelFilterWithGate(c, effectiveModel, accountFilter, rateLimitGate)
 	if pin != nil {
@@ -914,6 +929,7 @@ func (h *Handler) Messages(c *gin.Context) {
 		upstreamCtx = context.WithValue(upstreamCtx, encryptedContentSessionKey{}, sessionIdentity.affinityID)
 		// 身份按 attempt 附加实际选中账号维度：account_* 门随重试换号重新匹配（issue #410）。
 		attemptIdentity := ruleIdentity.WithSelectedAccount(account, h.store)
+		var relayTier string
 		upstreamCtx = WithPayloadRuleIdentity(upstreamCtx, attemptIdentity)
 		if account.IsClaudeOAuth() {
 			if claudeSessionID == "" {
@@ -929,6 +945,7 @@ func (h *Handler) Messages(c *gin.Context) {
 		var ttftGuard *firstTokenTimeoutGuard
 		if !bufferAntigravity {
 			ttftGuard = newFirstTokenTimeoutGuard(attemptFirstTokenTimeout, upstreamCancel)
+			upstreamCtx = withFirstTokenTimeoutGuard(upstreamCtx, ttftGuard)
 		}
 		var resp *http.Response
 		var reqErr error
@@ -1040,9 +1057,16 @@ func (h *Handler) Messages(c *gin.Context) {
 			} else {
 				if mappedBody, mappedModel, ok := h.applyAccountModelMappingToBody(upstreamBody, account); ok {
 					upstreamBody = mappedBody
+					if account.IsOpenAIResponsesAPI() && !codexTranslation.fixedEffort {
+						upstreamBody = mappedOpenAIEffort(upstreamBody, canonicalBody, mappedModel, GrokProtocolMessages)
+					}
 					attemptEffectiveModel = mappedModel
 				}
 				upstreamBody = withRelayPromptCacheKey(upstreamBody, account, sessionIdentity.explicitUpstreamID, upstreamSessionID)
+				if account.IsOpenAIResponsesAPI() {
+					serviceTier = extractServiceTier(upstreamBody)
+					relayTier = relayBillingTier(account, upstreamBody)
+				}
 				resp, reqErr = executeHTTPWithContinuousRetryKeepalive(upstreamCtx, func() (*http.Response, error) {
 					return ExecuteRelayStyleProtocolRequest(upstreamCtx, account, GrokProtocolMessages, rawBody, upstreamBody, proxyURL, downstreamHeaders)
 				})
@@ -1078,7 +1102,7 @@ func (h *Handler) Messages(c *gin.Context) {
 			timedOut := ttftGuard.TimedOut()
 			ttftGuard.Stop()
 			if timedOut {
-				reqErr = firstTokenTimeoutError(attemptFirstTokenTimeout)
+				reqErr = firstTokenTimeoutError(ttftGuard.duration())
 			}
 			kind := classifyTransportFailure(reqErr)
 			if wsHTTPFallback.ForceHTTP() && !useWebsocket {
@@ -1855,7 +1879,7 @@ func (h *Handler) Messages(c *gin.Context) {
 		outcome = overlayContinuousRetryLocalFailure(outcome, readErr, writeErr)
 		terminalFailurePayload, _ = resolvePreContentRetryErrorCandidate(terminalFailurePayload, preContentErrorCandidate, contentStarted, wroteAnyBody, gotTerminal, readErr, c.Request.Context().Err(), writeErr)
 		if ttftGuard.TimedOut() && !ttftRecorded && !gotTerminal {
-			outcome = firstTokenTimeoutOutcome(attemptFirstTokenTimeout)
+			outcome = firstTokenTimeoutOutcome(ttftGuard.duration())
 		}
 		ttftGuard.Stop()
 		if len(terminalFailurePayload) > 0 && !outcome.terminalLocal {
@@ -1995,7 +2019,7 @@ func (h *Handler) Messages(c *gin.Context) {
 			}
 		}
 
-		usageTiers := resolveUsageServiceTiers(actualServiceTier, serviceTier)
+		usageTiers := resolveRelayUsageTiers(actualServiceTier, serviceTier, relayTier)
 		c.Set("x-service-tier", usageTiers.ServiceTier)
 
 		logInput := &database.UsageLogInput{

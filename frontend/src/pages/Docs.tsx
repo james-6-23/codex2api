@@ -37,6 +37,7 @@ import {
   buildDocsMarkdown,
   buildEndpointSpecs,
 } from "./docs/docsContent";
+import { isAstra63, astraFixedEfforts } from "../lib/astra";
 import { DEFAULT_CLAUDE_MODEL_MAP } from "../lib/modelMapping";
 import { getLobeIconFileUrl } from "../components/ModelLogo";
 import type { ModelsResponse, SystemSettings } from "../types";
@@ -46,6 +47,7 @@ const FALLBACK_MODELS = [
   "gpt-5.6-sol",
   "gpt-5.6-luna",
   "gpt-6-astra",
+  "gpt-6.3-astra",
   "claude-sonnet-4-5",
 ];
 const DEFAULT_QUICK_START_MODEL = "gpt-5.5";
@@ -59,6 +61,7 @@ type QuickReasoningEffort =
   | "medium"
   | "high"
   | "xhigh"
+  | "max"
   | "ultra";
 
 const CC_SWITCH_LOGO = "https://ccswitch.io/assets/cc-switch-logo-BPrI77SG.png";
@@ -507,9 +510,9 @@ export default function Docs() {
   const [quickStartModel, setQuickStartModel] = useState(
     DEFAULT_QUICK_START_MODEL,
   );
-  const [quickServiceTier, setQuickServiceTier] =
+  const [selectedServiceTier, setQuickServiceTier] =
     useState<QuickServiceTier>("default");
-  const [quickReasoningEffort, setQuickReasoningEffort] =
+  const [selectedEffort, setQuickReasoningEffort] =
     useState<QuickReasoningEffort>("xhigh");
   const [settings, setSettings] = useState<SystemSettings | null>(null);
   const [ccSwitchApp, setCcSwitchApp] = useState<CCSwitchApp>("codex");
@@ -518,6 +521,16 @@ export default function Docs() {
   const [ccSwitchModels, setCcSwitchModels] = useState<Record<string, string>>({
     model: DEFAULT_QUICK_START_MODEL,
   });
+  const quickModel = activeToolTab === "cc-switch" && ccSwitchApp === "codex"
+    ? ccSwitchModels.model || quickStartModel
+    : quickStartModel;
+  const astra = isAstra63(quickModel);
+  const quickServiceTier = astra && selectedServiceTier === "ultrafast"
+    ? "default"
+    : selectedServiceTier;
+  const quickReasoningEffort = astra && !astraFixedEfforts.includes(selectedEffort)
+    ? "xhigh"
+    : selectedEffort;
   const [cherryProviderId, setCherryProviderId] = useState("");
   const [cherryProviderEdited, setCherryProviderEdited] = useState(false);
   const [activeCurl, setActiveCurl] = useState<
@@ -1552,7 +1565,7 @@ set CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`;
                                 value as QuickReasoningEffort,
                               )
                             }
-                            options={[
+                            options={astra ? astraFixedEfforts.map((value) => ({ label: value, value })) : [
                               { label: "None", value: "none" },
                               { label: "Minimal", value: "minimal" },
                               { label: "Low", value: "low" },
@@ -1560,6 +1573,7 @@ set CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`;
                               { label: "High", value: "high" },
                               { label: "xhigh", value: "xhigh" },
                               { label: "ultra", value: "ultra" },
+                              { label: "max", value: "max" },
                             ]}
                           />
                         </FieldBox>
@@ -1578,7 +1592,7 @@ set CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`;
                                 label: t("docs.clientConfig.fastModeEnabled"),
                                 value: "fast",
                               },
-                              { label: "Ultrafast", value: "ultrafast" },
+                              ...(astra ? [] : [{ label: "Ultrafast", value: "ultrafast" }]),
                             ]}
                           />
                         </FieldBox>

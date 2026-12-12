@@ -333,6 +333,10 @@ func resolveAnthropicModelForRoute(model string, dynamicMappingJSON string, supp
 		return canonicalizeCodexModel(mapped, supportedModels)
 	}
 
+	// Keep the name until applyMessagesModelMapping can apply both fields.
+	if _, ok := astra63EffortAlias(model, supportedModels); ok {
+		return model
+	}
 	// 3. 允许直接传入 Codex 模型名
 	if canonical := canonicalizeCodexModel(model, supportedModels); canonical != model || canonical != "" {
 		for _, supported := range supportedModels {

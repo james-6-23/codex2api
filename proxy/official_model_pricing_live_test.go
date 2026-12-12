@@ -96,7 +96,7 @@ func TestLiveOfficialPricingSyncIsolated(t *testing.T) {
 			t.Fatalf("%s official rates = %v, want %v", model, actual, want)
 		}
 	}
-	assertRates("gpt-5.6-sol", overrides["gpt-5.6-sol"], [12]float64{4, 0.4, 20, 8, 0.8, 40, 8, 0.8, 30, 16, 1.6, 60})
+	assertRates("gpt-5.6-sol", overrides["gpt-5.6-sol"], [12]float64{5, 0.5, 30, 10, 1, 60, 10, 1, 45, 20, 2, 90})
 	assertRates("gpt-5.6-terra", overrides["gpt-5.6-terra"], [12]float64{2, 0.2, 12, 4, 0.4, 24, 4, 0.4, 18, 8, 0.8, 36})
 	assertRates("gpt-5.6-luna", overrides["gpt-5.6-luna"], [12]float64{0.2, 0.02, 1.2, 0.4, 0.04, 2.4, 0.4, 0.04, 1.8, 0.8, 0.08, 3.6})
 	assertRates("grok-4.6", overrides["grok-4.6"], [12]float64{2, 0.5, 6, 0, 0, 0, 4, 1, 12, 0, 0, 0})
@@ -107,10 +107,10 @@ func TestLiveOfficialPricingSyncIsolated(t *testing.T) {
 			t.Fatalf("%s cost = %.8f, want %.8f", name, got, want)
 		}
 	}
-	assertCost("Codex standard", database.CalculateCost(100_000, 1_000_000, 0, "gpt-5.6-sol", "standard"), 20.4)
-	assertCost("Codex Fast", database.CalculateCost(100_000, 1_000_000, 0, "gpt-5.6-sol", "fast"), 40.8)
-	assertCost("Codex long Fast", database.CalculateCost(1_000_000, 1_000_000, 0, "gpt-5.6-sol", "fast"), 76)
-	assertCost("Codex cached Fast", database.CalculateCost(100_000, 0, 100_000, "gpt-5.6-sol", "fast"), 0.08)
+	assertCost("Codex standard", database.CalculateCost(100_000, 1_000_000, 0, "gpt-5.6-sol", "standard"), 30.5)
+	assertCost("Codex Fast", database.CalculateCost(100_000, 1_000_000, 0, "gpt-5.6-sol", "fast"), 61)
+	assertCost("Codex long Fast", database.CalculateCost(1_000_000, 1_000_000, 0, "gpt-5.6-sol", "fast"), 110)
+	assertCost("Codex cached Fast", database.CalculateCost(100_000, 0, 100_000, "gpt-5.6-sol", "fast"), 0.1)
 	assertCost("Grok standard", database.CalculateCost(100_000, 1_000_000, 0, "grok-4.6", "standard"), 6.2)
 	grokLong := database.CalculateCostBreakdown(200_001, 1_000_000, 0, "grok-4.6", "standard")
 	if !grokLong.LongContext || grokLong.LongContextThreshold != 200000 {
@@ -121,5 +121,50 @@ func TestLiveOfficialPricingSyncIsolated(t *testing.T) {
 	afterLogs, err := db.ListRecentUsageLogs(ctx, 10)
 	if err != nil || len(afterLogs) != 0 {
 		t.Fatalf("pricing sync must not create usage logs: count=%d err=%v", len(afterLogs), err)
+	}
+}
+
+func TestLiveOfficialPricingSyncGPT63(t *testing.T) {
+	if os.Getenv("CODEX_LIVE_OFFICIAL_PRICING_TEST") != "1" {
+		t.Skip("set CODEX_LIVE_OFFICIAL_PRICING_TEST=1 to run live official pricing verification")
+	}
+	db, err := database.New("sqlite", filepath.Join(t.TempDir(), "astra-pricing.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = db.Close()
+		database.SetModelPricingOverrides(nil)
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 75*time.Second)
+	defer cancel()
+	const model = "gpt-6.3-astra"
+	result, err := SyncOfficialModelPricing(ctx, db, "", OfficialPricingSyncOptions{
+		Models: []string{model, model + "-2026-12-11", model + "(high)"}, IncludeOpenAI: true,
+	})
+	if err != nil {
+		t.Fatalf("official sync: %v (%+v)", err, result)
+	}
+	if result.Fetched != 1 || result.Applied != 1 || len(result.Missing)+len(result.Warnings)+len(result.Fallbacks) != 0 || len(result.Sources) != 1 || result.Sources[0] != OfficialOpenAIPricingURL {
+		t.Fatalf("expected one official rate, got %+v", result)
+	}
+	settings, err := db.GetSystemSettings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	overrides, err := database.ParseModelPricingOverridesJSON(settings.ModelPricingOverrides)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := overrides[model]
+	t.Logf("official pricing persisted in isolated SQLite: %+v", p)
+	if p.Source != database.ModelPricingSourceSynced || p.Input != 8 || p.CachedInput != .4 || p.Output != 40 || p.CacheWrite5m != 10 || p.CacheWrite1h != 20 ||
+		p.InputLong != 16 || p.CachedInputLong != .8 || p.OutputLong != 60 || p.InputPriority != 16 || p.CachedInputPriority != .8 || p.OutputPriority != 80 ||
+		p.InputLongPriority != 32 || p.CachedInputLongPriority != 1.6 || p.OutputLongPriority != 120 || p.LongContextThresholdTokens != 272000 {
+		t.Fatalf("unexpected official prices: %+v", p)
+	}
+	cost := database.CalculateCostBreakdownWithCacheWrites(272001, 10, 200, 30, 40, model, "fast")
+	if cost.InputPricePerMToken != 32 || cost.CacheWrite5mPricePerMToken != 40 || cost.CacheWrite1hPricePerMToken != 80 {
+		t.Fatalf("unexpected synced long Fast rates: %+v", cost)
 	}
 }

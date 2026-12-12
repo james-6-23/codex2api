@@ -497,6 +497,7 @@ func (s *Store) applyPersistentAccountSnapshot(dst, src *Account, enabled bool) 
 	}
 	dst.ModelMapping = src.ModelMapping
 	dst.ResponsesIdentityMode = src.ResponsesIdentityMode
+	dst.IgnoreDefaultTier = src.IgnoreDefaultTier
 	dst.CodexClientMetadataMode = src.CodexClientMetadataMode
 	dst.CodexPassthroughMode = src.CodexPassthroughMode
 	dst.CodexFingerprintMode = src.CodexFingerprintMode

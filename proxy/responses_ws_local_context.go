@@ -163,7 +163,7 @@ func cacheNativeWSContext(snapshot nativeWSCompletedContext) {
 		return
 	}
 	terminal := gjson.GetBytes(completed, "response.output").Array()
-	if len(terminal) > len(outputs) {
+	if len(terminal) > len(outputs) || len(terminal) == len(outputs) && hasPersistentTimingItems(outputs) {
 		outputs = nil
 		for _, item := range terminal {
 			outputs = append(outputs, json.RawMessage(item.Raw))
@@ -211,8 +211,13 @@ func (s *responsesWSReplaySource) nativeReplayProvenance() *nativeWSReplayProven
 	return s.attemptProvenance
 }
 
+func (s *responsesWSReplaySource) needsNativeProvenance(input string) bool {
+	return strings.Contains(input, `"encrypted_content"`) || s.recoveryProvenance != nil ||
+		(strings.HasPrefix(s.owner, nativeWSCachePrefix) && s.previous != nil && hasPersistentTimingItems(s.previous.Items))
+}
+
 func (s *responsesWSReplaySource) nativeValidatedInput() string {
-	if strings.Contains(s.input, `"encrypted_content"`) && !s.nativeReplayProvenance().matches(s.attemptProvenance) {
+	if s.needsNativeProvenance(s.input) && !s.nativeReplayProvenance().matches(s.attemptProvenance) {
 		s.err = nativeResponsesWSContextError(responsesWSContextUnavailable(http.StatusConflict, "incompatible_encrypted_context"))
 		return ""
 	}
@@ -228,7 +233,7 @@ func (s *responsesWSReplaySource) committedProvenance() *nativeWSReplayProvenanc
 
 func newResponsesWSReplaySourceFromRecovery(input string, source *responsesWSReplaySource) *responsesWSReplaySource {
 	replay := newResponsesWSReplaySourceFromInput(input)
-	if source != nil && strings.Contains(input, `"encrypted_content"`) {
+	if source != nil && source.needsNativeProvenance(input) {
 		replay.recoveryProvenance = source.nativeReplayProvenance()
 	}
 	return replay

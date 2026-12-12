@@ -1,3 +1,4 @@
+import { astraFixedEfforts, isAstra63 } from '../lib/astra'
 import type { ChangeEvent, FocusEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
@@ -217,6 +218,9 @@ const REASONING_EFFORT_OPTIONS = ['none', 'minimal', 'low', 'medium', 'high', 'x
   label: effort,
   value: effort,
 }))
+const reasoningOptionsForModel = (model: string) => isAstra63(model)
+  ? REASONING_EFFORT_OPTIONS.filter(({ value }) => astraFixedEfforts.includes(value))
+  : REASONING_EFFORT_OPTIONS
 const AUTO_SAVE_STATUS_RESET_MS = 1800
 const AUTO_SAVE_TOAST_MS = 2000
 const DEFAULT_RESPONSE_CACHE_TOTAL_BYTES = 64 * MIB
@@ -333,6 +337,9 @@ function resolveDirtyTab(key: string): SettingsTabKey {
     key.startsWith('auto_activate_5h_') ||
     key.startsWith('global_auto_pause_') ||
     key.startsWith('response_cache_') ||
+    key.startsWith('persistent_') ||
+    key === 'background_responses_enabled' ||
+    key === 'response_binding_ttl_hours' ||
     key.startsWith('overflow_auto_compact_') ||
     key.startsWith('compact_via_responses_') ||
     key.startsWith('utls_shutdown_') ||
@@ -739,7 +746,12 @@ function ReasoningEffortModelsEditor({
   }
 
   const handleChange = (index: number, patch: Partial<ReasoningEffortModelEntry>) => {
-    const next = entries.map((entry, i) => (i === index ? { ...entry, ...patch } : entry))
+    const next = entries.map((entry, i) => {
+      if (i !== index) return entry
+      const updated = { ...entry, ...patch }
+      if (isAstra63(updated.model) && !astraFixedEfforts.includes(updated.effort)) updated.effort = 'xhigh'
+      return updated
+    })
     updateEntries(next)
   }
 
@@ -794,7 +806,7 @@ function ReasoningEffortModelsEditor({
                 <Select
                   compact
                   value={normalizeReasoningEffortValue(entry.effort)}
-                  options={REASONING_EFFORT_OPTIONS}
+                  options={reasoningOptionsForModel(entry.model)}
                   onValueChange={(effort) => handleChange(i, { effort })}
                 />
               </div>
@@ -836,7 +848,7 @@ function ReasoningEffortModelsEditor({
               <Select
                 compact
                 value={normalizeReasoningEffortValue(entry.effort)}
-                options={REASONING_EFFORT_OPTIONS}
+                options={reasoningOptionsForModel(entry.model)}
                 onValueChange={(effort) => handleChange(i, { effort })}
               />
               <div className="flex min-w-0">
@@ -2870,6 +2882,10 @@ export default function Settings() {
       codex_model_auto_sync_mode: cacheNormalized.codex_model_auto_sync_mode ?? 'off',
       codex_images_main_model: cacheNormalized.codex_images_main_model ?? '',
       codex_images_native_enabled: cacheNormalized.codex_images_native_enabled ?? false,
+      persistent_first_token_timeout_seconds: cacheNormalized.persistent_first_token_timeout_seconds ?? 600,
+      persistent_silence_exempt: cacheNormalized.persistent_silence_exempt ?? true,
+      background_responses_enabled: cacheNormalized.background_responses_enabled ?? false,
+      response_binding_ttl_hours: cacheNormalized.response_binding_ttl_hours ?? 25,
       codex_telemetry_enabled: cacheNormalized.codex_telemetry_enabled ?? false,
       codex_telemetry_timing_debug: cacheNormalized.codex_telemetry_timing_debug ?? false,
       billing_tier_policy: normalizeBillingTierPolicyValue(cacheNormalized.billing_tier_policy),
@@ -2923,6 +2939,7 @@ export default function Settings() {
     fast_scheduler_enabled: false,
     scheduler_engine: 'legacy',
     auto_reset_credits_on_exhaustion_enabled: false,
+    auto_reset_credits_on_5h_exhaustion_enabled: false,
     auto_reset_credits_enabled: false,
     auto_reset_credits_before_expiry_min: 60,
     auto_activate_5h_window_enabled: false,
@@ -3047,6 +3064,10 @@ export default function Settings() {
     stream_flush_interval_ms: 20,
     first_token_mode: 'loose',
     first_token_timeout_seconds: 0,
+    persistent_first_token_timeout_seconds: 600,
+    persistent_silence_exempt: true,
+    background_responses_enabled: false,
+    response_binding_ttl_hours: 25,
     first_token_excludes_ws_acquire: false,
     billing_tier_policy: 'actual',
     models_list_read_max_bytes: DEFAULT_MODELS_LIST_READ_MAX_BYTES,
@@ -4191,6 +4212,7 @@ export default function Settings() {
   const quickSearchEntries = useMemo<ReadonlyArray<SettingsQuickJumpEntry<SettingsTabKey>>>(() => [
     { tab: 'codex', tabLabel: t('settings.nav.codex'), sectionId: 'settings-codex-quota', title: t('settings.probeScheduling'), keywords: 'codex quota probe lazy 惰性 巡检 暂停 探针 测活 连通性 额度' },
     { tab: 'codex', tabLabel: t('settings.nav.codex'), sectionId: 'settings-codex-transport', title: t('settings.codexWebsocket'), keywords: 'codex websocket ws 传输 响应缓存 response cache 过载 压缩 compact 续写' },
+    { tab: 'codex', tabLabel: t('settings.nav.codex'), sectionId: 'settings-codex-transport', title: t('settings.persistent.title'), keywords: 'persistent reasoning background responses clock ttl 持久推理 后台任务 首字超时 静默' },
     { tab: 'codex', tabLabel: t('settings.nav.codex'), sectionId: 'settings-codex-client', title: t('settings.codexClientTitle'), keywords: 'codex client ua user-agent 指纹 版本 同步 fingerprint' },
     { tab: 'codex', tabLabel: t('settings.nav.codex'), sectionId: 'settings-codex-images', title: t('settings.nav.codexImages'), keywords: 'codex image 生图 图片 驱动 模型' },
     { tab: 'codex', tabLabel: t('settings.nav.codex'), sectionId: 'settings-models', title: t('settings.nav.models'), keywords: 'models 模型 映射 mapping 思考强度 reasoning effort' },
@@ -4645,6 +4667,17 @@ export default function Settings() {
                 icon={<RefreshCw className="size-4" />}
               >
                 <div className={cn(SETTINGS_SWITCH_GRID, 'items-stretch')}>
+                  <SettingField
+                    label={t('settings.autoResetCreditsOn5hExhaustionEnabled')}
+                    description={t('settings.autoResetCreditsOn5hExhaustionDesc')}
+                    layout="switch"
+                    className="h-full"
+                  >
+                    <Switch
+                      checked={settingsForm.auto_reset_credits_on_5h_exhaustion_enabled}
+                      onCheckedChange={(checked) => autoSaveBooleanField('auto_reset_credits_on_5h_exhaustion_enabled', checked)}
+                    />
+                  </SettingField>
                   <SettingField
                     label={t('settings.autoResetCreditsOnExhaustionEnabled')}
                     description={t('settings.autoResetCreditsOnExhaustionDesc')}
@@ -5114,6 +5147,57 @@ export default function Settings() {
                       onCheckedChange={(checked) => autoSaveBooleanField('codex_preflight_sse_passthrough_enabled', checked)}
                     />
                   </SettingField>
+                </div>
+              </SettingsCard>
+
+              <SettingsCard title={t('settings.persistent.title')} description={t('settings.persistent.description')} icon={<Brain className="size-4" />}>
+                <div className={SETTINGS_ROW_LIST}>
+                  <SettingField label={t('settings.persistent.silence')} description={t('settings.persistent.silenceDesc')} layout="row">
+                    <Switch
+                      aria-label={t('settings.persistent.silence')}
+                      checked={settingsForm.persistent_silence_exempt}
+                      onCheckedChange={(checked) => autoSaveBooleanField('persistent_silence_exempt', checked)}
+                    />
+                  </SettingField>
+                  <SettingField label={t('settings.persistent.background')} description={t('settings.persistent.backgroundDesc')} layout="row">
+                    <Switch
+                      aria-label={t('settings.persistent.background')}
+                      checked={settingsForm.background_responses_enabled}
+                      onCheckedChange={(checked) => autoSaveBooleanField('background_responses_enabled', checked)}
+                    />
+                  </SettingField>
+                  <div className={cn(SETTINGS_FIELD_GRID, 'pt-4')}>
+                    <SettingField label={t('settings.persistent.timeout')} description={t('settings.persistent.timeoutDesc')} suffix={t('settings.unit.sec')}>
+                      <DraftNumberInput
+                        aria-label={t('settings.persistent.timeout')}
+                        min={0}
+                        max={86400}
+                        emptyValue={0}
+                        value={settingsForm.persistent_first_token_timeout_seconds}
+                        onValueChange={(value) => setSettingsForm(f => ({ ...f, persistent_first_token_timeout_seconds: value }))}
+                        onValueCommit={(value) => {
+                          if (value !== persistedSettings?.persistent_first_token_timeout_seconds) {
+                            void autoSaveSettingsPatch({ persistent_first_token_timeout_seconds: value })
+                          }
+                        }}
+                      />
+                    </SettingField>
+                    <SettingField label={t('settings.persistent.binding')} description={t('settings.persistent.bindingDesc')} suffix={t('settings.unit.hour')}>
+                      <DraftNumberInput
+                        aria-label={t('settings.persistent.binding')}
+                        min={25}
+                        max={168}
+                        emptyValue={25}
+                        value={settingsForm.response_binding_ttl_hours}
+                        onValueChange={(value) => setSettingsForm(f => ({ ...f, response_binding_ttl_hours: value }))}
+                        onValueCommit={(value) => {
+                          if (value !== persistedSettings?.response_binding_ttl_hours) {
+                            void autoSaveSettingsPatch({ response_binding_ttl_hours: value })
+                          }
+                        }}
+                      />
+                    </SettingField>
+                  </div>
                 </div>
               </SettingsCard>
 

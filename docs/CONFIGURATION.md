@@ -445,6 +445,12 @@ Claude / Grok / Antigravity 等中继型账号不经 Resin，始终按第 2、3 
 
 此设置只控制网关生成的身份信息，不保证 Responses 的所有字段原样透传，也不改变上游认证、模型权限或计费规则。管理 API 字段与默认值见 [OpenAI Responses 中转账号](API.md#openai-responses-中转账号)。
 
+### 中转账号的档位计费
+
+添加或编辑自定义 OpenAI Responses 中转账号时，可开启「忽略中转返回的 default 档位」。仅在已确认中转按快速档收费、回显值仍为 `default` 时使用。官方 OpenAI 地址不启用该选项。修改地址后界面会清除勾选。
+
+全局计费策略为 `actual` 时，开启此项会保留实际发出的 Fast 或 Ultrafast 费用，明确回传的 `flex` 等更低档位仍可降价。日志保留请求档位、上游实际档位和计费档位。全局策略为 `requested` 时仍按请求档位计费。
+
 ### 分组级基础并发
 
 账号分组可设置 `base_concurrency_override`（`≥1`，无上限，`null` 表示不覆盖）。基础并发按“账号显式覆盖 > 所属分组中最小的有效值 > 全局 `max_concurrency`”解析；最终动态并发仍会受健康档位、用量保护和智能配速限制。
@@ -479,6 +485,18 @@ Claude / Grok / Antigravity 等中继型账号不经 Resin，始终按第 2、3 
 | `AutoCleanRateLimited` | bool | false | 自动清理 429 账号 |
 | `AutoCleanFullUsage` | bool | false | 自动清理满用量账号 |
 | `AutoCleanError` | bool | false | 自动清理错误状态账号 |
+
+### Codex 重置券自动使用
+
+系统设置中可以独立选择三种触发条件。初次安装均关闭，升级保留原有长窗口和临期配置。
+
+| 触发条件 | 设置字段 | 生效条件 |
+| --- | --- | --- |
+| 5h 耗尽 | `auto_reset_credits_on_5h_exhaustion_enabled` | 共享的 5 小时窗口达到 100%，默认关闭，开启后可能更快耗尽重置券 |
+| 长窗口耗尽 | `auto_reset_credits_on_exhaustion_enabled` | 共享的 7 天或月度窗口达到 100% |
+| 重置券临期 | `auto_reset_credits_enabled` | Plus / Pro 的可用重置券进入 `auto_reset_credits_before_expiry_min` 指定的临期范围 |
+
+启用后立即检查，随后每 5 分钟检查一次。耗尽判断使用实时上游数据，并要求重置时间尚未到达。Spark 专属额度和未知长度的窗口不触发。多个条件同时满足时优先处理临期券，每个账号每轮最多使用一次。消费前再次读取已保存的设置。暂停调度或禁用的账号不参与自动消费。
 
 ### 5h 窗口自动激活
 
@@ -573,6 +591,32 @@ Daybreak 派生别名（如 `gpt-6-sol-daybreak-blue`、`gpt-6.1-sol-daybreak-bl
 Antigravity 模型仍使用「刷新全部模型」。「立即同步官方价」保持仅同步价格，模型发现由定时轮询执行。新协议、特殊权限或特殊计费规则仍可能需要更新程序。
 
 ---
+
+### 持久推理与后台任务
+
+在管理后台的「系统设置 → Codex → 持久推理与后台任务」中调整。也可通过 `PUT /api/admin/settings` 单独更新下列字段。
+
+| 字段 | 默认值 | 含义 |
+| --- | --- | --- |
+| `persistent_first_token_timeout_seconds` | `600` | 0–86400 秒。持续推理的首字等待取该值和全局首字超时的较大值。设 0 跟随全局，全局关闭时仍关闭 |
+| `persistent_silence_exempt` | `true` | 持续推理期间跳过 Codex WebSocket 的业务帧静默超时。Ping/Pong、连接断开、取消和普通轮次的超时仍然有效 |
+| `background_responses_enabled` | `false` | 允许 [HTTP Responses 后台任务](API.md#responses-后台任务)。关闭后已有任务仍可查询、取消并结算 |
+| `response_binding_ttl_hours` | `25` | 25–168 小时。用于新建后台任务和可存储的持久推理 HTTP 中转响应，保留原 Key、上游账号和凭据版本等路由信息 |
+
+启动时会自动为 SQLite 和 PostgreSQL 增加 `system_settings.persistent_settings` 和 `response_bindings`。绑定表只记录路由、状态和结算所需元数据，不保存提示词、推理内容、完整回答或密钥原文。请求记录和响应缓存仍遵循各自的配置。增大绑定保留时间不会延长上游数据保留期、普通会话粘性、无状态历史缓存或单条 WebSocket 的寿命。
+
+后台创建沿用请求鉴权、模型权限和限额，未完成的后台任务另按 Key 的最大并发数限制。提交不自动切换账号重试。即使没有客户端轮询，服务也会定期向上游查询，首次约在受理 15 秒后，未完成时通常每分钟一次。重复查询、流式终态与自动轮询共用一次数据库结算。上游不可用、凭据变更或长期停机都可能妨碍结算，应在更换账号凭据前确认后台任务已结束。过期绑定按小时清理。
+
+### GPT-6.3 Astra 计费
+
+`gpt-6.3-astra`、日期快照和固定推理强度后缀共用独立的[模型价目](https://developers.openai.com/api/docs/models/gpt-6.3-astra)。下表按每百万 Token 的美元价格计算。Fast 费率为同档标准价的两倍。
+
+| API 请求 | 输入 | 缓存读取 | 输出 | 缓存写入 30 分钟 / 12 小时 |
+| --- | ---: | ---: | ---: | ---: |
+| 输入不超过 272,000 Token | 8 | 0.40 | 40 | 10 / 20 |
+| 输入超过 272,000 Token | 16 | 0.80 | 60 | 20 / 40 |
+
+网关对官方 Codex 订阅的 6.3 Astra 请求默认免收长上下文附加费。管理员显式填写的长档价格优先。API Key 中转按 API 档位核算。历史记录不回填订阅标识。接口沿用 `cache_write_5m` 和 `cache_write_1h` 两个短、长缓存写入字段，6.3 Astra 对应 30 分钟和 12 小时。
 
 ## 生图按张计费
 

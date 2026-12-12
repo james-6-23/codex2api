@@ -4,13 +4,14 @@ import (
 	"bytes"
 	"container/list"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"reflect"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -79,6 +80,10 @@ type openAIToolFunc struct {
 
 // openAIContentPart 表示多部分内容中的一项
 type openAIContentPart struct {
+	InputAudio *struct {
+		Format string `json:"format"`
+		Data   string `json:"data"`
+	} `json:"input_audio,omitempty"`
 	Type     string `json:"type"`
 	Text     string `json:"text,omitempty"`
 	ImageURL *struct {
@@ -1879,7 +1884,10 @@ func TranslateRequest(rawJSON []byte) ([]byte, error) {
 	if err := validateChatCompletionFunctionNames(req); err != nil {
 		return nil, err
 	}
-	out := buildChatResponsesRequest(req)
+	out, err := buildChatResponsesRequest(req)
+	if err != nil {
+		return nil, err
+	}
 	if access := gjson.GetBytes(rawJSON, "access_programs"); access.Exists() {
 		out["access_programs"] = json.RawMessage(access.Raw)
 	}
@@ -1900,7 +1908,10 @@ func TranslateChatToResponsesForGrok(rawJSON []byte) ([]byte, error) {
 	if err := validateChatCompletionFunctionNames(req); err != nil {
 		return nil, err
 	}
-	out := buildChatResponsesRequest(req)
+	out, err := buildChatResponsesRequest(req)
+	if err != nil {
+		return nil, err
+	}
 	// Rebuild tools and structured output without Codex-only schema cleanup.
 	if len(req.Tools) > 0 {
 		if tools := convertChatToolsToResponsesForGrok(req.Tools); len(tools) > 0 {
@@ -1998,7 +2009,7 @@ func sanitizeChatCompletionToolHistory(req openAIRequest) openAIRequest {
 	return req
 }
 
-func buildChatResponsesRequest(req openAIRequest) map[string]any {
+func buildChatResponsesRequest(req openAIRequest) (map[string]any, error) {
 	// 构建输出 map（只包含 Codex 需要的字段）
 	out := map[string]any{
 		"model":   req.Model,
@@ -2008,7 +2019,11 @@ func buildChatResponsesRequest(req openAIRequest) map[string]any {
 	}
 
 	// 1. messages → input
-	out["input"] = convertMessagesToInputSlice(req.Messages)
+	input, err := convertMessagesToInputSlice(req.Messages)
+	if err != nil {
+		return nil, err
+	}
+	out["input"] = input
 	normalizeResponsesContentPartTypes(out)
 	normalizeResponsesInputMessageContent(out)
 	normalizeResponsesInputItemIDs(out)
@@ -2063,7 +2078,7 @@ func buildChatResponsesRequest(req openAIRequest) map[string]any {
 		}
 	}
 
-	return out
+	return out, nil
 }
 
 func copyRawJSONField(out map[string]any, name string, raw json.RawMessage) {
@@ -2438,6 +2453,10 @@ type responsesBodyPreparation struct {
 }
 
 func prepareResponsesBodyForOwnerDetailed(rawBody []byte, owner string) responsesBodyPreparation {
+	return prepareResponsesBodyWithHistory(rawBody, owner, "")
+}
+
+func prepareResponsesBodyWithHistory(rawBody []byte, owner, persistentOwner string) responsesBodyPreparation {
 	prevID := gjson.GetBytes(rawBody, "previous_response_id").String()
 	preparation := responsesBodyPreparation{PreviousResponseID: prevID}
 	if prevID != "" {
@@ -2446,12 +2465,16 @@ func prepareResponsesBodyForOwnerDetailed(rawBody []byte, owner string) response
 		// input is plain text or also contains complete tool call/result pairs.
 		// Otherwise a cache miss silently turns a continuation into a new turn.
 		preparation.RequiresLocalContext = true
-		preparation.CacheLookup = getResponseCacheForReplay(owner, prevID)
+		preparation.CacheLookup = lookupCodexHTTPHistory(owner, persistentOwner, prevID)
 		if preparation.CacheLookup.Kind == responseCacheLookupHit {
 			// A new tool pair is not a replay of the parent. Skip expansion only
 			// when overlapping call IDs prove an exact, complete parent prefix.
-			preparation.Bypassed, preparation.InputReplayConflict = responsesHTTPClientReplaysParent(
-				preparation.CacheLookup.Items, gjson.GetBytes(rawBody, "input"))
+			input := gjson.GetBytes(rawBody, "input")
+			preparation.Bypassed, preparation.InputReplayConflict = responsesHTTPClientReplaysParent(preparation.CacheLookup.Items, input)
+			if preparation.CacheLookup.nativeProvenance != nil && !preparation.Bypassed && !persistentHTTPReplayFits(preparation.CacheLookup.Items, input) {
+				preparation.CacheLookup.Kind = responseCacheLookupReconstructionTooLarge
+				preparation.CacheLookup.Items = nil
+			}
 		}
 	}
 	cachedItems := preparation.CacheLookup.Items
@@ -2672,7 +2695,10 @@ func prepareResponsesBodyWithOptions(rawBody []byte, opts responsesBodyPrepareOp
 	// 6c. 修复工具调用/输出的 call_id 配对（issue #414）。
 	// previous_response_id 保留给上游的原生续链场景跳过：历史存于上游服务端，
 	// 本地看似孤儿的输出项是合法续链，不能改写。
-	if !(opts.preservePreviousResponseID && prevID != "") {
+	// Persistent histories can contain pending calls. Never invent a result
+	// or convert a real tool output to a user message in an ordered replay.
+	persistent := isGPT63AstraModel(effortModel) && (isPersistentResponsesRequest(rawBody) || hasPersistentTimingItems(opts.cachedResponseItems))
+	if !persistent && !(opts.preservePreviousResponseID && prevID != "") {
 		repairResponsesToolCallPairing(body)
 	}
 
@@ -2836,50 +2862,49 @@ func normalizeReasoningEffort(effort string) string {
 	}
 }
 
-// normalizeReasoningEffortForModel 在通用钳位基础上按模型放行 max：
-// gpt-5.6 起上游接受 effort=max 并原样回显；旧模型返回
-// "Invalid value: 'max'"，一律钳到 xhigh。
+// A Codex CLI persistent turn uses "disabled" on the wire. Retain the UI
+// spellings until the final model check so they produce an actionable 400
+// instead of silently becoming "high".
 func normalizeReasoningEffortForModel(effort, model string) string {
-	if strings.ToLower(strings.TrimSpace(effort)) == "max" && modelSupportsMaxReasoningEffort(model) {
-		return "max"
+	effort = strings.ToLower(strings.TrimSpace(effort))
+	switch effort {
+	case "max":
+		if modelSupportsMaxReasoningEffort(model) {
+			return effort
+		}
+	case "disabled", "persistent":
+		if isGPT63AstraModel(model) {
+			return effort
+		}
 	}
 	return normalizeReasoningEffort(effort)
 }
 
-// modelSupportsMaxReasoningEffort 判断模型是否支持 reasoning.effort=max
-// （gpt-5.6 及更高版本；带变体后缀如 gpt-5.6-sol 同样识别）。
-// Trusted Access for Cyber 的 gpt-daybreak-*-latest 稳定别名指向 5.6 家族
-// （blue=gpt-5.6-sol、red=gpt-5.6-cyber，issue #624），同样放行。
+// Keep max for new and custom OpenAI models. Match legacy IDs exactly after
+// removing a documented suffix: a similar-looking relay alias is not a GPT-5.
 func modelSupportsMaxReasoningEffort(model string) bool {
-	model = strings.ToLower(strings.TrimSpace(model))
-	if !strings.HasPrefix(model, "gpt-") {
+	id := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(model)), compactOpenAIModelSuffix)
+	if id == "" || id == "daybreak" || strings.HasPrefix(id, "grok-") || strings.HasPrefix(id, "claude-") || strings.HasPrefix(id, "gemini-") {
 		return false
 	}
-	if strings.HasPrefix(model, "gpt-daybreak-") {
-		return true
+	if i := strings.LastIndexByte(id, '-'); i > 0 && isGPT63FixedReasoningEffort(id[i+1:]) {
+		id = id[:i]
 	}
-	version := strings.TrimPrefix(model, "gpt-")
-	if dash := strings.IndexByte(version, '-'); dash >= 0 {
-		version = version[:dash]
+	if n := len(id); n > 11 && id[n-11] == '-' {
+		if _, err := time.Parse(time.DateOnly, id[n-10:]); err == nil {
+			id = id[:n-11]
+		}
 	}
-	parts := strings.Split(version, ".")
-	major, err := strconv.Atoi(parts[0])
-	if err != nil {
+	switch id {
+	case "gpt-5", "gpt-5-mini", "gpt-5-nano", "gpt-5-codex", "codex-mini-latest",
+		"gpt-5.1", "gpt-5.1-codex", "gpt-5.1-codex-mini", "gpt-5.1-codex-max",
+		"gpt-5.2", "gpt-5.2-codex", "gpt-5.2-pro",
+		"gpt-5.3", "gpt-5.3-codex", "gpt-5.3-codex-spark",
+		"gpt-5.4", "gpt-5.4-mini", "gpt-5.4-nano", "gpt-5.4-pro", "gpt-5.4-chat-latest", "gpt-5.4-daybreak",
+		"gpt-5.5", "gpt-5.5-pro":
 		return false
 	}
-	// 只有大版本号的新一代型号（gpt-6-astra、gpt-6）：官方模型页明确列出
-	// Max 档位，按 major > 5 放行；缺少 ".x" 不能当成旧模型钳掉。
-	if major > 5 {
-		return true
-	}
-	if len(parts) < 2 {
-		return false
-	}
-	minor, err := strconv.Atoi(parts[1])
-	if err != nil {
-		return false
-	}
-	return major == 5 && minor >= 6
+	return true
 }
 
 // isAllowedServiceTier 判断 service_tier 是否在上游允许的范围内
@@ -2908,7 +2933,7 @@ func upstreamServiceTier(tier string) (string, bool) {
 }
 
 // convertMessagesToInputSlice 将 OpenAI messages 转换为 Codex input 数组（纯内存操作，零中间序列化）
-func convertMessagesToInputSlice(messages []openAIMessage) []any {
+func convertMessagesToInputSlice(messages []openAIMessage) ([]any, error) {
 	input := make([]any, 0, len(messages))
 	customCalls := make(map[string]bool)
 	for _, message := range messages {
@@ -2918,7 +2943,15 @@ func convertMessagesToInputSlice(messages []openAIMessage) []any {
 			}
 		}
 	}
-	for _, m := range messages {
+	for i, m := range messages {
+		var parts []any
+		if m.Role != "tool" && !(m.Role == "assistant" && len(m.ToolCalls) > 0) {
+			var err error
+			parts, err = buildContentPartsSlice(m.Role, m.Content)
+			if err != nil {
+				return nil, fmt.Errorf("messages[%d]: %w", i, err)
+			}
+		}
 		switch m.Role {
 		case "tool":
 			output, images := toolMessageOutputAndImages(m.Content)
@@ -2980,7 +3013,7 @@ func convertMessagesToInputSlice(messages []openAIMessage) []any {
 				input = append(input, map[string]any{
 					"type":    "message",
 					"role":    "assistant",
-					"content": buildContentPartsSlice("assistant", m.Content),
+					"content": parts,
 				})
 			}
 
@@ -2988,25 +3021,25 @@ func convertMessagesToInputSlice(messages []openAIMessage) []any {
 			input = append(input, map[string]any{
 				"type":    "message",
 				"role":    "developer",
-				"content": buildContentPartsSlice("system", m.Content),
+				"content": parts,
 			})
 
 		default:
 			input = append(input, map[string]any{
 				"type":    "message",
 				"role":    "user",
-				"content": buildContentPartsSlice("user", m.Content),
+				"content": parts,
 			})
 		}
 	}
-	return input
+	return input, nil
 }
 
 // buildContentPartsSlice 将 content（string 或 []contentPart）转为 []any
-func buildContentPartsSlice(role string, raw json.RawMessage) []any {
+func buildContentPartsSlice(role string, raw json.RawMessage) ([]any, error) {
 	parts := make([]any, 0)
 	if len(raw) == 0 {
-		return parts
+		return parts, nil
 	}
 
 	contentType := "input_text"
@@ -3019,18 +3052,37 @@ func buildContentPartsSlice(role string, raw json.RawMessage) []any {
 	case '"':
 		var s string
 		if json.Unmarshal(raw, &s) != nil || s == "" {
-			return parts
+			return parts, nil
 		}
-		return append(parts, map[string]any{"type": contentType, "text": s})
+		return append(parts, map[string]any{"type": contentType, "text": s}), nil
 	case '[':
 		var arr []openAIContentPart
 		if json.Unmarshal(raw, &arr) != nil {
-			return parts
+			return nil, fmt.Errorf("invalid message content parts")
 		}
 		for _, item := range arr {
 			switch item.Type {
 			case "text":
 				parts = append(parts, map[string]any{"type": contentType, "text": item.Text})
+			case "input_audio":
+				if role != "user" || item.InputAudio == nil || item.InputAudio.Data == "" {
+					return nil, fmt.Errorf("input_audio requires a user message with non-empty data")
+				}
+				mime := ""
+				switch strings.ToLower(strings.TrimSpace(item.InputAudio.Format)) {
+				case "wav":
+					mime = "audio/wav"
+				case "mp3":
+					mime = "audio/mpeg"
+				default:
+					return nil, fmt.Errorf("input_audio format must be wav or mp3")
+				}
+				// Validate without allocating another buffer the size of the recording.
+				data := item.InputAudio.Data
+				if n, err := io.Copy(io.Discard, base64.NewDecoder(base64.StdEncoding, strings.NewReader(data))); err != nil || n == 0 {
+					return nil, fmt.Errorf("invalid input_audio base64 data")
+				}
+				parts = append(parts, map[string]any{"type": "input_audio", "audio_url": "data:" + mime + ";base64," + data})
 			case "image_url":
 				if item.ImageURL != nil && item.ImageURL.URL != "" {
 					parts = append(parts, map[string]any{"type": "input_image", "image_url": item.ImageURL.URL})
@@ -3051,9 +3103,9 @@ func buildContentPartsSlice(role string, raw json.RawMessage) []any {
 				}
 			}
 		}
-		return parts
+		return parts, nil
 	default:
-		return parts
+		return parts, nil
 	}
 }
 
@@ -3966,7 +4018,7 @@ type UsageInfo struct {
 	OutputTokens           int `json:"output_tokens,omitempty"`
 	ReasoningTokens        int `json:"reasoning_tokens,omitempty"`
 	CachedTokens           int `json:"cached_tokens,omitempty"`
-	// CacheWrite* 是 Anthropic 提示缓存写入 token（cache_creation_input_tokens 及其 5m/1h 细分）。
+	// CacheWrite* 存放短、长两档缓存写入。Anthropic 为 5m/1h，OpenAI 为 30m/12h。
 	CacheWriteTokens   int `json:"cache_write_tokens,omitempty"`
 	CacheWrite5mTokens int `json:"cache_write_5m_tokens,omitempty"`
 	CacheWrite1hTokens int `json:"cache_write_1h_tokens,omitempty"`

@@ -15,3 +15,14 @@ export function responsesIdentitySettingsFromAccount(
     codex_passthrough_mode: account.codex_passthrough_mode ?? 'off',
   }
 }
+
+export function isCustomResponsesRelay(baseURL: string): boolean {
+  try {
+    const { hostname, protocol } = new URL(baseURL)
+    const host = hostname.replace(/\.+$/, '')
+    return (protocol === 'http:' || protocol === 'https:') && !!host &&
+      !/(^|\.)(openai|chatgpt)\.com$/.test(host)
+  } catch {
+    return false
+  }
+}

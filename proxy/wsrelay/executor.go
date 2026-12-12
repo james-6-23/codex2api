@@ -17,6 +17,7 @@ import (
 	"github.com/codex2api/auth"
 	"github.com/codex2api/proxy"
 	"github.com/codex2api/proxy/internal/jsonbody"
+	"github.com/codex2api/proxy/internal/wssteer"
 	"github.com/gorilla/websocket"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
@@ -286,6 +287,7 @@ func (e *Executor) ExecuteRequestViaWebsocket(
 
 	return &WsResponse{
 		conn:              wc,
+		silenceExempt:     proxy.ResponsesTurnSilenceExempt(ctx),
 		pendingReq:        pr,
 		sessionID:         poolSessionID,
 		manager:           e.manager,
@@ -480,13 +482,15 @@ func (e *Executor) sendRequest(wc *WsConnection, body []byte, requestID string) 
 
 // WsResponse WebSocket 响应包装器
 type WsResponse struct {
-	model       string
-	conn        *WsConnection
-	pendingReq  *PendingRequest
-	sessionID   string
-	manager     *Manager
-	readErrChan chan error
-	closed      bool
+	model string
+	conn  *WsConnection
+	// Per-response only. A later request reusing conn has a separate policy.
+	silenceExempt bool
+	pendingReq    *PendingRequest
+	sessionID     string
+	manager       *Manager
+	readErrChan   chan error
+	closed        bool
 	// apiKey 发起本请求的下游 API Key，用于 response_id → 连接绑定的归属校验。
 	apiKey string
 	// 承载本请求的连接在握手时发出的客户端身份。
@@ -506,6 +510,7 @@ type WsResponse struct {
 	interruptTerminalID   string
 	interruptTerminalSeen bool
 	interruptTimer        *time.Timer
+	steer                 wssteer.Lease
 }
 
 // ReadStream 读取 SSE 流
@@ -520,7 +525,7 @@ func (r *WsResponse) ReadStream(callback func(data []byte) bool) error {
 	}
 
 	for {
-		msgType, payload, err := r.conn.ReadMessage()
+		msgType, payload, err := r.conn.readTurnMessage(r.silenceExempt)
 		if err != nil {
 			// ReadStream only returns successfully after consuming an explicit
 			// response terminal frame. Any socket close here, including 1000/1001,
@@ -732,7 +737,7 @@ func (r *WsResponse) Close() error {
 	//     * 下游写入失败 / ctx 取消 / 上游正常关闭 / 握手失败后未读流 → 流没消费到边界，
 	//       上游可能仍在推送残留帧，复用会串会话(issue #308)。
 	if r.conn != nil {
-		if !r.connBroken && r.streamCompleted && r.interruptResponseID == "" && !r.shouldDiscardOneShotConn() {
+		if !r.connBroken && r.streamCompleted && r.interruptResponseID == "" && r.steer.Parent == "" && !r.shouldDiscardOneShotConn() {
 			r.manager.ReleaseConnection(r.conn)
 		} else {
 			reason := closeUnconsumed

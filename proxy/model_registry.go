@@ -71,7 +71,13 @@ type ModelSyncResult struct {
 	SourceURL    string      `json:"source_url"`
 }
 
+const (
+	astra63Model    = "gpt-6.3-astra"
+	astra63Snapshot = "gpt-6.3-astra-2026-12-11"
+)
+
 var builtinModelInfos = []ModelInfo{
+	modelInfoForID(astra63Model, ModelSourceBuiltin),
 	// gpt-6.2 系列（Astra/Sol）：6.2 代旗舰，先内置兜底，保证冷启动 / 未同步的
 	// 部署也能直接调用，不必等一次同步或一次带清单的请求。官方文档同步与
 	// manifest 学习同样能发现它们（major 6 > 5 放行）。
@@ -447,6 +453,16 @@ func appendReasoningEffortModelInfos(items []ModelInfo, settingsJSON string) []M
 // SupportedModelIDs returns enabled runtime model IDs.
 func SupportedModelIDs(ctx context.Context, db *database.DB) []string {
 	catalog, _ := ListModelCatalog(ctx, db)
+	// Accept a pinned snapshot without advertising another menu item. Explicit
+	// registry entries (including a disabled snapshot) always take precedence.
+	if modelIDInList(astra63Model, catalog.Models) {
+		for _, item := range catalog.Items {
+			if strings.EqualFold(item.ID, astra63Snapshot) {
+				return catalog.Models
+			}
+		}
+		return append(catalog.Models, astra63Snapshot)
+	}
 	return catalog.Models
 }
 

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/codex2api/proxy/internal/wssteer"
 	"github.com/gorilla/websocket"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
@@ -20,13 +21,22 @@ type openAIResponsesWSInterrupt struct {
 	terminalSeen bool
 	finished     bool
 	timer        *time.Timer
+	steer        wssteer.Lease
 }
 
 func (control *openAIResponsesWSInterrupt) send(ctx context.Context, conn *websocket.Conn, payload []byte) error {
 	control.mu.Lock()
 	defer control.mu.Unlock()
-	if control.finished {
+	if control.finished || control.terminalSeen || control.steer.Parent != "" || control.responseID != "" {
 		return ErrResponsesWSInterruptFinished
+	}
+	if gjson.GetBytes(payload, "type").String() == "response.steer" {
+		control.steer.Parent = gjson.GetBytes(payload, "previous_response_id").String()
+		if err := writeOpenAIResponsesWS(ctx, conn, payload); err != nil {
+			_ = conn.Close()
+			return err
+		}
+		return nil
 	}
 	control.responseID = gjson.GetBytes(payload, "response_id").String()
 	if err := writeOpenAIResponsesWS(ctx, conn, payload); err != nil {
@@ -72,6 +82,17 @@ func (control *openAIResponsesWSInterrupt) accept(frame []byte) ([]byte, error) 
 			return nil, err
 		}
 		eventType = "response.completed"
+	}
+	step, err := control.steer.Advance(eventType, frame)
+	if err != nil {
+		return nil, err
+	}
+	switch step {
+	case wssteer.Hold:
+		return frame, nil
+	case wssteer.End:
+		control.finished = true
+		return frame, nil
 	}
 	if isResponsesWSInterruptAck(eventType) {
 		return control.acceptAckLocked(frame)

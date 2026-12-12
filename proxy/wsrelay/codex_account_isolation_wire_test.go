@@ -26,7 +26,7 @@ func TestOfficialWireWebsocketLoginIsolation(t *testing.T) {
 	t.Cleanup(func() { proxy.ApplyRuntimeSettings(old) })
 	settings := old
 	settings.ClientCompatMode = proxy.ClientCompatModeForce
-	const syncedVersion = "0.171.0"
+	const syncedVersion = "0.178.0"
 	settings.CodexSyncedCLIVersion = syncedVersion
 	proxy.ApplyRuntimeSettings(settings)
 	previous := proxy.GetResinConfig()
