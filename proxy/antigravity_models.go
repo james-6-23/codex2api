@@ -367,9 +367,18 @@ func antigravityKnownWireModel(model string) bool {
 	return false
 }
 
+// AntigravityAccountModelIDs projects the account's public choices without
+// enabling customer dispatch. Admin tests can inspect an experimental key.
+func AntigravityAccountModelIDs(account *auth.Account) []string {
+	return antigravityPublicModelsForAccount(account)
+}
+
 func antigravityPublicModelsForAccount(account *auth.Account) []string {
 	if account == nil {
 		return nil
+	}
+	if account.AntigravityAuthKind() == auth.AntigravityAuthKindAPIKey {
+		return googleInteractionsCatalogForAccount(account).publishedIDs()
 	}
 	return AntigravityPublishedModelIDs(account.AntigravityModels())
 }
@@ -382,7 +391,14 @@ func antigravityAccountSupportsPublicModel(account *auth.Account, model string) 
 // antigravityResolvePublicModelForAccount accepts both logical models and old
 // aliases, while requiring the physical backing(s) needed by that contract.
 func antigravityResolvePublicModelForAccount(account *auth.Account, model string) (string, bool) {
-	if account == nil || antigravityRetiredModel(model) {
+	if account == nil {
+		return "", false
+	}
+	if account.AntigravityAuthKind() == auth.AntigravityAuthKindAPIKey {
+		wire, _, err := googleInteractionsCatalogForAccount(account).resolve(model, "")
+		return wire, err == nil
+	}
+	if antigravityRetiredModel(model) {
 		return "", false
 	}
 	wires := AntigravityWireModelIDs(model)
@@ -569,11 +585,15 @@ func antigravityRedirectedModel(model string, reasoning map[string]any) (string,
 // model's default tier, the same one the settings page shows). It returns the rewritten body and the tier ID, or an API error for an
 // effort the model does not offer.
 func antigravityFoldLogicalModel(rawBody []byte, requestModel string) ([]byte, string, *api.APIError) {
+	return antigravityFoldLogicalModelWithEffort(rawBody, requestModel, gjson.GetBytes(rawBody, "reasoning.effort").String())
+}
+
+func antigravityFoldLogicalModelWithEffort(rawBody []byte, requestModel, effort string) ([]byte, string, *api.APIError) {
 	logical, known := antigravityLogicalCompatibilityModel(requestModel)
 	if !known {
 		return rawBody, requestModel, nil
 	}
-	effort := strings.ToLower(strings.TrimSpace(gjson.GetBytes(rawBody, "reasoning.effort").String()))
+	effort = strings.ToLower(strings.TrimSpace(effort))
 	reasoning := map[string]any{}
 	if effort != "" {
 		reasoning["effort"] = effort

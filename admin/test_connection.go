@@ -1128,6 +1128,9 @@ func antigravityDiagnosticModels(account *auth.Account) []string {
 	if account == nil {
 		return nil
 	}
+	if account.AntigravityAuthKind() == auth.AntigravityAuthKindAPIKey {
+		return proxy.AntigravityAccountModelIDs(account)
+	}
 	published := proxy.AntigravityAdminModelIDs(account.AntigravityModels())
 	models := make([]string, 0, len(published))
 	for _, model := range published {

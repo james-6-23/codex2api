@@ -112,6 +112,23 @@ func antigravityModelsForPersistence(models []string) []string {
 	return auth.NormalizeAccountModels(resolved)
 }
 
+// Never turn an explicit, unusable list into the empty-list default.
+func googleInteractionsDeclaredModels(models []string) ([]string, error) {
+	for _, model := range models {
+		if len(proxy.GoogleInteractionsModelIDs([]string{model})) == 0 {
+			return nil, errors.New("Google Interactions only supports public Gemini text models")
+		}
+	}
+	return proxy.GoogleInteractionsModelIDs(models), nil
+}
+
+func googleInteractionsAdminModels(models []string) []string {
+	if len(models) == 0 {
+		models = auth.AntigravityAPIKeyDefaultModelIDs()
+	}
+	return proxy.GoogleInteractionsPublicModelIDs(models)
+}
+
 func antigravityPublishedModels(rawModels []string) []string {
 	return proxy.AntigravityAdminModelIDs(auth.NormalizeAccountModels(rawModels))
 }
@@ -355,6 +372,8 @@ func prepareAntigravityImport(parsed parsedAntigravityCredential, defaultProxyUR
 			return prepared
 		}
 	}
+	// Portable backups preserve the original declarations, including old
+	// aliases. Dispatch filters them without granting defaults on a mismatch.
 	prepared.ModelMapping, err = normalizeAccountModelMapping(document.ModelMapping)
 	if err != nil {
 		prepared.ValidationError = err.Error()
@@ -697,7 +716,11 @@ func (h *Handler) addAntigravityAPIKeyAccount(c *gin.Context, ctx context.Contex
 			return
 		}
 	}
-	models := antigravityModelsForPersistence(requestedModels)
+	models, err := googleInteractionsDeclaredModels(requestedModels)
+	if err != nil {
+		writeError(c, http.StatusBadRequest, err.Error())
+		return
+	}
 	mapping, err := normalizeAccountModelMapping(req.ModelMapping)
 	if err != nil {
 		writeError(c, http.StatusBadRequest, err.Error())
@@ -763,6 +786,15 @@ func (h *Handler) FetchAntigravityModels(c *gin.Context) {
 			return
 		}
 	}
+	if strings.EqualFold(strings.TrimSpace(req.AuthKind), auth.AntigravityAuthKindAPIKey) || strings.TrimSpace(req.APIKey) != "" {
+		models, err := googleInteractionsDeclaredModels(requestedModels)
+		if err != nil {
+			writeError(c, http.StatusBadRequest, err.Error())
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"models": googleInteractionsAdminModels(models)})
+		return
+	}
 	models := antigravityPublishedModelsOrDefault(antigravityModelsForPersistence(requestedModels))
 	c.JSON(http.StatusOK, gin.H{"models": models})
 }
@@ -785,8 +817,9 @@ func (h *Handler) BatchUpdateAntigravityModels(c *gin.Context) {
 			return
 		}
 	}
-	models := antigravityModelsForPersistence(requestedModels)
-	publishedModels := antigravityPublishedModels(models)
+	oauthModels := antigravityModelsForPersistence(requestedModels)
+	keyModels, keyErr := googleInteractionsDeclaredModels(requestedModels)
+	var updatedKey, updatedOAuth bool
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
 	defer cancel()
 	success, failed := 0, 0
@@ -796,6 +829,15 @@ func (h *Handler) BatchUpdateAntigravityModels(c *gin.Context) {
 			failed++
 			continue
 		}
+		isKey := antigravityAuthKindFromRow(row) == auth.AntigravityAuthKindAPIKey
+		models := oauthModels
+		if isKey {
+			if keyErr != nil {
+				failed++
+				continue
+			}
+			models = keyModels
+		}
 		if err := h.db.UpdateCredentials(ctx, id, map[string]interface{}{"models": models}); err != nil {
 			failed++
 			continue
@@ -803,7 +845,21 @@ func (h *Handler) BatchUpdateAntigravityModels(c *gin.Context) {
 		if h.store != nil {
 			h.store.ApplyAccountModels(id, models)
 		}
+		updatedKey = updatedKey || isKey
+		updatedOAuth = updatedOAuth || !isKey
 		success++
+	}
+	publishedModels := []string{}
+	if updatedOAuth {
+		publishedModels = antigravityPublishedModels(oauthModels)
+	}
+	if updatedKey {
+		keyIDs := googleInteractionsAdminModels(keyModels)
+		if updatedOAuth {
+			publishedModels = auth.NormalizeAccountModels(append(publishedModels, keyIDs...))
+		} else {
+			publishedModels = keyIDs
+		}
 	}
 	writeLocalizedJSON(c, http.StatusOK, gin.H{"success": success, "failed": failed, "models": publishedModels})
 }
@@ -1105,7 +1161,11 @@ func (h *Handler) updateAntigravityAPIKeyAccount(c *gin.Context, ctx context.Con
 				return
 			}
 		}
-		models := antigravityModelsForPersistence(requestedModels)
+		models, err := googleInteractionsDeclaredModels(requestedModels)
+		if err != nil {
+			writeError(c, http.StatusBadRequest, err.Error())
+			return
+		}
 		updates["models"] = models
 	}
 	if req.ModelMapping != nil {

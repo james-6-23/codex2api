@@ -75,9 +75,13 @@ func (r *antigravityToolReplay) remember(calls []antigravityFunctionCall) {
 		return
 	}
 	for _, call := range calls {
-		args, err := antigravityGeminiFunctionArguments(call.Arguments)
-		if err != nil {
-			continue
+		// A large integer must not match the signature of a neighboring ID.
+		var args any = map[string]any{}
+		if strings.TrimSpace(call.Arguments) != "" {
+			raw := []byte(call.Arguments)
+			if !json.Valid(raw) || decodeGrokJSONPreservingNumbers(raw, &args) != nil {
+				continue
+			}
 		}
 		if key, ok := r.key(call.CallID, call.Name, args); ok {
 			r.cache.put(key, call.signature, time.Now())

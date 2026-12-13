@@ -80,6 +80,7 @@ func TestIntelligenceSourceSwitchesGrokHTTPFailures(t *testing.T) {
 func TestIntelligenceSourceSwitchesAntigravityUsesDedicatedExecutor(t *testing.T) {
 	h, account, _ := newCodexDiagnosticsTestHandler(t, func(w http.ResponseWriter, r *http.Request) { t.Error("generic relay must not be called") })
 	account.UpstreamType = auth.UpstreamAntigravity
+	account.APIKey, account.AccessToken, account.AntigravityProjectID = "", "test-access", "test-project"
 	account.Models = []string{"gemini-3.8-flash-medium", "claude-sonnet-5-5-low"}
 	calls := 0
 	h.antigravityCapabilityProbe = func(ctx context.Context, a *auth.Account, model string, body []byte, stream bool, egress string) (*http.Response, error) {

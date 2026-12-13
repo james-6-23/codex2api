@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/codex2api/auth"
+	"github.com/tidwall/gjson"
 )
 
 const (
@@ -36,7 +37,7 @@ func TestAntigravityInteractionsRealUpstream(t *testing.T) {
 	}
 	model := strings.TrimSpace(os.Getenv(antigravityInteractionsTestModelEnv))
 	if model == "" {
-		model = "gemini-2.5-flash"
+		model = "gemini-3.5-flash-lite"
 	}
 	if !safeAntigravityIntegrationModel.MatchString(model) {
 		t.Fatalf("%s is not a safe model identifier", antigravityInteractionsTestModelEnv)
@@ -52,7 +53,7 @@ func TestAntigravityInteractionsRealUpstream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	account := &auth.Account{DBID: 1, UpstreamType: auth.UpstreamAntigravity, APIKey: apiKey}
+	account := &auth.Account{DBID: 1, UpstreamType: auth.UpstreamAntigravity, APIKey: apiKey, Models: []string{model}}
 
 	t.Run("json", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
@@ -76,9 +77,8 @@ func TestAntigravityInteractionsRealUpstream(t *testing.T) {
 		if parseErr != nil || !strings.Contains(strings.ToLower(mediaType), "json") {
 			t.Fatalf("Google Interactions JSON content-type=%q", response.Header.Get("Content-Type"))
 		}
-		var envelope map[string]json.RawMessage
-		if err := json.Unmarshal(body, &envelope); err != nil || len(envelope) == 0 {
-			t.Fatalf("Google Interactions returned an invalid/empty JSON envelope: %s", boundedAntigravityIntegrationBody(body, apiKey))
+		if !validGoogleIntegrationResponse(gjson.ParseBytes(body)) {
+			t.Fatal("expected a completed Responses object with text and usage")
 		}
 	})
 
@@ -108,10 +108,16 @@ func TestAntigravityInteractionsRealUpstream(t *testing.T) {
 	})
 }
 
+func validGoogleIntegrationResponse(response gjson.Result) bool {
+	return response.Get("object").String() == "response" && response.Get("status").String() == "completed" &&
+		response.Get("output_text").String() != "" && response.Get("usage.input_tokens").Int() > 0 &&
+		response.Get("usage.output_tokens").Int() > 0
+}
+
 func validateAntigravityInteractionSSE(reader io.Reader) error {
 	scanner := bufio.NewScanner(io.LimitReader(reader, antigravityInteractionsTestBodyLimit+1))
 	scanner.Buffer(make([]byte, 4096), 64<<10)
-	dataEvents := 0
+	var created, delta, completed bool
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if !strings.HasPrefix(line, "data:") {
@@ -121,17 +127,26 @@ func validateAntigravityInteractionSSE(reader io.Reader) error {
 		if payload == "" || payload == "[DONE]" {
 			continue
 		}
-		var envelope map[string]json.RawMessage
-		if err := json.Unmarshal([]byte(payload), &envelope); err != nil || len(envelope) == 0 {
-			return fmt.Errorf("invalid data event JSON")
+		if !gjson.Valid(payload) || completed {
+			return fmt.Errorf("invalid data event or data after completion")
 		}
-		dataEvents++
+		event := gjson.Parse(payload)
+		switch event.Get("type").String() {
+		case "response.created":
+			created = true
+		case "response.output_text.delta":
+			delta = delta || created && event.Get("delta").String() != ""
+		case "response.completed":
+			completed = validGoogleIntegrationResponse(event.Get("response"))
+		case "response.failed", "response.incomplete", "error", "":
+			return fmt.Errorf("failed, incomplete or unrecognized SSE event")
+		}
 	}
 	if err := scanner.Err(); err != nil {
 		return err
 	}
-	if dataEvents == 0 {
-		return fmt.Errorf("no JSON data events observed")
+	if !delta || !completed {
+		return fmt.Errorf("expected Responses creation, text delta and completion with usage")
 	}
 	return nil
 }

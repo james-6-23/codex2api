@@ -1,5 +1,12 @@
 import type { AntigravityQuotaSnapshot } from '../types'
 
+// Google API-key forms accept public Interactions model names. OAuth uses
+// the separately synchronized Cloud Code catalog and its own fallback.
+export const GOOGLE_INTERACTIONS_DEFAULT_MODELS = [
+  'gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-carbon',
+  'gemini-3.8-flash', 'gemini-3.5-flash-lite',
+]
+
 // Fallback only: account-synchronized model discovery takes precedence.
 // These are public gateway IDs, never Cloud Code's private backing IDs.
 // Claude is omitted: available Claude IDs differ per account and only the

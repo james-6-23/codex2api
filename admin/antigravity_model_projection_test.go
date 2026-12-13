@@ -152,7 +152,7 @@ func TestAntigravityPublishedQuotaKeepsDiscoveredModels(t *testing.T) {
 	}
 }
 
-func TestAntigravityAPIKeyAdminModelWritesPersistWireIDs(t *testing.T) {
+func TestAntigravityAPIKeyAdminModelWritesPreservePublicIDs(t *testing.T) {
 	handler, db, _, _ := newImportGroupsTestHandler(t)
 	handler.store = nil
 	ctx := context.Background()
@@ -180,7 +180,7 @@ func TestAntigravityAPIKeyAdminModelWritesPersistWireIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantCreated := []string{"gemini-3.1-pro-low", "gemini-3.7-flash-tiered", "gemini-pro-agent"}
+	wantCreated := []string{"gemini-3.1-pro", "gemini-3.7-flash"}
 	if got := row.GetCredentialStringSlice("models"); !reflect.DeepEqual(got, wantCreated) {
 		t.Fatalf("created persisted models = %v, want %v", got, wantCreated)
 	}
@@ -200,7 +200,7 @@ func TestAntigravityAPIKeyAdminModelWritesPersistWireIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantUpdated := []string{"gemini-3.1-pro-low", "gemini-3.6-flash-high", "gemini-3.6-flash-low", "gemini-3.6-flash-medium", "gemini-pro-agent"}
+	wantUpdated := []string{"gemini-3.1-pro", "gemini-3.6-flash"}
 	if got := row.GetCredentialStringSlice("models"); !reflect.DeepEqual(got, wantUpdated) {
 		t.Fatalf("updated persisted models = %v, want %v", got, wantUpdated)
 	}
@@ -209,7 +209,7 @@ func TestAntigravityAPIKeyAdminModelWritesPersistWireIDs(t *testing.T) {
 	batchContext, _ := gin.CreateTestContext(batch)
 	batchContext.Request = httptest.NewRequest(http.MethodPost, "/api/admin/accounts/antigravity/batch-models", strings.NewReader(`{
 		"ids":[`+itoa(created.ID)+`],
-		"models":["gemini-3.7-flash","claude-sonnet-4-6"]
+		"models":["gemini-3.7-flash","gemini-3.8-flash-high"]
 	}`))
 	batchContext.Request.Header.Set("Content-Type", "application/json")
 	handler.BatchUpdateAntigravityModels(batchContext)
@@ -222,7 +222,7 @@ func TestAntigravityAPIKeyAdminModelWritesPersistWireIDs(t *testing.T) {
 	if err := json.Unmarshal(batch.Body.Bytes(), &batchPayload); err != nil {
 		t.Fatal(err)
 	}
-	wantPublished := []string{"gemini-3.7-flash-low", "gemini-3.7-flash-medium", "gemini-3.7-flash-high", "claude-sonnet-4-6"}
+	wantPublished := []string{"gemini-3.7-flash-low", "gemini-3.7-flash-medium", "gemini-3.7-flash-high", "gemini-3.8-flash-high"}
 	if !reflect.DeepEqual(batchPayload.Models, wantPublished) {
 		t.Fatalf("batch public models = %v, want %v", batchPayload.Models, wantPublished)
 	}
@@ -230,7 +230,7 @@ func TestAntigravityAPIKeyAdminModelWritesPersistWireIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantBatchRaw := []string{"claude-sonnet-4-6", "gemini-3.7-flash-tiered"}
+	wantBatchRaw := []string{"gemini-3.7-flash", "gemini-3.8-flash-high"}
 	if got := row.GetCredentialStringSlice("models"); !reflect.DeepEqual(got, wantBatchRaw) {
 		t.Fatalf("batch persisted models = %v, want %v", got, wantBatchRaw)
 	}
@@ -371,5 +371,61 @@ func TestAntigravityAdminModelChoicesExcludeInternalAndDisabled(t *testing.T) {
 	}
 	if got, err := antigravityConnectionTestModel(account, "gemini-preview-disabled"); err != nil || got != "gemini-preview-disabled" {
 		t.Fatalf("manual diagnosis = %q %v", got, err)
+	}
+}
+
+func TestGoogleInteractionsAdminCatalog(t *testing.T) {
+	h := &Handler{store: auth.NewStore(nil, nil, nil)}
+	t.Cleanup(h.store.Stop)
+	row := &database.AccountRow{ID: 41, Credentials: map[string]any{
+		"upstream_type": auth.UpstreamAntigravity, "api_key": "test-key",
+		"models": []string{"gemini-3.8-flash", "gemini-4-hydrogen-low"},
+	}}
+	want := []string{"gemini-3.8-flash-low", "gemini-3.8-flash-medium", "gemini-3.8-flash-high", "gemini-4-hydrogen-low"}
+	detail := h.buildAccountResponse(row, nil, nil, nil, nil, true)
+	if !reflect.DeepEqual(detail.AntigravityDeclaredModels, row.GetCredentialStringSlice("models")) ||
+		!reflect.DeepEqual(detail.Models, want) || !reflect.DeepEqual(antigravityStateFromRow(row).Catalog.Models, want) {
+		t.Fatalf("declared %v projected %v", detail.AntigravityDeclaredModels, detail.Models)
+	}
+	stripAccountDetailFields(&detail)
+	if detail.AntigravityDeclaredModels != nil {
+		t.Fatal("raw models in summary")
+	}
+	row.Credentials["models"] = []string{"claude-sonnet-4-6"}
+	if len(antigravityStateFromRow(row).Catalog.Models) != 0 {
+		t.Fatal("legacy unsupported list fell back to default models")
+	}
+	delete(row.Credentials, "models")
+	defaults := antigravityStateFromRow(row).Catalog.Models
+	if len(defaults) == 0 || strings.Contains(strings.Join(defaults, ","), "gpt-oss") {
+		t.Fatalf("API-key defaults = %v", defaults)
+	}
+	for _, tc := range []struct {
+		body   string
+		status int
+	}{
+		{`{"auth_kind":"api_key"}`, 200},
+		{`{"auth_kind":"api_key","models":["claude-sonnet-4-6"]}`, 400},
+		{`{"auth_kind":"api_key","models":["gemini-4-hydrogen","gpt-oss-120b-medium"]}`, 400},
+	} {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/api/admin/accounts/antigravity/models", strings.NewReader(tc.body))
+		h.FetchAntigravityModels(c)
+		if rec.Code != tc.status || tc.status == 200 && !strings.Contains(rec.Body.String(), "gemini-4-hydrogen-xhigh") {
+			t.Fatalf("fetch models HTTP %d: %s", rec.Code, rec.Body)
+		}
+	}
+}
+
+func TestGoogleInteractionsProbeRequiresCompletedText(t *testing.T) {
+	for _, raw := range []string{`{"ok":true}`, `{"id":"unconverted","outputs":[]}`, `{"object":"response","status":"completed","output":[]}`, `{"object":"response","status":"incomplete","output":[{"type":"message","content":[{"type":"output_text","text":"hi"}]}]}`} {
+		var envelope map[string]any
+		if err := json.Unmarshal([]byte(raw), &envelope); err != nil {
+			t.Fatal(err)
+		}
+		if antigravityProbeEnvelopeVerified(envelope, "interactions") {
+			t.Fatalf("false positive probe: %s", raw)
+		}
 	}
 }

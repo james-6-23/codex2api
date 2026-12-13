@@ -40,7 +40,7 @@ func (h *Handler) GeminiListModels(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, clientErrorH(c, noAvailableAccountError("")))
 		return
 	}
-	models := geminiNativeModelEntries(h.scopedModels(ctx, row))
+	models := h.scopedGeminiEntries(ctx, row)
 	c.JSON(http.StatusOK, gin.H{"models": models})
 }
 
@@ -80,7 +80,7 @@ func (h *Handler) GeminiGetModel(c *gin.Context) {
 		})
 		return
 	}
-	for _, entry := range geminiNativeModelEntries(h.scopedModels(ctx, row)) {
+	for _, entry := range h.scopedGeminiEntries(ctx, row) {
 		name, _ := entry["name"].(string)
 		if normalizeGeminiPublicModel(name) == modelID {
 			c.JSON(http.StatusOK, entry)
@@ -94,6 +94,18 @@ func (h *Handler) GeminiGetModel(c *gin.Context) {
 			"status":  "NOT_FOUND",
 		},
 	})
+}
+
+// Interactions accounts serve the OpenAI/Anthropic adapters only. The
+// native list and lookup must agree with the OAuth-only execution filter.
+func (h *Handler) scopedGeminiEntries(ctx context.Context, row *database.APIKeyRow) []map[string]any {
+	records := h.scopedModelRecords(ctx, row, nil)
+	for key, record := range records {
+		if !record.nativeGemini {
+			delete(records, key)
+		}
+	}
+	return geminiNativeModelEntries(scopedModelsFromRecords(records))
 }
 
 func geminiNativeModelEntries(models []api.Model) []map[string]any {

@@ -44,12 +44,14 @@ func addAntigravityCatalogRecords(records map[string]*scopedModelRecord, account
 			}
 		}
 	}
+	native := account.AntigravityAuthKind() == auth.AntigravityAuthKindOAuth
 	for _, id := range models {
 		key := strings.ToLower(id)
 		previous := records[key]
 		seen := previous != nil && previous.backing&modelBackingAntigravity != 0
 		addScopedModel(records, id, modelBackingAntigravity, time.Time{}, false)
 		record := records[key]
+		record.nativeGemini = record.nativeGemini || native
 		group, ok := groups[id]
 		if !ok || (seen && previous.dynamicBase != group.ModelID) {
 			// A second route for this ID cannot prove the same grouping.

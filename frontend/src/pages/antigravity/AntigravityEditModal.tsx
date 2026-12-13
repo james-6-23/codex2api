@@ -37,7 +37,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "../../hooks/useToast";
-import { ANTIGRAVITY_DEFAULT_MODELS } from "../../lib/antigravityModels";
+import { GOOGLE_INTERACTIONS_DEFAULT_MODELS } from "../../lib/antigravityModels";
 import { accountLabel, parseModelList } from "../../lib/antigravityQuota";
 import {
   buildSchedulerPatch,
@@ -99,11 +99,11 @@ function editDraftFromAccount(account: AccountRow): EditDraft {
     authKind,
     authJson: "",
     apiKey: "",
-    models: (account.models?.length
+    models: (account.antigravity_declared_models ?? (account.models?.length
       ? account.models
       : authKind === "api_key"
-        ? ANTIGRAVITY_DEFAULT_MODELS
-        : []
+        ? GOOGLE_INTERACTIONS_DEFAULT_MODELS
+        : [])
     ).join("\n"),
     modelMapping: account.model_mapping ?? "",
     proxyUrl: account.proxy_url ?? "",
@@ -276,7 +276,9 @@ export default function AntigravityEditModal({
     }
     if (editDraft.authKind === "api_key") {
       if (editDraft.apiKey.trim()) payload.api_key = editDraft.apiKey.trim();
-      payload.models = parseModelList(editDraft.models);
+      if (editDraft.models !== editDraftFromAccount(editingAccount).models) {
+        payload.models = parseModelList(editDraft.models);
+      }
       payload.model_mapping = editDraft.modelMapping.trim();
     }
     setEditing(true);

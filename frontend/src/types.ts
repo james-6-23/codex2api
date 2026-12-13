@@ -520,6 +520,7 @@ export interface AccountRow {
   claude_auth_kind?: ClaudeAuthKind | string
   claude_base_url?: string
   antigravity_auth_kind?: 'oauth' | 'api_key' | string
+  antigravity_declared_models?: string[]
   agent_identity?: boolean
   grok_auth_kind?: string
   /** Safe, allowlisted User-Agent observed/generated for Claude upstream calls. */

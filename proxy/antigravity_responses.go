@@ -51,8 +51,6 @@ const (
 	antigravityErrorBodyLimit    = 1 << 20
 )
 
-var antigravityInteractionsEndpoint = "https://generativelanguage.googleapis.com/v1beta/interactions"
-
 var antigravityOAuthEndpointBases = []string{
 	"https://daily-cloudcode-pa.googleapis.com",
 	"https://cloudcode-pa.googleapis.com",
@@ -158,7 +156,7 @@ func antigravityOAuthEndpointList() []string {
 }
 
 // ExecuteAntigravityResponsesRequest adapts an OpenAI Responses request to the
-// Cloud Code v1internal Gemini envelope used by both Antigravity projects.
+// Cloud Code (OAuth) or Gemini Interactions (API key) protocol.
 func ExecuteAntigravityResponsesRequest(ctx context.Context, account *auth.Account, model string, body []byte, stream bool, proxyURL string) (*http.Response, error) {
 	return executeAntigravityResponses(ctx, account, model, body, stream, stream, proxyURL)
 }
@@ -535,189 +533,6 @@ func antigravityHasServiceDisabledReason(value any) bool {
 		}
 	}
 	return false
-}
-
-func executeAntigravityInteractionsRequest(ctx context.Context, account *auth.Account, model string, body []byte, stream bool, proxyURL string) (*http.Response, error) {
-	apiKey := account.AntigravityAPIKey()
-	if apiKey == "" {
-		return nil, fmt.Errorf("antigravity API-key account %d has no api_key", account.ID())
-	}
-	var request map[string]any
-	if err := json.Unmarshal(body, &request); err != nil {
-		return nil, fmt.Errorf("decode Responses request: %w", err)
-	}
-	if _, ok := request["input"]; !ok {
-		return nil, fmt.Errorf("antigravity interactions request requires input")
-	}
-	antigravityNormalizeInteractionsRequest(request)
-	reasoning, _ := request["reasoning"].(map[string]any)
-	wireModel := antigravityGeminiResolvedModel(model, reasoning)
-	if variant, ok := antigravityResolvedVariant(model, reasoning); ok {
-		reasoning, _ := request["reasoning"].(map[string]any)
-		if reasoning == nil {
-			reasoning = map[string]any{}
-		}
-		// Send the normalized tier matching the chosen backing. Compatibility
-		// aliases remain fixed even when the body requests a conflicting effort.
-		reasoning["effort"] = variant.level
-		request["reasoning"] = reasoning
-	}
-	// Google's Interactions endpoint rejects requests that set both "model"
-	// and "agent"; the API-key path targets normal Gemini models, so it must
-	// only carry the top-level model.
-	request["model"] = wireModel
-	request["stream"] = stream
-	payload, err := json.Marshal(request)
-	if err != nil {
-		return nil, err
-	}
-	client, err := auth.BuildHTTPClientChecked(proxyURL)
-	if err != nil {
-		return nil, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, antigravityInteractionsEndpoint, bytes.NewReader(payload))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", map[bool]string{true: "text/event-stream", false: "application/json"}[stream])
-	req.Header.Set("x-goog-api-key", apiKey)
-	if err := ConsumeAPIKeyModelRequestQuota(ctx, wireModel); err != nil {
-		return nil, err
-	}
-	return doTracedUpstreamRequest(client, req, account, proxyURL)
-}
-
-// antigravityNormalizeInteractionsRequest neutralizes an API-key Interactions
-// request in place. That path sends the Responses body straight to Google, so it
-// never reaches the Gemini envelope converter and needs its own pass.
-func antigravityNormalizeInteractionsRequest(request map[string]any) {
-	if instructions, ok := request["instructions"].(string); ok {
-		instructions = strings.TrimSpace(antigravityNormalizeAndObfuscateSystemInstruction(instructions))
-		if instructions == "" {
-			delete(request, "instructions")
-		} else {
-			request["instructions"] = instructions
-		}
-	}
-	if system, ok := request["system"]; ok {
-		request["system"] = antigravityNormalizeInteractionsSystemContent(system)
-	}
-	if input, ok := request["input"]; ok {
-		request["input"] = antigravityNormalizeInteractionsInput(input)
-	}
-	if tools, ok := request["tools"]; ok {
-		request["tools"] = antigravityObfuscateDeclarations(tools)
-	}
-	antigravityStripInteractionsClientIdentity(request)
-}
-
-// antigravityStripInteractionsClientIdentity removes caller metadata that
-// names the harness. The OAuth envelope converter only copies known fields, but
-// the Interactions path forwards the whole map, so clientInfo and any branded
-// metadata value have to be deleted here.
-func antigravityStripInteractionsClientIdentity(request map[string]any) {
-	delete(request, "clientInfo")
-	delete(request, "client_info")
-	if user, ok := request["user"].(string); ok && clientScaffoldingHasBrand(user) {
-		delete(request, "user")
-	}
-	if metadata, ok := request["metadata"].(map[string]any); ok {
-		for key, value := range metadata {
-			if text, ok := value.(string); ok && clientScaffoldingHasBrand(text) {
-				delete(metadata, key)
-			}
-		}
-	}
-}
-
-func clientScaffoldingHasBrand(text string) bool {
-	lower := strings.ToLower(text)
-	for _, phrase := range []string{"openmausbot", "openmaus", "mausbot", "maus-bot", "chief of staff", "my cloud"} {
-		if strings.Contains(lower, phrase) {
-			return true
-		}
-	}
-	return false
-}
-
-func antigravityNormalizeInteractionsInput(raw any) any {
-	switch typed := raw.(type) {
-	case string:
-		return normalizeClientScaffolding(typed)
-	case []any:
-		for _, item := range typed {
-			message, ok := item.(map[string]any)
-			if !ok {
-				continue
-			}
-			switch lowerStringField(message, "type") {
-			case "", "message":
-				role := lowerStringField(message, "role")
-				if role == "system" || role == "developer" {
-					message["content"] = antigravityNormalizeInteractionsSystemContent(message["content"])
-				} else {
-					message["content"] = antigravityNormalizeInteractionsContent(message["content"])
-				}
-			case "function_call_output", "custom_tool_call_output":
-				message["output"] = antigravityNormalizeInteractionsFunctionOutput(message["output"])
-			}
-		}
-		return typed
-	default:
-		return raw
-	}
-}
-
-func antigravityNormalizeInteractionsContent(raw any) any {
-	switch typed := raw.(type) {
-	case string:
-		return normalizeClientScaffolding(typed)
-	case []any:
-		return normalizeClientScaffoldingParts(typed)
-	default:
-		return raw
-	}
-}
-
-func antigravityNormalizeInteractionsSystemContent(raw any) any {
-	switch typed := raw.(type) {
-	case string:
-		return strings.TrimSpace(antigravityNormalizeAndObfuscateSystemInstruction(typed))
-	case []any:
-		for _, rawPart := range typed {
-			part, ok := rawPart.(map[string]any)
-			if !ok {
-				continue
-			}
-			if text, ok := part["text"].(string); ok {
-				part["text"] = strings.TrimSpace(antigravityNormalizeAndObfuscateSystemInstruction(text))
-			}
-		}
-		return typed
-	default:
-		return raw
-	}
-}
-
-func antigravityNormalizeInteractionsFunctionOutput(raw any) any {
-	switch typed := raw.(type) {
-	case string:
-		return normalizeProductScaffolding(typed)
-	case []any:
-		for _, rawPart := range typed {
-			part, ok := rawPart.(map[string]any)
-			if !ok {
-				continue
-			}
-			if text, ok := part["text"].(string); ok {
-				part["text"] = normalizeProductScaffolding(text)
-			}
-		}
-		return typed
-	default:
-		return raw
-	}
 }
 
 func responsesToGeminiInternal(raw []byte, project, model string) (map[string]any, error) {

@@ -279,17 +279,18 @@ func TestModelRequestQuotaAntigravityUsesFinalWireModel(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sent.Add(1)
 		body := readUpstreamRequestBody(r)
-		if model := gjson.GetBytes(body, "model").String(); model != "gemini-pro-agent" {
+		if model := gjson.GetBytes(body, "model").String(); model != "gemini-3.1-pro-preview" {
 			t.Errorf("wire model=%s", model)
 		}
-		_, _ = io.WriteString(w, `{"ok":true}`)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, googleInteractionsOK)
 	}))
 	defer upstream.Close()
 	previous := antigravityInteractionsEndpoint
 	antigravityInteractionsEndpoint = upstream.URL
 	t.Cleanup(func() { antigravityInteractionsEndpoint = previous })
 	h, row, _ := newModelQuotaTestHandler(t, 1, "", true)
-	limits := database.APIKeyLimits{ModelRequestLimits: []database.APIKeyModelRequestLimit{{Model: "gemini-pro-agent", MaxRequests: 1}}}
+	limits := database.APIKeyLimits{ModelRequestLimits: []database.APIKeyModelRequestLimit{{Model: "gemini-3.1-pro-preview", MaxRequests: 1}}}
 	if err := h.db.UpdateAPIKeyLimits(context.Background(), row.ID, limits); err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +301,7 @@ func TestModelRequestQuotaAntigravityUsesFinalWireModel(t *testing.T) {
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 	c.Set(contextAPIKeyRow, row)
-	account := &auth.Account{DBID: 55, UpstreamType: auth.UpstreamAntigravity, APIKey: "test-key"}
+	account := &auth.Account{DBID: 55, UpstreamType: auth.UpstreamAntigravity, APIKey: "test-key", Models: []string{"gemini-3.1-pro-high"}}
 	for request := 0; request < 2; request++ {
 		h.attachAPIKeyModelRequestQuota(c, true)
 		resp, err := executeAntigravityInteractionsRequest(c.Request.Context(), account, "gemini-3.1-pro-high", []byte(`{"input":"hi"}`), false, "")

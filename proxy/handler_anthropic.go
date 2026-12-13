@@ -915,7 +915,7 @@ func (h *Handler) Messages(c *gin.Context) {
 			upstreamEndpoint = relayUpstreamEndpointForProtocol(account, GrokProtocolMessages, attemptEffectiveModel)
 		}
 		if account.IsAntigravityAPI() {
-			upstreamEndpoint = antigravityUpstreamEndpoint(true)
+			upstreamEndpoint = antigravityGenerationEndpoint(account, true)
 		}
 
 		apiKey := strings.TrimPrefix(c.GetHeader("Authorization"), "Bearer ")
@@ -1063,11 +1063,17 @@ func (h *Handler) Messages(c *gin.Context) {
 				// SSE——翻译恒置 stream:true，非流式客户端也是在网关侧聚合的，
 				// 所以上游默认取流，不跟随下游 stream 标志。例外是非流式客户端要思考
 				// 内容:上游流式几乎不下发 thought 摘要,改取非流式再回放成 SSE（issue #752）。
-				// Antigravity 只认原生公共模型 ID，不做别名映射。
 				toolCtx := withAntigravityToolSession(upstreamCtx, apiKeyID, sessionIdentity)
 				resp, reqErr = executeHTTPWithContinuousRetryKeepalive(upstreamCtx, func() (*http.Response, error) {
 					if bufferAntigravity {
 						return ExecuteAntigravityResponsesRequestBuffered(toolCtx, account, attemptEffectiveModel, upstreamBody, proxyURL)
+					}
+					if account.AntigravityAuthKind() == auth.AntigravityAuthKindAPIKey {
+						var err error
+						upstreamBody, err = googleInteractionsControls(upstreamBody, canonicalBody, GrokProtocolMessages)
+						if err != nil {
+							return nil, err
+						}
 					}
 					return ExecuteAntigravityResponsesRequest(toolCtx, account, attemptEffectiveModel, upstreamBody, true, proxyURL)
 				})

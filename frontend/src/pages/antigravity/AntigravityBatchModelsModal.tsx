@@ -5,7 +5,7 @@ import { api } from "../../api";
 import Modal from "../../components/Modal";
 import { Button } from "@/components/ui/button";
 import { useToast } from "../../hooks/useToast";
-import { ANTIGRAVITY_DEFAULT_MODELS } from "../../lib/antigravityModels";
+import { GOOGLE_INTERACTIONS_DEFAULT_MODELS } from "../../lib/antigravityModels";
 import { parseModelList } from "../../lib/antigravityQuota";
 import { getErrorMessage } from "../../utils/error";
 import { DefaultModelChips, FieldHint, FieldLabel, TEXTAREA_CLASS } from "./AntigravityFormFields";
@@ -26,11 +26,11 @@ export default function AntigravityBatchModelsModal({
 }) {
   const { t } = useTranslation();
   const { showToast } = useToast();
-  const [models, setModels] = useState(ANTIGRAVITY_DEFAULT_MODELS.join("\n"));
+  const [models, setModels] = useState(GOOGLE_INTERACTIONS_DEFAULT_MODELS.join("\n"));
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (show) setModels(ANTIGRAVITY_DEFAULT_MODELS.join("\n"));
+    if (show) setModels(GOOGLE_INTERACTIONS_DEFAULT_MODELS.join("\n"));
   }, [show]);
 
   const parsed = parseModelList(models);

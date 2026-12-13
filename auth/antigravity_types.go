@@ -24,8 +24,7 @@ const (
 	AntigravityUserProjectIDCredentialKey = "antigravity_user_project_id"
 
 	// AntigravityExperimentalInteractionsEnv gates the API-key Interactions
-	// executor. Its request/response wire adapter is still incomplete, so live
-	// inference is fail-closed unless an operator explicitly opts in.
+	// executor until its Gemini protocol is verified against live accounts.
 	AntigravityExperimentalInteractionsEnv = "ANTIGRAVITY_ENABLE_EXPERIMENTAL_INTERACTIONS"
 )
 
@@ -71,7 +70,7 @@ func (a *Account) AntigravityAuthKind() string {
 }
 
 // AntigravityDispatchEnabled keeps OAuth inference enabled while failing the
-// incomplete API-key Interactions adapter closed by default. Explicit admin
+// experimental API-key Interactions adapter closed by default. Explicit admin
 // capability probes bypass this dispatch gate and can still validate a key.
 func (a *Account) AntigravityDispatchEnabled() bool {
 	kind := a.AntigravityAuthKind()
@@ -113,6 +112,18 @@ func AntigravityDefaultModelIDs() []string {
 	}
 }
 
+// AntigravityAPIKeyDefaultModelIDs contains public Gemini text model IDs,
+// independent of the OAuth channel's Cloud Code backing catalog.
+func AntigravityAPIKeyDefaultModelIDs() []string {
+	return []string{
+		"gemini-4-hydrogen",
+		"gemini-4-neon",
+		"gemini-4-carbon",
+		"gemini-3.8-flash",
+		"gemini-3.5-flash-lite",
+	}
+}
+
 // AntigravityModels returns the explicit/synchronized catalog or safe defaults.
 func (a *Account) AntigravityModels() []string {
 	if a == nil {
@@ -124,6 +135,12 @@ func (a *Account) AntigravityModels() []string {
 		return nil
 	}
 	models := a.Models
+	if strings.TrimSpace(a.APIKey) != "" {
+		if len(models) == 0 {
+			return AntigravityAPIKeyDefaultModelIDs()
+		}
+		return cloneStringSlice(models)
+	}
 	if len(models) == 0 {
 		models = AntigravityDefaultModelIDs()
 	}

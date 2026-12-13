@@ -7,7 +7,7 @@ import type { AccountGroup } from "../../types";
 import AccountGroupMultiSelect from "../../components/AccountGroupMultiSelect";
 import { ConfigCard } from "../../components/AccountConfigCards";
 import { ProxyField } from "../../components/ProxyField";
-import { ANTIGRAVITY_DEFAULT_MODELS } from "../../lib/antigravityModels";
+import { GOOGLE_INTERACTIONS_DEFAULT_MODELS } from "../../lib/antigravityModels";
 import { parseModelList } from "../../lib/antigravityQuota";
 import { formatProxyDisplayURL } from "../../lib/accountProxyBinding";
 import { Input } from "@/components/ui/input";
@@ -161,7 +161,7 @@ export function DefaultModelChips({
   const selected = new Set(current.map((model) => model.toLowerCase()));
   return (
     <div className="flex flex-wrap gap-1.5">
-      {ANTIGRAVITY_DEFAULT_MODELS.map((model) => {
+      {GOOGLE_INTERACTIONS_DEFAULT_MODELS.map((model) => {
         const active = selected.has(model.toLowerCase());
         return (
           <button
@@ -237,7 +237,7 @@ export function APIKeyModelFields({
         />
         <FieldHint>{t("antigravity.modelMappingHint")}</FieldHint>
       </label>
-      <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+      <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs [overflow-wrap:anywhere] text-amber-700 dark:text-amber-300">
         {t("antigravity.interactionsExperimental")}
       </div>
     </div>

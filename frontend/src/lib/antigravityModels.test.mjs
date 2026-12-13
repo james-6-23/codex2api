@@ -3,10 +3,19 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import {
   ANTIGRAVITY_DEFAULT_MODELS,
+  GOOGLE_INTERACTIONS_DEFAULT_MODELS,
   isAntigravityDisabledModel,
   orderAntigravityTestModels,
   resolveAntigravityTestModelSelection,
 } from './antigravityModels.ts'
+
+test('API-key model forms follow the Gemini Interactions defaults', () => {
+  const source = readFileSync(new URL('../../../auth/antigravity_types.go', import.meta.url), 'utf8')
+  const defaults = source.split('func AntigravityAPIKeyDefaultModelIDs()')[1].split('\n}')[0]
+  const ids = Array.from(defaults.matchAll(/"([^"]+)"/g), match => match[1])
+  assert.deepEqual(GOOGLE_INTERACTIONS_DEFAULT_MODELS, ids)
+  assert.ok(ids.every(id => id.startsWith('gemini-') && !id.includes('tiered')))
+})
 
 test('frontend fallbacks match public backend IDs including Flash 3.8', () => {
   const source = readFileSync(new URL('../../../proxy/antigravity_models.go', import.meta.url), 'utf8')

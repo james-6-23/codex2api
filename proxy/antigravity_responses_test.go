@@ -748,41 +748,8 @@ func TestResponsesToGeminiInternalIgnoresCodexAdditionalToolsItem(t *testing.T) 
 	}
 }
 
-func TestAntigravityInteractionsRequestEndpointHeadersAndBody(t *testing.T) {
-	var gotPath string
-	var gotAPIKey string
-	var gotAccept string
-	var gotBody map[string]any
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotPath = r.URL.Path
-		gotAPIKey = r.Header.Get("x-goog-api-key")
-		gotAccept = r.Header.Get("Accept")
-		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
-			t.Errorf("decode body: %v", err)
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"ok":true}`)
-	}))
-	defer server.Close()
-	previousEndpoint := antigravityInteractionsEndpoint
-	antigravityInteractionsEndpoint = server.URL + "/v1beta/interactions"
-	defer func() { antigravityInteractionsEndpoint = previousEndpoint }()
-
-	account := &auth.Account{DBID: 55, UpstreamType: auth.UpstreamAntigravity, APIKey: "google-key"}
-	resp, err := executeAntigravityInteractionsRequest(context.Background(), account, "gemini-2.5-flash", []byte(`{"input":"hello","temperature":0.2}`), true, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if gotPath != "/v1beta/interactions" || gotAPIKey != "google-key" || gotAccept != "text/event-stream" {
-		t.Fatalf("request path=%q key=%q accept=%q", gotPath, gotAPIKey, gotAccept)
-	}
-	if gotBody["input"] != "hello" || gotBody["model"] != "gemini-2.5-flash" || gotBody["stream"] != true {
-		t.Fatalf("request body = %#v", gotBody)
-	}
-}
-
 func TestAntigravityInteractionsLogicalModelsUseRequestedEffort(t *testing.T) {
+	withAntigravityExposeThoughts(t, true)
 	requests := make(chan map[string]any, 4)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request map[string]any
@@ -791,20 +758,20 @@ func TestAntigravityInteractionsLogicalModelsUseRequestedEffort(t *testing.T) {
 		}
 		requests <- request
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"ok":true}`)
+		_, _ = io.WriteString(w, googleInteractionsOK)
 	}))
 	defer server.Close()
 	previousEndpoint := antigravityInteractionsEndpoint
 	antigravityInteractionsEndpoint = server.URL + "/v1beta/interactions"
 	defer func() { antigravityInteractionsEndpoint = previousEndpoint }()
 
-	account := &auth.Account{DBID: 56, UpstreamType: auth.UpstreamAntigravity, APIKey: "google-key"}
+	account := &auth.Account{DBID: 56, UpstreamType: auth.UpstreamAntigravity, APIKey: "google-key", Models: []string{"gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.1-pro"}}
 	for _, test := range []struct {
 		model, effort, wire, normalized string
 	}{
-		{model: "gemini-3.6-flash", effort: "max", wire: "gemini-3.6-flash-high", normalized: "high"},
-		{model: "gemini-3.7-flash", effort: "medium", wire: "gemini-3.7-flash-tiered", normalized: "medium"},
-		{model: "gemini-3.1-pro", effort: "medium", wire: "gemini-pro-agent", normalized: "high"},
+		{model: "gemini-3.6-flash", effort: "max", wire: "gemini-3.6-flash", normalized: "high"},
+		{model: "gemini-3.7-flash", effort: "medium", wire: "gemini-3.7-flash", normalized: "medium"},
+		{model: "gemini-3.1-pro", effort: "medium", wire: "gemini-3.1-pro-preview", normalized: "high"},
 	} {
 		t.Run(test.model+"/"+test.effort, func(t *testing.T) {
 			body := []byte(`{"input":"hello","reasoning":{"effort":"` + test.effort + `","summary":"auto"}}`)
@@ -817,9 +784,9 @@ func TestAntigravityInteractionsLogicalModelsUseRequestedEffort(t *testing.T) {
 			if request["model"] != test.wire {
 				t.Fatalf("wire model = %v, want %s", request["model"], test.wire)
 			}
-			reasoning, ok := request["reasoning"].(map[string]any)
-			if !ok || reasoning["effort"] != test.normalized || reasoning["summary"] != "auto" {
-				t.Fatalf("reasoning = %#v, want effort=%s with summary preserved", request["reasoning"], test.normalized)
+			reasoning, ok := request["generation_config"].(map[string]any)
+			if !ok || reasoning["thinking_level"] != test.normalized || reasoning["thinking_summaries"] != "auto" {
+				t.Fatalf("reasoning = %#v, want effort=%s with summary preserved", request["generation_config"], test.normalized)
 			}
 		})
 	}
@@ -827,29 +794,9 @@ func TestAntigravityInteractionsLogicalModelsUseRequestedEffort(t *testing.T) {
 
 func TestAntigravityInteractionsRequestRequiresInputBeforeNetwork(t *testing.T) {
 	account := &auth.Account{DBID: 55, UpstreamType: auth.UpstreamAntigravity, APIKey: "google-key"}
-	_, err := executeAntigravityInteractionsRequest(context.Background(), account, "gemini-2.5-flash", []byte(`{"instructions":"missing input"}`), true, "")
+	_, err := executeAntigravityInteractionsRequest(context.Background(), account, "gemini-3.8-flash", []byte(`{"instructions":"missing input"}`), true, "")
 	if err == nil || !strings.Contains(err.Error(), "requires input") {
 		t.Fatalf("error = %v", err)
-	}
-}
-
-func TestAntigravityInteractionsPayloadAssumptionIsExplicit(t *testing.T) {
-	var request map[string]any
-	body := []byte(`{"input":"hello","temperature":0.2}`)
-	if err := json.Unmarshal(body, &request); err != nil {
-		t.Fatal(err)
-	}
-	request["model"] = "gemini-2.5-flash"
-	request["agent"] = "antigravity-preview-05-2026"
-	request["stream"] = true
-	payload, err := json.Marshal(request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, fragment := range [][]byte{[]byte(`"input":"hello"`), []byte(`"model":"gemini-2.5-flash"`), []byte(`"agent":"antigravity-preview-05-2026"`), []byte(`"stream":true`)} {
-		if !bytes.Contains(payload, fragment) {
-			t.Fatalf("payload %s missing %s", payload, fragment)
-		}
 	}
 }
 

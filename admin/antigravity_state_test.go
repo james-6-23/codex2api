@@ -136,12 +136,13 @@ func TestAntigravityOAuthSyncUsesControlPlaneRefresh(t *testing.T) {
 func TestAntigravityCapabilityProbePersistsSuccessfulInteractionsObservation(t *testing.T) {
 	handler, db, id := newAntigravityStateTestHandler(t, map[string]any{
 		"upstream_type": auth.UpstreamAntigravity, "api_key": "api-secret", "models": []string{"gemini-3.6-flash-low", "gemini-3.6-flash-medium", "gemini-3.6-flash-high"},
+		"model_mapping": `{"fast":"gemini-3.6-flash-medium"}`,
 	})
 	handler.antigravityCapabilityProbe = func(_ context.Context, account *auth.Account, model string, body []byte, stream bool, _ string) (*http.Response, error) {
 		if account.AntigravityAPIKey() != "api-secret" || model != "gemini-3.6-flash-low" || stream || !strings.Contains(string(body), `"max_output_tokens":1`) {
 			t.Fatalf("probe args account=%+v model=%q body=%s stream=%v", account, model, body, stream)
 		}
-		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json; charset=utf-8"}}, Body: io.NopCloser(strings.NewReader(`{"id":"interaction-1","outputs":[]}`))}, nil
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json; charset=utf-8"}}, Body: io.NopCloser(strings.NewReader(`{"id":"resp_1","object":"response","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"OK"}]}]}`))}, nil
 	}
 	recorder := callAntigravityAdminHandler(t, http.MethodPost, "/probe", id, handler.ProbeAntigravityAccountCapabilities)
 	if recorder.Code != http.StatusOK {
@@ -220,7 +221,7 @@ func TestAntigravityStateCapabilityTimestampRoundTrip(t *testing.T) {
 	observed := time.Date(2026, 8, 21, 12, 0, 0, 0, time.UTC)
 	encoded, _ := json.Marshal([]antigravityCapabilityObservation{{CredentialGeneration: 3, Protocol: "interactions", ModelID: "gemini-pro-agent", Status: "ok", Verified: true, Source: "explicit_probe", ObservedAt: observed}})
 	state := antigravityStateFromRow(&database.AccountRow{ID: 1, CredentialGeneration: 3, Credentials: map[string]any{
-		"upstream_type": auth.UpstreamAntigravity, "api_key": "secret", "antigravity_capabilities": string(encoded),
+		"upstream_type": auth.UpstreamAntigravity, "api_key": "secret", "models": []string{"gemini-pro-agent"}, "antigravity_capabilities": string(encoded),
 	}})
 	if len(state.Capabilities) != 1 || !state.Capabilities[0].ObservedAt.Equal(observed) || state.Capabilities[0].ModelID != "gemini-3.1-pro-high" {
 		t.Fatalf("state capabilities = %+v", state.Capabilities)

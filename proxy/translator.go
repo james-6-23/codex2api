@@ -2755,6 +2755,10 @@ func prepareResponsesBodyWithOptions(rawBody []byte, opts responsesBodyPrepareOp
 // PrepareOpenAIResponsesBody keeps native OpenAI Responses requests compatible
 // without applying Codex-specific fields such as store/include/tool injection.
 func PrepareOpenAIResponsesBody(rawBody []byte) []byte {
+	return prepareRelayResponsesBody(rawBody, true)
+}
+
+func prepareRelayResponsesBody(rawBody []byte, allowImageInjection bool) []byte {
 	var body map[string]any
 	// Native schema constraints and future provider fields can contain integers
 	// beyond float64's exact range. Shape-only compatibility must preserve them.
@@ -2793,7 +2797,7 @@ func PrepareOpenAIResponsesBody(rawBody []byte) []byte {
 	normalizeResponsesToolChoice(body)
 	normalizeResponsesContentPartTypes(body)
 	normalizeResponsesInputMessageContent(body)
-	if shouldInjectOpenAIResponsesImageGenerationTool(body) {
+	if allowImageInjection && shouldInjectOpenAIResponsesImageGenerationTool(body) {
 		ensureResponsesImageGenerationTool(body)
 	}
 	moveTopLevelResponsesImageOptions(body)

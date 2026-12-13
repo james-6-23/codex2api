@@ -190,9 +190,9 @@ func antigravityStateFromRow(row *database.AccountRow) *antigravityAccountState 
 			state.Catalog.Source = "declared"
 		}
 		if len(rawModels) == 0 {
-			rawModels = auth.AntigravityDefaultModelIDs()
 			state.Catalog.Source = "default"
 		}
+		state.Catalog.Models = googleInteractionsAdminModels(rawModels)
 		state.Catalog.Verified = row.GetCredentialBool("antigravity_catalog_verified")
 		state.Catalog.Synchronized = strings.TrimSpace(row.GetCredential("antigravity_catalog_source")) != ""
 		state.Catalog.ObservedAt = state.LastSyncAttemptAt
@@ -213,8 +213,8 @@ func antigravityStateFromRow(row *database.AccountRow) *antigravityAccountState 
 		state.Catalog.Verified = state.LastSyncedAt != "" && len(rawModels) > 0
 		state.Catalog.Synchronized = state.LastSyncedAt != ""
 		state.Catalog.ObservedAt = state.LastSyncedAt
+		state.Catalog.Models = antigravityPublishedModels(antigravityVisibleModels(rawModels, gateSnapshot))
 	}
-	state.Catalog.Models = antigravityPublishedModels(antigravityVisibleModels(rawModels, gateSnapshot))
 	if raw := strings.TrimSpace(row.GetCredential("antigravity_permissions")); raw == "" {
 		raw = strings.TrimSpace(row.GetCredential("antigravity_entitlements"))
 		if raw != "" {
@@ -302,8 +302,11 @@ func (h *Handler) SyncAntigravityAccountState(c *gin.Context) {
 		models := row.GetCredentialStringSlice("models")
 		source := "declared"
 		if len(models) == 0 {
-			models = auth.AntigravityDefaultModelIDs()
+			models = auth.AntigravityAPIKeyDefaultModelIDs()
 			source = "default"
+		} else if len(proxy.GoogleInteractionsModelIDs(models)) == 0 {
+			writeError(c, http.StatusBadRequest, "Google Interactions requires a public Gemini text model")
+			return
 		}
 		now := time.Now().UTC().Format(time.RFC3339)
 		applied, mergeErr := h.db.MergeAccountCredentialsForGeneration(ctx, id, row.CredentialGeneration, map[string]any{
@@ -359,8 +362,29 @@ func antigravityProbeStatus(status int) string {
 	return "error"
 }
 
-func antigravityProbeEnvelopeVerified(envelope map[string]any) bool {
+func antigravityProbeEnvelopeVerified(envelope map[string]any, protocol string) bool {
 	if len(envelope) == 0 || envelope["error"] != nil {
+		return false
+	}
+	if protocol == "interactions" {
+		if envelope["object"] != "response" || envelope["status"] != "completed" {
+			return false
+		}
+		output, _ := envelope["output"].([]any)
+		for _, value := range output {
+			item, _ := value.(map[string]any)
+			if item["type"] != "message" {
+				continue
+			}
+			parts, _ := item["content"].([]any)
+			for _, raw := range parts {
+				part, _ := raw.(map[string]any)
+				text, _ := part["text"].(string)
+				if part["type"] == "output_text" && strings.TrimSpace(text) != "" {
+					return true
+				}
+			}
+		}
 		return false
 	}
 	if status, ok := envelope["status"].(string); ok {
@@ -376,7 +400,7 @@ func (h *Handler) antigravityProbeExecutor() antigravityCapabilityExecutor {
 	if h.antigravityCapabilityProbe != nil {
 		return h.antigravityCapabilityProbe
 	}
-	return proxy.ExecuteAntigravityResponsesRequest
+	return proxy.ExecuteAntigravityProbe
 }
 
 func (h *Handler) antigravityProbeRuntimeAccount(ctx context.Context, row *database.AccountRow) (*auth.Account, error) {
@@ -415,14 +439,18 @@ func (h *Handler) ProbeAntigravityAccountCapabilities(c *gin.Context) {
 	}
 	// A capability probe chooses a model automatically; disabled placeholders
 	// are only eligible for an explicitly selected connection test.
-	models := proxy.AntigravityPublishedModelIDs(account.AntigravityModels())
+	models := account.AntigravityModels()
+	protocol := "cloud_code_v1internal"
+	if account.AntigravityAuthKind() == auth.AntigravityAuthKindAPIKey {
+		// Record a catalog entry, never an alias that might be remapped later.
+		protocol = "interactions"
+		models = proxy.GoogleInteractionsPublicModelIDs(models)
+	} else {
+		models = proxy.AntigravityPublishedModelIDs(models)
+	}
 	if len(models) == 0 {
 		writeError(c, http.StatusBadRequest, "Antigravity account has no probe model")
 		return
-	}
-	protocol := "cloud_code_v1internal"
-	if account.AntigravityAuthKind() == auth.AntigravityAuthKindAPIKey {
-		protocol = "interactions"
 	}
 	observed := antigravityCapabilityObservation{
 		CredentialGeneration: row.CredentialGeneration, Protocol: protocol, ModelID: models[0], Status: "unavailable", Source: "explicit_probe", ObservedAt: time.Now().UTC(),
@@ -438,7 +466,7 @@ func (h *Handler) ProbeAntigravityAccountCapabilities(c *gin.Context) {
 			observed.Status = "invalid_response"
 		} else if response.StatusCode >= 200 && response.StatusCode < 300 {
 			var envelope map[string]any
-			if !strings.Contains(strings.ToLower(observed.ContentType), "json") || json.Unmarshal(body, &envelope) != nil || !antigravityProbeEnvelopeVerified(envelope) {
+			if !strings.Contains(strings.ToLower(observed.ContentType), "json") || json.Unmarshal(body, &envelope) != nil || !antigravityProbeEnvelopeVerified(envelope, protocol) {
 				observed.Status = "invalid_response"
 			} else {
 				observed.Verified = true

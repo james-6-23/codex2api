@@ -87,10 +87,13 @@ func TestAntigravityAPIKeyAccountClassificationAndModels(t *testing.T) {
 	if !account.IsAvailable() {
 		t.Fatal("API-key Antigravity account should be dispatchable without OAuth project metadata")
 	}
-	for _, model := range AntigravityDefaultModelIDs() {
+	for _, model := range AntigravityAPIKeyDefaultModelIDs() {
 		if !account.AntigravitySupportsModel(model) {
 			t.Fatalf("default model %q is not supported", model)
 		}
+	}
+	if !account.AntigravitySupportsModel("gemini-4-hydrogen") || account.AntigravitySupportsModel("gemini-pro-agent") || account.AntigravitySupportsModel("gpt-oss-120b-medium") {
+		t.Fatalf("API key inherited OAuth-only defaults: %v", account.AntigravityModels())
 	}
 	account.Models = []string{"gemini-custom"}
 	if !account.AntigravitySupportsModel("GEMINI-CUSTOM") || account.AntigravitySupportsModel("gemini-2.5-flash") {

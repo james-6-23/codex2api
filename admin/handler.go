@@ -1843,6 +1843,7 @@ type accountResponse struct {
 	OpenCodeUsage                 json.RawMessage             `json:"opencode_usage,omitempty"`
 	ClaudeBaseURL                 string                      `json:"claude_base_url,omitempty"`
 	AntigravityAuthKind           string                      `json:"antigravity_auth_kind,omitempty"`
+	AntigravityDeclaredModels     []string                    `json:"antigravity_declared_models,omitempty"`
 	AgentIdentity                 bool                        `json:"agent_identity,omitempty"`
 	GrokAuthKind                  string                      `json:"grok_auth_kind,omitempty"`
 	GrokPlan                      *auth.GrokPlan              `json:"grok_plan,omitempty"`
@@ -13585,7 +13586,7 @@ func (h *Handler) antigravityChannelModels() []string {
 			if account == nil || !account.IsAntigravityAPI() {
 				continue
 			}
-			collect(proxy.AntigravityPublishedModelIDs(account.AntigravityModels()))
+			collect(proxy.AntigravityAccountModelIDs(account))
 		}
 	}
 	if len(models) == 0 {

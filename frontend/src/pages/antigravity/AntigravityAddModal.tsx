@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { useToast } from "../../hooks/useToast";
-import { ANTIGRAVITY_DEFAULT_MODELS } from "../../lib/antigravityModels";
+import { GOOGLE_INTERACTIONS_DEFAULT_MODELS } from "../../lib/antigravityModels";
 import { detectCredentialInput, parseModelList } from "../../lib/antigravityQuota";
 import { getErrorMessage } from "../../utils/error";
 import {
@@ -39,7 +39,7 @@ const EMPTY_ADD_DRAFT: AddDraft = {
   authKind: "oauth",
   authJson: "",
   apiKey: "",
-  models: ANTIGRAVITY_DEFAULT_MODELS.join("\n"),
+  models: GOOGLE_INTERACTIONS_DEFAULT_MODELS.join("\n"),
   modelMapping: "",
   proxyUrl: "",
   groupIds: [],

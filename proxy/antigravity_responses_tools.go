@@ -18,7 +18,7 @@ func prepareAntigravityResponsesTools(body []byte) ([]byte, map[string]grokNsIde
 	}
 	body, _ = liftGrokAdditionalTools(body)
 	var request map[string]any
-	if json.Unmarshal(body, &request) != nil {
+	if !json.Valid(body) || decodeGrokJSONPreservingNumbers(body, &request) != nil {
 		return body, nil
 	}
 	registerFlat, _ := newGrokAliasRegister()

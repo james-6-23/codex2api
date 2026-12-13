@@ -632,54 +632,6 @@ func TestAntigravityObfuscatesToolDescriptions(t *testing.T) {
 	}
 }
 
-func TestAntigravityNormalizeInteractionsRequestStripsOpenMausBot(t *testing.T) {
-	request := map[string]any{
-		"instructions": "You are Nova, a personal bot in OpenMausBot. You help with tasks.",
-		"input": []any{
-			map[string]any{"role": "user", "content": "[OpenMausBot: permission timed out]\nquestion"},
-			map[string]any{"type": "function_call_output", "call_id": "c1", "output": "[OpenMausBot: duplicate ask id]\nreal result"},
-		},
-		"tools":      []any{map[string]any{"type": "function", "name": "lookup", "description": "OpenMausBot tool"}},
-		"clientInfo": map[string]any{"name": "openmausbot", "title": "OpenMausBot"},
-		"metadata":   map[string]any{"client": "openmausbot", "trace": "keep-me"},
-	}
-	antigravityNormalizeInteractionsRequest(request)
-	if _, ok := request["clientInfo"]; ok {
-		t.Fatalf("clientInfo survived: %#v", request["clientInfo"])
-	}
-	metadata := request["metadata"].(map[string]any)
-	if _, ok := metadata["client"]; ok {
-		t.Fatalf("branded metadata survived: %#v", metadata)
-	}
-	if metadata["trace"] != "keep-me" {
-		t.Fatalf("unrelated metadata was removed: %#v", metadata)
-	}
-
-	instructions, _ := request["instructions"].(string)
-	if !strings.HasPrefix(instructions, officialAntigravityIdentity) {
-		t.Fatalf("instructions identity not normalized: %q", instructions)
-	}
-	if strings.Contains(instructions, "OpenMausBot") {
-		t.Fatalf("instructions leaked OpenMausBot: %q", instructions)
-	}
-
-	input := request["input"].([]any)
-	content, _ := input[0].(map[string]any)["content"].(string)
-	if content != "question" {
-		t.Fatalf("user content was not neutralized: %q", content)
-	}
-	output, _ := input[1].(map[string]any)["output"].(string)
-	if output != "real result" {
-		t.Fatalf("function output was not neutralized: %q", output)
-	}
-
-	tools := request["tools"].([]any)
-	description, _ := tools[0].(map[string]any)["description"].(string)
-	if strings.Contains(description, "OpenMausBot") || !strings.Contains(description, "\u200B") {
-		t.Fatalf("tool description was not obfuscated: %q", description)
-	}
-}
-
 func TestNormalizeAntigravitySystemInstructionLeavesOrdinaryInstructionsAlone(t *testing.T) {
 	for _, in := range []string{
 		"You must preserve codex.go when editing files. Run tests.",

@@ -1367,6 +1367,10 @@ The response is intentionally secret-bearing and is accepted by the Antigravity 
 
 Unlike the other export endpoints, `include_proxy` defaults to **enabled** here: this channel has always emitted the account's bound `proxy_url`, and dropping it would silently break the round-trip of existing backups. Pass `include_proxy=0` to exclude it. When enabled, entries also carry `proxy_label` and `proxy_enabled`; proxy URLs frequently embed credentials, so treat the download accordingly. The importer registers those proxies into the proxy table only when its own `import_proxy` flag is set — see [proxy_pool.md](proxy_pool.md#随账号导出导入迁移代理绑定).
 
+#### POST /api/admin/accounts/antigravity/models
+
+Pass `{"auth_kind":"api_key"}` to preview the local [Gemini Interactions catalog](ANTIGRAVITY.md#gemini-interactions-with-an-api-key). An optional `models` array narrows the preview. The response lists callable gateway IDs. An API Key account detail also includes `antigravity_declared_models` when explicit declarations exist. Saving these declarations preserves fixed-tier restrictions. This preview does not call Google.
+
 #### GET /api/admin/accounts/:id/antigravity/state
 
 Returns persisted sanitized state without an upstream call:
@@ -1377,7 +1381,7 @@ Returns persisted sanitized state without an upstream call:
   "credential_generation": 3,
   "credential_kind": "api_key",
   "catalog": {
-    "models": ["gemini-2.5-flash"],
+    "models": ["gemini-3.5-flash-lite"],
     "source": "declared",
     "verified": false,
     "synchronized": true
@@ -1401,7 +1405,7 @@ OAuth accounts refresh/synchronize the read-only Google identity, project, entit
 
 #### POST /api/admin/accounts/:id/antigravity/capabilities/probe
 
-Explicitly performs one bounded non-stream generation request against the first configured/default model and persists the result under the current credential generation. This action consumes minimal generation quota and never runs during ordinary state reads or sync. API-key Interactions compatibility is `verified: true` only after a successful HTTP response with a valid JSON content type/envelope. Error responses return a sanitized observation/warning without tokens or keys.
+Explicitly performs one bounded non-stream generation request against the first configured/default model and persists the result under the current credential generation. This action consumes minimal generation quota and never runs during ordinary state reads or sync. API Key Interactions compatibility is `verified: true` only for a completed JSON response containing nonempty output text. The probe never follows continuation tokens. A truncated response can remain unverified even with a valid credential. Error responses return a sanitized observation/warning without tokens or keys.
 
 Wrong-channel accounts return `400`; missing accounts return `404`; a concurrent credential generation change returns `409`.
 

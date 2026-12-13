@@ -77,6 +77,7 @@ func (h *Handler) buildAccountResponse(
 	var grokBilling json.RawMessage
 	var antigravityQuota json.RawMessage
 	var antigravityPermissions json.RawMessage
+	var antigravityDeclaredModels []string
 	models := row.GetCredentialStringSlice("models")
 	if isGrokAccount {
 		if strings.TrimSpace(row.GetCredential("api_key")) != "" {
@@ -92,11 +93,18 @@ func (h *Handler) buildAccountResponse(
 		}
 	}
 	if isAntigravityAccount {
-		if len(models) == 0 {
-			models = auth.AntigravityDefaultModelIDs()
-		}
 		quota := antigravityQuotaFromRow(row)
-		models = antigravityPublishedModels(antigravityVisibleModels(models, quota))
+		if antigravityAuthKind == auth.AntigravityAuthKindAPIKey {
+			if includeDetails {
+				antigravityDeclaredModels = models
+			}
+			models = googleInteractionsAdminModels(models)
+		} else {
+			if len(models) == 0 {
+				models = auth.AntigravityDefaultModelIDs()
+			}
+			models = antigravityPublishedModels(antigravityVisibleModels(models, quota))
+		}
 		if quota != nil {
 			if encoded, err := json.Marshal(antigravityPublishedQuota(*quota)); err == nil {
 				antigravityQuota = encoded
@@ -275,6 +283,7 @@ func (h *Handler) buildAccountResponse(
 		OpenCodeUsage:                openCodeUsageForRow(row, isOpenCodeAccount),
 		ClaudeBaseURL:                row.GetCredential(auth.ClaudeBaseURLCredentialKey),
 		AntigravityAuthKind:          antigravityAuthKind,
+		AntigravityDeclaredModels:    antigravityDeclaredModels,
 		AgentIdentity:                isAgentIdentityCredentialRow(row),
 		GrokAuthKind:                 grokAuthKind,
 		GrokPlan:                     grokPlan,
@@ -593,6 +602,7 @@ func stripAccountDetailFields(resp *accountResponse) {
 		return
 	}
 	resp.ModelMapping = ""
+	resp.AntigravityDeclaredModels = nil
 	resp.ResponsesIdentityMode = ""
 	resp.IgnoreDefaultTier = false
 	resp.CodexClientMetadataMode = ""

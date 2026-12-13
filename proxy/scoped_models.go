@@ -41,6 +41,8 @@ type scopedModelRecord struct {
 	created int64
 	backing modelBacking
 	alias   bool
+	// Native Gemini generation requires a visible Cloud Code OAuth route.
+	nativeGemini bool
 	// imageInput carries the Kiro channel's image-input contract into the manifest.
 	imageInput bool
 	// A non-Antigravity route may also receive this logical model or fixed tier.
@@ -277,9 +279,7 @@ func (h *Handler) collectScopedModelRecords(ctx context.Context, row *database.A
 			if !account.AntigravityDispatchEnabled() {
 				continue
 			}
-			// The synchronized account catalog contains Google wire IDs. Publish
-			// only the stable native surface understood by the Responses adapter;
-			// raw backing names and per-account aliases must not leak into Codex.
+			// Each credential kind publishes its own routable model IDs.
 			models := antigravityPublicModelsForAccount(account)
 			addAntigravityCatalogRecords(records, account, models)
 			for _, id := range models {
