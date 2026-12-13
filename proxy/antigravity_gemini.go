@@ -261,59 +261,50 @@ func antigravityResponseSchemaFromJSONSchema(schema any) any {
 const antigravityGeminiSkipThoughtSignature = "skip_thought_signature_validator"
 
 func antigravitySanitizeNativeGeminiThoughtSignatures(request map[string]any, wireModel string) {
-	if !antigravityGeminiNeedsToolSignature(wireModel) {
-		return
+	if antigravityGeminiNeedsToolSignature(wireModel) {
+		antigravityApplyGeminiToolSignatures(request, nil)
 	}
-	contents, ok := request["contents"].([]any)
-	if !ok {
-		return
-	}
-	for index, rawContent := range contents {
-		content, ok := rawContent.(map[string]any)
-		if !ok {
-			continue
-		}
+}
+
+// A Gemini model turn may sign only its first parallel tool call. Preserve
+// that layout, without carrying the signed state past a content boundary.
+func antigravityApplyGeminiToolSignatures(request map[string]any, replay *antigravityToolReplay) {
+	contents, _ := request["contents"].([]any)
+	// Repeating one cached call in client history must not cause unbounded
+	// expansion when the upstream request is serialized.
+	remaining := antigravitySignatureCacheBytes
+	for _, rawContent := range contents {
+		content, _ := rawContent.(map[string]any)
 		role, _ := content["role"].(string)
-		parts, ok := content["parts"].([]any)
-		if !ok {
-			continue
-		}
-		cleanedParts := make([]any, 0, len(parts))
+		parts, _ := content["parts"].([]any)
+		signed := false
 		for _, rawPart := range parts {
-			part, ok := rawPart.(map[string]any)
-			if !ok {
-				cleanedParts = append(cleanedParts, rawPart)
-				continue
-			}
-			if _, hasResponse := part["functionResponse"]; hasResponse {
+			part, _ := rawPart.(map[string]any)
+			if role != "model" || part["functionResponse"] != nil || part["function_response"] != nil {
 				antigravityDeleteGeminiThoughtSignatureFields(part)
-				cleanedParts = append(cleanedParts, part)
 				continue
 			}
-			if legacy, ok := part["function_response"].(map[string]any); ok {
+			call := antigravityGeminiFunctionCall(part)
+			if call == nil {
+				continue
+			}
+			if antigravityGeminiToolSignature(part) != "" {
+				signed = true
+				continue
+			}
+			if sig := replay.lookup(call); sig != "" && len(sig) <= remaining {
 				antigravityDeleteGeminiThoughtSignatureFields(part)
-				delete(legacy, "thoughtSignature")
-				delete(legacy, "thought_signature")
-				cleanedParts = append(cleanedParts, part)
-				continue
-			}
-			if _, hasCall := part["functionCall"]; hasCall {
-				if !antigravityGeminiPartHasThoughtSignature(part) {
-					part["thoughtSignature"] = antigravityGeminiSkipThoughtSignature
-					part["thought_signature"] = antigravityGeminiSkipThoughtSignature
-				}
-				cleanedParts = append(cleanedParts, part)
-				continue
-			}
-			if role != "model" {
+				part["thoughtSignature"] = sig
+				remaining -= len(sig)
+				signed = true
+			} else if signed {
 				antigravityDeleteGeminiThoughtSignatureFields(part)
+			} else {
+				part["thoughtSignature"] = antigravityGeminiSkipThoughtSignature
+				part["thought_signature"] = antigravityGeminiSkipThoughtSignature
 			}
-			cleanedParts = append(cleanedParts, part)
 		}
-		content["parts"] = cleanedParts
-		contents[index] = content
 	}
-	request["contents"] = contents
 }
 
 func antigravityDeleteGeminiThoughtSignatureFields(part map[string]any) {
@@ -332,35 +323,24 @@ func antigravityDeleteGeminiThoughtSignatureFields(part map[string]any) {
 	}
 }
 
-func antigravityGeminiPartHasThoughtSignature(part map[string]any) bool {
-	for _, path := range [][]string{
-		{"thoughtSignature"},
-		{"thought_signature"},
-		{"functionCall", "thoughtSignature"},
-		{"functionCall", "thought_signature"},
-		{"function_call", "thoughtSignature"},
-		{"function_call", "thought_signature"},
-	} {
-		current := any(part)
-		for _, key := range path {
-			m, ok := current.(map[string]any)
-			if !ok {
-				break
+func antigravityGeminiFunctionCall(part map[string]any) map[string]any {
+	call, _ := part["functionCall"].(map[string]any)
+	if call == nil {
+		call, _ = part["function_call"].(map[string]any)
+	}
+	return call
+}
+
+func antigravityGeminiToolSignature(part map[string]any) string {
+	for _, m := range []map[string]any{part, antigravityGeminiFunctionCall(part)} {
+		for _, key := range []string{"thoughtSignature", "thought_signature"} {
+			value, _ := m[key].(string)
+			if sig := strings.TrimSpace(value); sig != "" && sig != antigravityGeminiSkipThoughtSignature {
+				return sig
 			}
-			value, exists := m[key]
-			if !exists {
-				break
-			}
-			if key == path[len(path)-1] {
-				if text, ok := value.(string); ok && strings.TrimSpace(text) != "" {
-					return true
-				}
-				return false
-			}
-			current = value
 		}
 	}
-	return false
+	return ""
 }
 
 func normalizeGeminiPublicModel(model string) string {
@@ -689,7 +669,7 @@ func antigravityFunctionCallNames(content map[string]any) []string {
 		if !ok {
 			continue
 		}
-		if call, ok := partMap["functionCall"].(map[string]any); ok {
+		if call := antigravityGeminiFunctionCall(partMap); call != nil {
 			if name, _ := call["name"].(string); strings.TrimSpace(name) != "" {
 				names = append(names, name)
 			}
@@ -959,18 +939,8 @@ func (b *antigravityNativeGeminiSSEBody) enqueue(chunk []byte) {
 }
 
 func (b *antigravityNativeGeminiSSEBody) observe(payload map[string]any) {
-	switch strings.ToUpper(geminiFinishReason(payload)) {
-	case "", "NONE", "FINISH_REASON_UNSPECIFIED":
-	default:
+	if geminiStreamFinishReason(payload) != "" || geminiBlocked(payload) {
 		b.sawTerminal = true
-	}
-	if feedback, ok := payload["promptFeedback"].(map[string]any); ok {
-		reason, _ := feedback["blockReason"].(string)
-		switch strings.ToUpper(strings.TrimSpace(reason)) {
-		case "", "NONE", "BLOCK_REASON_UNSPECIFIED":
-		default:
-			b.sawTerminal = true
-		}
 	}
 }
 

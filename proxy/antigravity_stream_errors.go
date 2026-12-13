@@ -209,7 +209,7 @@ func decodeAntigravityStreamEnvelope(data []byte) (map[string]any, error) {
 // antigravityUpstreamErrorFields converts a Google error object into the
 // Responses error value. status_code drives retry/penalty classification, and
 // the RPC status plus the quota details (ErrorInfo reason/model/reset delay,
-// RetryInfo delay) let applyAntigravityCooldown size the cooldown exactly as
+// RetryInfo delay, QuotaFailure signal) let applyAntigravityCooldown size the cooldown as
 // it does for an HTTP error body. Other details are dropped so consumer or
 // project metadata is not forwarded to downstream clients.
 func antigravityUpstreamErrorFields(value any) (int, map[string]any) {
@@ -280,7 +280,8 @@ func antigravityStreamErrorStatusCode(code any, rpcStatus string) int {
 
 func antigravityQuotaErrorDetails(value any) []any {
 	items, _ := value.([]any)
-	out := make([]any, 0, len(items))
+	out := make([]any, 0, min(len(items), antigravityStreamErrorDetailsLimit))
+	quotaFailure := ""
 	for _, item := range items {
 		if len(out) >= antigravityStreamErrorDetailsLimit {
 			break
@@ -314,7 +315,20 @@ func antigravityQuotaErrorDetails(value any) []any {
 				kept["retryDelay"] = delay
 			}
 			out = append(out, kept)
+		case strings.HasSuffix(typeName, "google.rpc.QuotaFailure"):
+			if signal := antigravityQuotaFailure(detail["violations"]); signal != "" && quotaFailure != antigravityZeroQuota {
+				quotaFailure = signal
+			}
 		}
+	}
+	// Preserve ErrorInfo and RetryInfo first. Collapse any violations into
+	// one redacted entry since their fields can identify the project.
+	if quotaFailure != "" && len(out) < antigravityStreamErrorDetailsLimit {
+		violation := map[string]any{"description": "[redacted]"}
+		if quotaFailure == antigravityZeroQuota {
+			violation["quotaValue"] = "0"
+		}
+		out = append(out, map[string]any{"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": []any{violation}})
 	}
 	return out
 }

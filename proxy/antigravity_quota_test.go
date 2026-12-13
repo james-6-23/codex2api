@@ -32,6 +32,12 @@ const antigravityUnclassifiedRateLimitBody = `{"error":{"code":429,"message":"Re
 // but gives no timing hint.
 const antigravityReasonOnlyRateLimitBody = `{"error":{"code":429,"message":"Rate limit exceeded.","status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"RATE_LIMIT_EXCEEDED","metadata":{"model":"gemini-3.7-flash-tiered"}}]}}`
 
+const antigravityQuotaFailureDetail = `{"@type":"type.googleapis.com/google.rpc.QuotaFailure","violations":[{"subject":"projects/123456789","description":"private-value","quotaId":"RequestsPerMinute","quotaDimensions":{"location":"private-location"}},{"quotaId":"RequestsPerDay","quotaValue":"0"}]}`
+
+func antigravityQuotaFailureBody(details string) string {
+	return `{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"Quota limit reached","details":[` + details + `]}}`
+}
+
 func stubAntigravitySleep(t *testing.T) *[]time.Duration {
 	t.Helper()
 	previous := antigravitySleep
@@ -73,6 +79,141 @@ func TestParseAntigravityQuotaErrorClassifiesGoogleStatusDetails(t *testing.T) {
 	}
 	if _, ok = parseAntigravityQuotaError(http.StatusBadRequest, []byte(antigravityQuotaExhaustedBody)); ok {
 		t.Fatal("non-429/503 statuses must never be classified")
+	}
+}
+
+func TestAntigravityArrayWrappedQuota(t *testing.T) {
+	account := newAntigravityCooldownTestAccount(7400)
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"quota", 429, antigravityQuotaExhaustedBody},
+		{"burst", 429, antigravityShortRateLimitBody},
+		{"bare", 429, antigravityBare429Body},
+		{"capacity", 503, antigravityModelCapacityBody},
+		{"retry", 429, antigravityQuotaFailureBody(`{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"32s"}`)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body, wrapped := []byte(tc.body), []byte(" [\n "+tc.body+" \n] ")
+			want, _ := parseAntigravityQuotaError(tc.status, body)
+			if got, ok := parseAntigravityQuotaError(tc.status, wrapped); !ok || got != want {
+				t.Fatalf("wrapped quota = %+v ok=%v, want %+v", got, ok, want)
+			}
+			if isAntigravityBareResourceExhausted(account, tc.status, wrapped, nil) != (tc.name == "bare") {
+				t.Fatal("unexpected bare refusal classification")
+			}
+			status, summary := formatGoogleRPCErrorSummary(tc.status, wrapped)
+			if s, detail := formatGoogleRPCErrorSummary(tc.status, body); s != status || detail != summary {
+				t.Fatalf("wrapped summary = %q %q, want %q %q", status, summary, s, detail)
+			}
+		})
+	}
+	for _, invalid := range []string{"[]", "[null]", "[{}]", "[" + antigravityQuotaExhaustedBody + ",{}]", "[" + antigravityQuotaExhaustedBody, `[{"message":"QUOTA_EXHAUSTED"}]`} {
+		if q, ok := parseAntigravityQuotaError(429, []byte(invalid)); ok {
+			t.Fatalf("malformed or ambiguous error array became %+v", q)
+		}
+	}
+}
+
+func TestAntigravityQuotaFailureIsModelScoped(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		violations string
+		bare       bool
+	}{
+		{"quota id", `[{"quotaId":"RequestsPerDay"}]`, false},
+		{"zero number", `[{"quotaValue":0}]`, false},
+		{"zero string", `[{"quotaValue":"0"}]`, false},
+		{"project", `[{"subject":"projects/123456789"}]`, false},
+		{"quota wording", `[{"quotaId":"RequestsPerMinute","description":"quota exhausted"}]`, false},
+		{"empty list", `[]`, true},
+		{"empty object", `[{}]`, true},
+		{"empty fields", `[{"quotaId":" ","quotaMetric":"","subject":null,"quotaValue":"invalid","description":""}]`, true},
+		{"bad list", `[false,null,"invalid"]`, true},
+		{"bad type", `{"quotaValue":0}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(antigravityQuotaFailureBody(`{"@type":"type.googleapis.com/google.rpc.QuotaFailure","violations":` + tc.violations + `}`))
+			account := newAntigravityCooldownTestAccount(7400)
+			if got := isAntigravityBareResourceExhausted(account, 429, body, nil); got != tc.bare {
+				t.Fatalf("bare = %v, want %v", got, tc.bare)
+			}
+			if tc.bare {
+				return
+			}
+			store := newProxyPremiumTestStore()
+			defer store.Stop()
+			decision := applyAntigravityCooldown(store, account, 429, body, nil, "gemini-3.8-flash-high")
+			if decision.Cooldown < antigravityDefaultRateLimitCooldown-time.Second || !account.IsModelRateLimited("gemini-3.8-flash-tiered") {
+				t.Fatalf("explicit quota violation requires model cooldown, got %+v", decision)
+			}
+			if antigravityAccountModelRateLimited(account, "gemini-3.6-flash-low", "gemini-3.6-flash-low") {
+				t.Fatal("an isolated quota violation blocked the entire model family")
+			}
+		})
+	}
+}
+
+func TestAntigravityArrayWrappedQuotaFailureStopsEndpointFallback(t *testing.T) {
+	t.Setenv(antigravityOAuthEndpointModeEnv, "")
+	waits := stubAntigravitySleep(t)
+	body := antigravityQuotaFailureBody(antigravityQuotaFailureDetail + `,{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"0.5s"}`)
+	var hits, fallbackHits atomic.Int32
+	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = io.WriteString(w, "["+body+"]")
+	}))
+	defer primary.Close()
+	fallback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fallbackHits.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer fallback.Close()
+	previous := antigravityOAuthEndpointBases
+	antigravityOAuthEndpointBases = []string{primary.URL, fallback.URL}
+	t.Cleanup(func() { antigravityOAuthEndpointBases = previous })
+
+	resp, err := ExecuteAntigravityResponsesRequest(t.Context(), newAntigravityCooldownTestAccount(7490),
+		"gemini-3.8-flash-high", []byte(`{"input":"hello"}`), false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	got, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode != 429 || string(got) != body || resp.ContentLength != int64(len(body)) {
+		t.Fatalf("status=%d length=%d body=%s err=%v, want original 429 object", resp.StatusCode, resp.ContentLength, got, err)
+	}
+	if hits.Load() != 1 || fallbackHits.Load() != 0 || len(*waits) > 0 {
+		t.Fatalf("primary=%d fallback=%d waits=%v, want no retry", hits.Load(), fallbackHits.Load(), *waits)
+	}
+}
+
+func TestAntigravityQuotaFailurePrecedence(t *testing.T) {
+	const short = `{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"0.5s"}`
+	for _, tc := range []struct {
+		name    string
+		details string
+		kind    antigravityQuotaKind
+		retry   bool
+	}{
+		{"zero after positive", antigravityQuotaFailureDetail + "," + short, antigravityQuotaKindRateLimit, false},
+		{"burst", `{"@type":"type.googleapis.com/google.rpc.QuotaFailure","violations":[{"quotaId":"RequestsPerMinute","quotaValue":42}]},` + short, antigravityQuotaKindRateLimit, true},
+		{"capacity", antigravityQuotaFailureDetail + `,{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"MODEL_CAPACITY_EXHAUSTED"}`, antigravityQuotaKindModelCapacity, true},
+		{"quota", `{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"QUOTA_EXHAUSTED"},` + antigravityQuotaFailureDetail, antigravityQuotaKindQuotaExhausted, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			quota, ok := parseAntigravityQuotaError(429, []byte(antigravityQuotaFailureBody(tc.details)))
+			if !ok || quota.Kind != tc.kind {
+				t.Fatalf("quota = %+v ok=%v, want %s", quota, ok, tc.kind)
+			}
+			if _, retry := new(antigravitySameEndpointRetryBudget).retryDelay(quota); retry != tc.retry {
+				t.Fatalf("same endpoint retry = %v, want %v", retry, tc.retry)
+			}
+		})
 	}
 }
 
@@ -917,5 +1058,16 @@ func TestFormatAntigravityRateLimitDiagnostics(t *testing.T) {
 	nonAntigravity := &auth.Account{DBID: 1}
 	if got := formatAntigravityRateLimitDiagnostics("/v1/responses", 1, nonAntigravity, "gpt-5.5", "gpt-5.5", http.StatusTooManyRequests, []byte(antigravityUnclassifiedRateLimitBody), nil, decision); got != "" {
 		t.Fatalf("non-Antigravity account should not emit Antigravity diagnostics: %q", got)
+	}
+}
+
+func TestAntigravityQuotaFailureLogsOmitPrivateDetails(t *testing.T) {
+	payload := antigravityQuotaFailureBody(antigravityQuotaFailureDetail)
+	for _, raw := range []string{payload, "[" + payload + "]"} {
+		for _, logBody := range []string{upstreamErrorConsoleBody([]byte(raw)), upstreamErrorLogBody([]byte(raw))} {
+			if !strings.Contains(logBody, "QuotaFailure") || strings.Contains(logBody, "123456789") || strings.Contains(logBody, "private-") {
+				t.Errorf("unsafe or missing quota log summary: %q", logBody)
+			}
+		}
 	}
 }

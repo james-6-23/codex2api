@@ -1200,6 +1200,34 @@ func TestAntigravityOAuthRetriesEndpointSpecificServiceDisabled(t *testing.T) {
 	}
 }
 
+func TestAntigravityOAuthUnwrapsSingleGoogleError(t *testing.T) {
+	const document = `{"error":{"message":"request denied","status":"PERMISSION_DENIED"}}`
+	t.Setenv(antigravityUserProjectHeaderEnv, "")
+	for _, status := range []int{400, 401, 403, 404, 429, 503} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(status)
+				_, _ = io.WriteString(w, "["+document+"]")
+			}))
+			defer server.Close()
+			previous := antigravityOAuthEndpointBases
+			antigravityOAuthEndpointBases = []string{server.URL}
+			t.Cleanup(func() { antigravityOAuthEndpointBases = previous })
+			account := &auth.Account{DBID: 92, UpstreamType: auth.UpstreamAntigravity, AccessToken: "test", AntigravityProjectID: "test"}
+			resp, err := ExecuteAntigravityResponsesRequest(context.Background(), account, antigravityTransportTestModel, []byte(`{"input":"hi"}`), true, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			if err != nil || resp.StatusCode != status || string(body) != document || resp.ContentLength != int64(len(body)) || resp.Header.Get("Content-Length") != strconv.Itoa(len(body)) {
+				t.Fatalf("unexpected response: status=%d length=%d headers=%v body=%s err=%v", resp.StatusCode, resp.ContentLength, resp.Header, body, err)
+			}
+		})
+	}
+}
+
 func TestAntigravityOAuthPreservesFinalServiceDisabledResponse(t *testing.T) {
 	t.Setenv(antigravityUserProjectHeaderEnv, "")
 	var hits int32

@@ -45,6 +45,10 @@ func TestGeminiBridgeSparseStreamUsage(t *testing.T) {
 		{"accounting_alias", "response.completed", []string{strings.Replace(input, "usageMetadata", "cpaUsageMetadata", 1), output, emptyStop}, 30, 25, 5, 130},
 		{"sparse_stop", "response.incomplete", []string{input, output, `{"response":{"candidates":[{"finishReason":"MAX_TOKENS"}],"usageMetadata":{"candidatesTokenCount":40,"cachedContentTokenCount":0}}}`}, 0, 45, 5, 145},
 		{"zero_reasoning", "response.completed", []string{input, output, `{"response":{"usageMetadata":{"thoughtsTokenCount":0,"totalTokenCount":120}}}`, emptyStop}, 30, 20, 0, 120},
+		{"after_stop", "response.completed", []string{geminiUsageTestStopOnly, geminiUsageTestTail, "[DONE]"}, 30, 25, 5, 125},
+		{"sparse_tail", "response.completed", []string{input, emptyStop, `{"cpaUsageMetadata":{"candidatesTokenCount":20,"thoughtsTokenCount":5}}`, `{"usageMetadata":{"totalTokenCount":130}}`}, 30, 25, 5, 130},
+		{"incomplete_tail", "response.incomplete", []string{input, `{"candidates":[{"finish_reason":"MAX_OUTPUT_TOKENS"}]}`, geminiUsageTestTail}, 30, 25, 5, 125},
+		{"repeated_tail", "response.completed", []string{geminiUsageTestTerminal, geminiUsageTestTail, `{"usageMetadata":{"thoughtsTokenCount":0,"totalTokenCount":120}}`}, 30, 20, 0, 120},
 		{"interrupted", "response.failed", []string{input, output}, 30, 25, 5, 130},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

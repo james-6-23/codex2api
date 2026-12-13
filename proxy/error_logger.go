@@ -33,6 +33,7 @@ func upstreamErrorLogBody(body []byte) string {
 	if len(strings.TrimSpace(string(body))) > 0 && !json.Valid(body) {
 		return fmt.Sprintf("[non-JSON upstream body omitted; %d bytes]", len(body))
 	}
+	body = googleQuotaErrorLogBody(body)
 	truncated := false
 	if len(body) > upstreamErrorLogBodyMaxBytes {
 		body = body[:upstreamErrorLogBodyMaxBytes]

@@ -44,6 +44,7 @@ func upstreamErrorConsoleBody(body []byte) string {
 	if len(bytes.TrimSpace(body)) > 0 && !gjson.ValidBytes(body) {
 		return fmt.Sprintf("[non-JSON upstream body omitted; %d bytes]", len(body))
 	}
+	body = googleQuotaErrorLogBody(body)
 	truncated := false
 	if len(body) > consoleUpstreamErrorLogMaxBytes {
 		body = body[:consoleUpstreamErrorLogMaxBytes]
@@ -4782,7 +4783,8 @@ func (h *Handler) Responses(c *gin.Context) {
 			}
 			resp, reqErr := executeHTTPWithContinuousRetryKeepalive(upstreamCtx, func() (*http.Response, error) {
 				if account.IsAntigravityAPI() {
-					resp, err := ExecuteAntigravityResponsesRequest(upstreamCtx, account, attemptEffectiveModel, upstreamBody, isStream, proxyURL)
+					toolCtx := withAntigravityToolSession(upstreamCtx, apiKeyID, sessionIdentity)
+					resp, err := ExecuteAntigravityResponsesRequest(toolCtx, account, attemptEffectiveModel, upstreamBody, isStream, proxyURL)
 					if err != nil {
 						log.Printf("[antigravity] forwarding failed account=%d: %v", account.ID(), err)
 					}
@@ -7862,11 +7864,12 @@ func (h *Handler) ChatCompletions(c *gin.Context) {
 			// 所以上游默认取流，不跟随下游 stream 标志。例外是非流式客户端要思考内容:
 			// 上游流式几乎不下发 thought 摘要,改取非流式再回放成 SSE（issue #752）。
 			// Antigravity 只认原生公共模型 ID，账号级 OpenAI 别名不参与映射。
+			toolCtx := withAntigravityToolSession(upstreamCtx, apiKeyID, sessionIdentity)
 			resp, reqErr = executeHTTPWithContinuousRetryKeepalive(upstreamCtx, func() (*http.Response, error) {
 				if bufferAntigravity {
-					return ExecuteAntigravityResponsesRequestBuffered(upstreamCtx, account, attemptEffectiveModel, codexBody, proxyURL)
+					return ExecuteAntigravityResponsesRequestBuffered(toolCtx, account, attemptEffectiveModel, codexBody, proxyURL)
 				}
-				return ExecuteAntigravityResponsesRequest(upstreamCtx, account, attemptEffectiveModel, codexBody, true, proxyURL)
+				return ExecuteAntigravityResponsesRequest(toolCtx, account, attemptEffectiveModel, codexBody, true, proxyURL)
 			})
 		} else if isRelayAccount {
 			upstreamBody := codexBody

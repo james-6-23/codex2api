@@ -244,6 +244,32 @@ func TestAntigravitySSEBodyMidStreamQuotaErrorCoolsModelDown(t *testing.T) {
 	}
 }
 
+func TestAntigravityStreamQuotaFailureRedacted(t *testing.T) {
+	body := antigravityQuotaFailureBody(antigravityQuotaFailureDetail)
+	stream := "data: [" + body + "]\n\n"
+	out, failed := antigravityFailedEvent(t, stream)
+	native := newAntigravityNativeGeminiSSEResponseBody(io.NopCloser(strings.NewReader(stream)), nil)
+	defer native.Close()
+	_, err := io.ReadAll(native)
+	var streamErr *antigravityStreamError
+	if !errors.As(err, &streamErr) || streamErr.StatusCode != 429 {
+		t.Fatalf("native stream error = %v, want typed 429", err)
+	}
+	for _, secret := range []string{"projects/123456789", "private-value", "private-location"} {
+		if strings.Contains(out, secret) || bytes.Contains(streamErr.Body, []byte(secret)) {
+			t.Fatalf("private violation field %q leaked through stream", secret)
+		}
+	}
+	for _, normalized := range [][]byte{[]byte(body), responseFailedErrorBody(failed), streamErr.Body} {
+		if isAntigravityBareResourceExhausted(newAntigravityCooldownTestAccount(7400), 429, normalized, nil) {
+			t.Fatalf("explicit quota failure became bare: %s", normalized)
+		}
+		if status, summary := formatGoogleRPCErrorSummary(429, normalized); status != "RESOURCE_EXHAUSTED" || !strings.Contains(summary, "ZERO_QUOTA") {
+			t.Fatalf("status=%q summary=%q, want zero quota", status, summary)
+		}
+	}
+}
+
 func TestReportStreamOutcomeFailureSkipsAntigravityCapacityShortage(t *testing.T) {
 	_, capacityFailed := antigravityFailedEvent(t, antigravityTrailingCapacityStream)
 	h := newAntigravityStreamErrorTestHandler(t)

@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -86,27 +87,81 @@ var antigravitySleep = func(ctx context.Context, d time.Duration) error {
 
 type antigravityQuotaError struct {
 	Kind          antigravityQuotaKind
+	RPCStatus     string
 	Reason        string
+	Violation     string
 	Model         string
 	Message       string
 	RetryDelay    time.Duration
 	HasRetryDelay bool
 }
 
-// parseAntigravityQuotaError classifies a 429/503 error body. ok is false
-// when the body carries no recognisable quota signal, in which case callers
-// keep their generic handling.
-func parseAntigravityQuotaError(statusCode int, body []byte) (antigravityQuotaError, bool) {
-	if statusCode != http.StatusTooManyRequests && statusCode != http.StatusServiceUnavailable {
-		return antigravityQuotaError{}, false
+// Google streaming endpoints sometimes wrap HTTP errors in a singleton array.
+// Only unwrap a single complete error document: picking one item out of a batch
+// could use a different request's retry hint.
+func antigravityGoogleErrorBody(body []byte) []byte {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) < 2 || trimmed[0] != '[' || trimmed[len(trimmed)-1] != ']' {
+		return body
 	}
-	if len(body) == 0 {
-		return antigravityQuotaError{}, false
+	item := bytes.TrimSpace(trimmed[1 : len(trimmed)-1])
+	if json.Valid(item) && gjson.GetBytes(item, "error").IsObject() {
+		return item
 	}
+	return body
+}
+
+const (
+	antigravityQuotaViolation = "QUOTA_FAILURE"
+	antigravityZeroQuota      = "ZERO_QUOTA"
+)
+
+// A violation may contain private project, dimension and consumer details.
+// Retain just its presence and whether any limit is zero. A quota ID alone
+// does not establish that other models share the same exhausted window.
+func antigravityQuotaFailure(violations any) string {
+	items, _ := violations.([]any)
+	signal := ""
+	for _, item := range items {
+		violation, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		for _, key := range []string{"quotaId", "quotaMetric", "subject", "description"} {
+			if value, _ := violation[key].(string); strings.TrimSpace(value) != "" {
+				signal = antigravityQuotaViolation
+				break
+			}
+		}
+		switch value := violation["quotaValue"].(type) {
+		case string:
+			n, err := strconv.ParseUint(strings.TrimSpace(value), 10, 64)
+			if err != nil {
+				continue
+			}
+			if n == 0 {
+				return antigravityZeroQuota
+			}
+			signal = antigravityQuotaViolation
+		case float64:
+			if value == 0 {
+				return antigravityZeroQuota
+			}
+			if value > 0 {
+				signal = antigravityQuotaViolation
+			}
+		}
+	}
+	return signal
+}
+
+func parseAntigravityRPCError(body []byte) antigravityQuotaError {
 	result := antigravityQuotaError{
 		Message: strings.TrimSpace(gjson.GetBytes(body, "error.message").String()),
 	}
-	rpcStatus := strings.ToUpper(strings.TrimSpace(gjson.GetBytes(body, "error.status").String()))
+	if status := gjson.GetBytes(body, "error.status"); status.Type == gjson.String {
+		result.RPCStatus = strings.ToUpper(strings.TrimSpace(status.String()))
+	}
 	for _, detail := range gjson.GetBytes(body, "error.details").Array() {
 		typeName := detail.Get("@type").String()
 		switch {
@@ -126,9 +181,30 @@ func parseAntigravityQuotaError(statusCode int, body []byte) (antigravityQuotaEr
 			if delay, ok := parseAntigravityRetryDelay(detail.Get("retryDelay")); ok {
 				result.RetryDelay, result.HasRetryDelay = delay, true
 			}
+		case strings.HasSuffix(typeName, "google.rpc.QuotaFailure"):
+			if v := antigravityQuotaFailure(detail.Get("violations").Value()); v != "" && result.Violation != antigravityZeroQuota {
+				result.Violation = v
+			}
 		}
 	}
-	lowerBody := strings.ToLower(string(body))
+	if result.Reason == "" {
+		result.Reason = result.Violation
+	}
+	return result
+}
+
+// parseAntigravityQuotaError classifies a 429/503 error body. ok is false
+// when the body carries no recognisable quota signal, in which case callers
+// keep their generic handling.
+func parseAntigravityQuotaError(statusCode int, body []byte) (antigravityQuotaError, bool) {
+	if statusCode != http.StatusTooManyRequests && statusCode != http.StatusServiceUnavailable {
+		return antigravityQuotaError{}, false
+	}
+	body = bytes.TrimSpace(antigravityGoogleErrorBody(body))
+	if len(body) == 0 || body[0] == '[' {
+		return antigravityQuotaError{}, false
+	}
+	result := parseAntigravityRPCError(body)
 	switch result.Reason {
 	case antigravityReasonModelCapacityExhausted:
 		result.Kind = antigravityQuotaKindModelCapacity
@@ -141,19 +217,36 @@ func parseAntigravityQuotaError(statusCode int, body []byte) (antigravityQuotaEr
 			result.Kind = antigravityQuotaKindRateLimit
 		}
 	default:
+		lowerBody := strings.ToLower(string(body))
 		switch {
+		case statusCode == http.StatusTooManyRequests && result.Violation != "":
+			// Text inside a violation can itself say "quota exhausted" for a
+			// specific metric. It must not cool down unrelated Gemini models.
+			result.Kind = antigravityQuotaKindRateLimit
 		case strings.Contains(lowerBody, "model_capacity_exhausted"):
 			result.Kind = antigravityQuotaKindModelCapacity
 		case strings.Contains(lowerBody, "quota_exhausted") || strings.Contains(lowerBody, "quota exhausted") ||
 			strings.Contains(lowerBody, "exhausted your capacity on this model"):
 			result.Kind = antigravityQuotaKindQuotaExhausted
-		case statusCode == http.StatusTooManyRequests && (rpcStatus == "RESOURCE_EXHAUSTED" || result.HasRetryDelay):
+		case statusCode == http.StatusTooManyRequests && (result.RPCStatus == "RESOURCE_EXHAUSTED" || result.HasRetryDelay):
 			result.Kind = antigravityQuotaKindRateLimit
 		default:
-			return antigravityQuotaError{}, false
+			return antigravityQuotaError{RPCStatus: result.RPCStatus}, false
 		}
 	}
 	return result, true
+}
+
+// Account quota failures span endpoints. Preserve the bounded same-endpoint
+// wait for short bursts, except when the model's limit is explicitly zero.
+func (q antigravityQuotaError) isEndpointIndependent() bool {
+	return q.Reason == antigravityReasonQuotaExhausted ||
+		(q.Violation != "" && q.Kind != antigravityQuotaKindModelCapacity && !q.isInstantRateLimit())
+}
+
+func (q antigravityQuotaError) isInstantRateLimit() bool {
+	return q.Kind == antigravityQuotaKindRateLimit && q.Violation != antigravityZeroQuota &&
+		q.HasRetryDelay && q.RetryDelay > 0 && q.RetryDelay < antigravityInstantRetryThreshold
 }
 
 // parseAntigravityRetryDelay accepts the proto-JSON duration string form
@@ -250,7 +343,7 @@ func (b *antigravitySameEndpointRetryBudget) retryDelay(quota antigravityQuotaEr
 		}
 		return wait, true
 	case antigravityQuotaKindRateLimit:
-		if !quota.HasRetryDelay || quota.RetryDelay <= 0 || quota.RetryDelay >= antigravityInstantRetryThreshold {
+		if !quota.isInstantRateLimit() {
 			return 0, false
 		}
 		if b.instantAttempts >= antigravityInstantRetryAttempts {
@@ -364,7 +457,7 @@ const antigravityBareRefusalAccountThreshold = 2
 
 // isAntigravityBareResourceExhausted reports a 429 RESOURCE_EXHAUSTED that
 // carries nothing pointing at the credential: no ErrorInfo reason, no
-// RetryInfo or quotaResetDelay, no Retry-After header.
+// QuotaFailure violations, RetryInfo or quotaResetDelay, no Retry-After header.
 func isAntigravityBareResourceExhausted(account *auth.Account, statusCode int, body []byte, resp *http.Response) bool {
 	if account == nil || !account.IsAntigravityAPI() || statusCode != http.StatusTooManyRequests {
 		return false
@@ -702,6 +795,20 @@ func ApplyAntigravityCooldown(store *auth.Store, account *auth.Account, statusCo
 	return !decision.ResetAt.IsZero()
 }
 
+// Google quota violations can include private project and consumer identifiers.
+// Use the same summary for file and console logs without changing the payload
+// the scheduler inspects or returning a truncated fragment of a violation.
+func googleQuotaErrorLogBody(body []byte) []byte {
+	document := antigravityGoogleErrorBody(body)
+	for _, detail := range gjson.GetBytes(document, "error.details").Array() {
+		if strings.HasSuffix(detail.Get("@type").String(), "google.rpc.QuotaFailure") {
+			status, summary := formatGoogleRPCErrorSummary(int(gjson.GetBytes(document, "error.code").Int()), document)
+			return []byte(strings.TrimSpace("google.rpc.QuotaFailure " + status + " " + summary))
+		}
+	}
+	return body
+}
+
 // formatGoogleRPCErrorSummary extracts sanitized Google RPC status, ErrorInfo
 // reason, RetryInfo delay, and upstream model metadata for usage-log error
 // summaries. Non-Google error bodies return empty strings so existing error
@@ -710,45 +817,16 @@ func formatGoogleRPCErrorSummary(statusCode int, body []byte) (string, string) {
 	if len(body) == 0 {
 		return "", ""
 	}
-	rpcStatus := ""
-	if statusField := gjson.GetBytes(body, "error.status"); statusField.Type == gjson.String {
-		rpcStatus = strings.ToUpper(strings.TrimSpace(statusField.String()))
-	}
-	var (
-		reason        string
-		upstreamModel string
-		retryDelay    time.Duration
-		hasRetryDelay bool
-	)
-	for _, detail := range gjson.GetBytes(body, "error.details").Array() {
-		typeName := detail.Get("@type").String()
-		switch {
-		case strings.HasSuffix(typeName, "google.rpc.ErrorInfo"):
-			if r := strings.ToUpper(strings.TrimSpace(detail.Get("reason").String())); r != "" && reason == "" {
-				reason = r
-			}
-			if m := strings.TrimSpace(detail.Get("metadata.model").String()); m != "" && upstreamModel == "" {
-				upstreamModel = antigravityNormalizeQuotaModel(m)
-			}
-			if !hasRetryDelay {
-				if delay, ok := parseAntigravityRetryDelay(detail.Get("metadata.quotaResetDelay")); ok {
-					retryDelay, hasRetryDelay = delay, true
-				}
-			}
-		case strings.HasSuffix(typeName, "google.rpc.RetryInfo"):
-			if delay, ok := parseAntigravityRetryDelay(detail.Get("retryDelay")); ok {
-				retryDelay, hasRetryDelay = delay, true
-			}
-		}
-	}
+	quota := parseAntigravityRPCError(antigravityGoogleErrorBody(body))
+	rpcStatus := quota.RPCStatus
 	meta := make([]string, 0, 2)
-	if hasRetryDelay {
-		meta = append(meta, "retry_delay="+retryDelay.Round(time.Millisecond).String())
+	if quota.HasRetryDelay {
+		meta = append(meta, "retry_delay="+quota.RetryDelay.Round(time.Millisecond).String())
 	}
-	if upstreamModel != "" {
-		meta = append(meta, "upstream_model="+upstreamModel)
+	if quota.Model != "" {
+		meta = append(meta, "upstream_model="+quota.Model)
 	}
-	label := reason
+	label := quota.Reason
 	if label == "" && statusCode == http.StatusTooManyRequests && rpcStatus == "RESOURCE_EXHAUSTED" {
 		label = "no_error_info"
 	}
@@ -776,10 +854,7 @@ func formatAntigravityRateLimitDiagnostics(endpoint string, attempt int, account
 		return ""
 	}
 	quota, parsed := parseAntigravityQuotaError(statusCode, body)
-	rpcStatus := ""
-	if statusField := gjson.GetBytes(body, "error.status"); statusField.Type == gjson.String {
-		rpcStatus = strings.ToUpper(strings.TrimSpace(statusField.String()))
-	}
+	rpcStatus := quota.RPCStatus
 	if rpcStatus == "" {
 		rpcStatus = "-"
 	}
