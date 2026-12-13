@@ -174,6 +174,7 @@ func antigravityQuotaGateStateFromSnapshot(snapshot *auth.AntigravityQuotaSnapsh
 func antigravityStateFromRow(row *database.AccountRow) *antigravityAccountState {
 	kind := antigravityAuthKindFromRow(row)
 	rawModels := row.GetCredentialStringSlice("models")
+	gateSnapshot := antigravityQuotaFromRow(row)
 	state := &antigravityAccountState{
 		AccountID: row.ID, CredentialGeneration: row.CredentialGeneration, CredentialKind: kind,
 		Capabilities: []antigravityCapabilityObservation{}, Warnings: []string{},
@@ -213,7 +214,7 @@ func antigravityStateFromRow(row *database.AccountRow) *antigravityAccountState 
 		state.Catalog.Synchronized = state.LastSyncedAt != ""
 		state.Catalog.ObservedAt = state.LastSyncedAt
 	}
-	state.Catalog.Models = antigravityPublishedModels(rawModels)
+	state.Catalog.Models = antigravityPublishedModels(antigravityVisibleModels(rawModels, gateSnapshot))
 	if raw := strings.TrimSpace(row.GetCredential("antigravity_permissions")); raw == "" {
 		raw = strings.TrimSpace(row.GetCredential("antigravity_entitlements"))
 		if raw != "" {
@@ -230,14 +231,11 @@ func antigravityStateFromRow(row *database.AccountRow) *antigravityAccountState 
 	}
 	// 门禁视图恒常输出：清除事实后 quota 可能整体为空，前端仍要能区分「无事实、未阻断」
 	// 与「未观测」（Spec §8.2 止血后的可见性）。
-	var gateSnapshot auth.AntigravityQuotaSnapshot
-	if raw := strings.TrimSpace(row.GetCredential("antigravity_quota")); raw != "" {
-		if json.Unmarshal([]byte(raw), &gateSnapshot) == nil {
-			projected := antigravityPublishedQuota(gateSnapshot)
-			state.Quota = &projected
-		}
+	if gateSnapshot != nil {
+		projected := antigravityPublishedQuota(*gateSnapshot)
+		state.Quota = &projected
 	}
-	gate := antigravityQuotaGateStateFromSnapshot(&gateSnapshot, time.Now().UTC())
+	gate := antigravityQuotaGateStateFromSnapshot(gateSnapshot, time.Now().UTC())
 	state.QuotaGate = &gate
 	if raw := strings.TrimSpace(row.GetCredential("antigravity_capabilities")); raw != "" {
 		var observations []antigravityCapabilityObservation
@@ -415,13 +413,9 @@ func (h *Handler) ProbeAntigravityAccountCapabilities(c *gin.Context) {
 		writeError(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	rawModels := row.GetCredentialStringSlice("models")
-	if len(rawModels) == 0 {
-		rawModels = auth.AntigravityDefaultModelIDs()
-	}
 	// A capability probe chooses a model automatically; disabled placeholders
 	// are only eligible for an explicitly selected connection test.
-	models := proxy.AntigravityPublishedModelIDs(rawModels)
+	models := proxy.AntigravityPublishedModelIDs(account.AntigravityModels())
 	if len(models) == 0 {
 		writeError(c, http.StatusBadRequest, "Antigravity account has no probe model")
 		return

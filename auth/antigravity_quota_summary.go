@@ -220,7 +220,12 @@ func (s *Store) RefreshAntigravityQuotaSummary(ctx context.Context, account *Acc
 	meta.PresenceVerified = summaryIntegrity
 	next.SourceMetadata[antigravityQuotaSummarySource] = meta
 
-	raw, err := json.Marshal(next)
+	// The summary does not own the catalog. Only patch fields observed by
+	// this request, never an older catalog read before the network call.
+	raw, err := json.Marshal(map[string]any{
+		"schema_version": next.SchemaVersion, "quota_groups": next.Groups,
+		"source_metadata": next.SourceMetadata, "updated_at": next.UpdatedAt,
+	})
 	if err != nil {
 		return fmt.Errorf("encode Antigravity quota snapshot account=%d: %w", dbID, err)
 	}
@@ -236,7 +241,12 @@ func (s *Store) RefreshAntigravityQuotaSummary(ctx context.Context, account *Acc
 
 	account.mu.Lock()
 	if account.CredentialGeneration == row.CredentialGeneration {
-		account.applyAntigravityQuotaSchedulingLocked(string(raw))
+		if account.antigravityCatalog != nil {
+			next.copyCatalog(account.AntigravityQuota)
+		} else {
+			account.antigravityCatalog = next.catalogIndex()
+		}
+		account.applyAntigravityQuotaFactsLocked(next)
 	}
 	account.mu.Unlock()
 	s.fastSchedulerUpdate(account)

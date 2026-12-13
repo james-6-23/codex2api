@@ -511,6 +511,15 @@ func (h *Handler) applyUpstreamChannelFilter(c *gin.Context, effectiveModel stri
 }
 
 func (h *Handler) applyUpstreamChannelFilterWithGate(c *gin.Context, effectiveModel string, filter auth.AccountFilter, gate modelRateLimitGate) auth.AccountFilter {
+	// A synthetic base can authorize a tier only on an OAuth account that
+	// still has the same grouping when the scheduler selects it.
+	if base := antigravityDynamicRequestBase(c, effectiveModel); base != "" {
+		previous := filter
+		filter = func(account *auth.Account) bool {
+			current, _, ok := account.AntigravityModelEffort(effectiveModel)
+			return ok && current == base && (previous == nil || previous(account))
+		}
+	}
 	combine := func(channelFilter auth.AccountFilter) auth.AccountFilter {
 		return func(account *auth.Account) bool {
 			return channelFilter(account) && (filter == nil || filter(account))
@@ -4248,7 +4257,10 @@ func (h *Handler) Responses(c *gin.Context) {
 		return
 	}
 
-	supportedModels := h.supportedModelIDs(c.Request.Context())
+	// Use the same registry snapshot for validation, tier conflicts and dispatch.
+	catalog, _ := ListModelCatalog(c.Request.Context(), h.db)
+	registryIDs := catalog.supportedIDs()
+	supportedModels := h.supportedModelIDsWithAccounts(registryIDs)
 	upstreamChannel := requestUpstreamChannel(c)
 	var requestModel, mappedModel string
 	var mappingApplied bool
@@ -4284,6 +4296,15 @@ func (h *Handler) Responses(c *gin.Context) {
 	} else {
 		rememberDaybreakRequest(c, rawBody)
 		rawBody, requestModel, mappedModel, mappingApplied = h.applyConfiguredModelMappingToBody(rawBody, supportedModels)
+	}
+	dynamic, dynamicErr := h.resolveAntigravityDynamicTier(c, mappedModel, extractReasoningEffort(rawBody), &catalog)
+	if dynamicErr != nil {
+		api.SendError(c, dynamicErr)
+		return
+	}
+	if dynamic.base != "" {
+		mappedModel = dynamic.id()
+		rawBody, _ = sjson.SetBytes(rawBody, "model", mappedModel)
 	}
 	rawBody, _ = normalizePortableResponsesCompactionHistory(rawBody)
 	setRawRequestBody(c, rawBody)
@@ -4438,7 +4459,7 @@ func (h *Handler) Responses(c *gin.Context) {
 	if releaseAPIKeyConcurrency != nil {
 		defer releaseAPIKeyConcurrency()
 	}
-	allowCodexAccounts := modelIDInList(effectiveModel, SupportedModelIDs(c.Request.Context(), h.db))
+	allowCodexAccounts := modelIDInList(effectiveModel, registryIDs)
 	// A pinned request keeps only capability checks; cooldowns and pool
 	// routing belong to the external scheduler.
 	rateLimitGate := h.requestModelRateLimitGate(c, effectiveModel, pin)
@@ -7566,9 +7587,28 @@ func (h *Handler) ChatCompletions(c *gin.Context) {
 	}
 	h.capturePromptRequestIngress(c, rawBody)
 
-	supportedModels := h.supportedModelIDs(c.Request.Context())
+	// Use the same registry snapshot for validation, tier conflicts and dispatch.
+	catalog, _ := ListModelCatalog(c.Request.Context(), h.db)
+	registryIDs := catalog.supportedIDs()
+	supportedModels := h.supportedModelIDsWithAccounts(registryIDs)
 	rememberDaybreakRequest(c, rawBody)
 	rawBody, requestModel, mappedModel, mappingApplied := h.applyConfiguredModelMappingToBody(rawBody, supportedModels)
+	tierCandidate := mappedModel
+	if requestUpstreamChannel(c) == database.UpstreamChannelAntigravity {
+		tierCandidate = requestModel
+	}
+	dynamic, dynamicErr := h.resolveAntigravityDynamicTier(c, tierCandidate, extractReasoningEffort(rawBody), &catalog)
+	if dynamicErr == nil && dynamic.base == "" && tierCandidate != mappedModel {
+		dynamic, dynamicErr = h.resolveAntigravityDynamicTier(c, mappedModel, extractReasoningEffort(rawBody), &catalog)
+	}
+	if dynamicErr != nil {
+		api.SendError(c, dynamicErr)
+		return
+	}
+	if dynamic.base != "" {
+		mappedModel = dynamic.id()
+		rawBody, _ = sjson.SetBytes(rawBody, "model", mappedModel)
+	}
 
 	// Validate request
 	validator := api.NewValidator(rawBody)
@@ -7657,7 +7697,7 @@ func (h *Handler) ChatCompletions(c *gin.Context) {
 	// A pinned request keeps only capability checks; cooldowns and pool
 	// routing belong to the external scheduler.
 	rateLimitGate := h.requestModelRateLimitGate(c, effectiveModel, pin)
-	accountFilter := accountFilterForResponsesModelWithGate(logModel, effectiveModel, modelIDInList(effectiveModel, SupportedModelIDs(c.Request.Context(), h.db)), rateLimitGate)
+	accountFilter := accountFilterForResponsesModelWithGate(logModel, effectiveModel, modelIDInList(effectiveModel, registryIDs), rateLimitGate)
 	accountFilter = h.applyUpstreamChannelFilterWithGate(c, effectiveModel, accountFilter, rateLimitGate)
 	accountFilter = excludeClaudeAccountsFilter(accountFilter)
 	if pin != nil {

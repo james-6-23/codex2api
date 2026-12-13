@@ -181,7 +181,8 @@ func (r antigravityOnboardResponse) projectID() string {
 }
 
 type antigravityQuotaResponse struct {
-	Models map[string]struct {
+	GroupedModels json.RawMessage `json:"groupedModels"`
+	Models        map[string]*struct {
 		QuotaInfo *struct {
 			RemainingFraction *float64 `json:"remainingFraction"`
 			ResetTime         string   `json:"resetTime"`
@@ -1052,13 +1053,31 @@ func normalizeAntigravityQuota(payload antigravityQuotaResponse, now time.Time) 
 	result := AntigravityQuotaSnapshot{
 		Models: []AntigravityModelQuota{}, ModelForwardingRules: map[string]string{}, UpdatedAt: now.UTC(),
 	}
+	groups := antigravityDeclaredThinkingLevels(payload.GroupedModels)
 	for modelID, model := range payload.Models {
-		if validAntigravityDiscoveredModelID(strings.TrimSpace(modelID)) {
-			result.CatalogModelIDs = append(result.CatalogModelIDs, strings.TrimSpace(modelID))
-			if model.IsInternal {
-				result.InternalModelIDs = append(result.InternalModelIDs, strings.TrimSpace(modelID))
+		if model == nil || !validAntigravityDiscoveredModelID(modelID) {
+			continue
+		}
+		result.CatalogModelIDs = append(result.CatalogModelIDs, modelID)
+		if model.IsInternal {
+			result.InternalModelIDs = append(result.InternalModelIDs, modelID)
+		}
+		entry := AntigravityCatalogModel{
+			ModelID: modelID, DisplayName: model.DisplayName,
+			SupportsImages: model.SupportsImages, SupportsThinking: model.SupportsThinking,
+			ThinkingBudget: model.ThinkingBudget, Recommended: model.Recommended,
+			MaxTokens: model.MaxTokens, MaxOutputTokens: model.MaxOutputTokens,
+			SupportedMIMEs: model.SupportedMimeTypes,
+		}
+		if base, level, ok := antigravityTierID(modelID); ok {
+			if declared, exists := groups[base]; exists {
+				entry.GroupDeclared = true
+				if declared[level] {
+					entry.ThinkingLevel = level
+				}
 			}
 		}
+		result.CatalogModels = append(result.CatalogModels, entry)
 		if model.QuotaInfo == nil || !isTrackedAntigravityModel(modelID) {
 			continue
 		}
@@ -1091,6 +1110,7 @@ func normalizeAntigravityQuota(payload antigravityQuotaResponse, now time.Time) 
 	}
 	sort.Slice(result.Models, func(i, j int) bool { return result.Models[i].ModelID < result.Models[j].ModelID })
 	sort.Strings(result.CatalogModelIDs)
+	sort.Slice(result.CatalogModels, func(i, j int) bool { return result.CatalogModels[i].ModelID < result.CatalogModels[j].ModelID })
 	sort.Strings(result.InternalModelIDs)
 	for oldID, rule := range payload.DeprecatedModelIDs {
 		if strings.TrimSpace(oldID) != "" && strings.TrimSpace(rule.NewModelID) != "" {
@@ -1188,7 +1208,8 @@ func ApplyQuotaGroupsV2(prev *AntigravityQuotaSnapshot, incoming []AntigravityQu
 	next := AntigravityQuotaSnapshot{SchemaVersion: 2}
 	if prev != nil {
 		next.SourceMetadata = prev.SourceMetadata
-		next.Models = prev.Models
+		next.copyCatalog(*prev)
+		next.AICredits = prev.AICredits
 		next.UpdatedAt = prev.UpdatedAt
 	}
 	returned := make(map[string]bool)

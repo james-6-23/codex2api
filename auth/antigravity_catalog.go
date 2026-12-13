@@ -46,10 +46,8 @@ func (s *Store) RefreshAntigravityCatalog(ctx context.Context, account *Account)
 	if len(models) == 0 {
 		return errors.New("Antigravity catalog is empty; retaining last successful catalog")
 	}
-	// Preserve quota groups and credits, which this list-only endpoint cannot see.
-	var previous AntigravityQuotaSnapshot
-	_ = json.Unmarshal([]byte(row.GetCredential("antigravity_quota")), &previous)
-	quota.Groups, quota.AICredits = previous.Groups, previous.AICredits
+	// The database merges only catalog fields while holding the row lock, so
+	// an overlapping summary refresh keeps its own observation sequence.
 	raw, err := json.Marshal(quota)
 	if err != nil {
 		return err
@@ -69,10 +67,17 @@ func (s *Store) RefreshAntigravityCatalog(ctx context.Context, account *Account)
 	if err != nil {
 		return err
 	}
+	var catalog AntigravityQuotaSnapshot
+	if err := json.Unmarshal([]byte(current.GetCredential("antigravity_quota")), &catalog); err != nil {
+		return err
+	}
+	index := catalog.catalogIndex()
 	// Publish only the catalog, not an older credential/status snapshot.
 	account.mu.Lock()
-	if account.CredentialGeneration == current.CredentialGeneration {
+	if account.CredentialGeneration == current.CredentialGeneration && current.CredentialGeneration == row.CredentialGeneration {
 		account.Models = normalizeModelList(current.GetCredentialStringSlice("models"))
+		account.AntigravityQuota.copyCatalog(catalog)
+		account.antigravityCatalog = index
 	}
 	account.mu.Unlock()
 	return nil

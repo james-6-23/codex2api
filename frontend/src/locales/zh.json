@@ -354,6 +354,8 @@
     "recommended": "推荐",
     "images": "图像",
     "thinking": "思考",
+    "contextWindow": "上下文 {{count}}",
+    "modelQuotaUnknown": "上游未返回模型额度",
     "maxOutput": "最大输出 {{count}}",
     "viewDetails": "查看额度与权限详情",
     "stateTitle": "状态与能力",

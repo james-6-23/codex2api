@@ -138,7 +138,7 @@ func (a *Account) applyAntigravityQuotaSchedulingLocked(raw string) {
 	a.antigravityQuotaValid = false
 	a.antigravityQuotaUsedPercent = 0
 	a.antigravityQuotaObservedAt = time.Time{}
-	a.antigravityModelMaxOutput = nil
+	a.antigravityCatalog = nil
 	a.AntigravityQuota = AntigravityQuotaSnapshot{}
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -148,19 +148,17 @@ func (a *Account) applyAntigravityQuotaSchedulingLocked(raw string) {
 	if err := json.Unmarshal([]byte(raw), &snapshot); err != nil {
 		return
 	}
+	a.antigravityCatalog = snapshot.catalogIndex()
+	a.applyAntigravityQuotaFactsLocked(snapshot)
+}
+
+func (a *Account) applyAntigravityQuotaFactsLocked(snapshot AntigravityQuotaSnapshot) {
 	a.AntigravityQuota = snapshot
-	for _, model := range snapshot.Models {
-		id := strings.ToLower(strings.TrimSpace(model.ModelID))
-		if id == "" || model.MaxOutputTokens == nil || *model.MaxOutputTokens <= 0 {
-			continue
-		}
-		if a.antigravityModelMaxOutput == nil {
-			a.antigravityModelMaxOutput = make(map[string]int)
-		}
-		a.antigravityModelMaxOutput[id] = *model.MaxOutputTokens
-	}
 	pct, ok := antigravitySchedulingUsedPercent(snapshot)
 	if !ok {
+		a.antigravityQuotaUsedPercent = 0
+		a.antigravityQuotaObservedAt = time.Time{}
+		a.antigravityQuotaValid = false
 		return
 	}
 	a.antigravityQuotaUsedPercent = pct
@@ -184,18 +182,6 @@ func antigravityQuotaAppliedSeq(snapshot AntigravityQuotaSnapshot) int64 {
 		}
 	}
 	return seq
-}
-
-// cloneAntigravityModelMaxOutput 深拷贝 Antigravity 模型的最大输出 token 映射表。
-func cloneAntigravityModelMaxOutput(values map[string]int) map[string]int {
-	if len(values) == 0 {
-		return nil
-	}
-	cloned := make(map[string]int, len(values))
-	for key, value := range values {
-		cloned[key] = value
-	}
-	return cloned
 }
 
 // mergeAntigravityQuotaProjectionLocked 把 outbox 行携带的 antigravity_quota(V2 快照)
@@ -222,6 +208,12 @@ func (a *Account) mergeAntigravityQuotaProjectionLocked(src *Account, identityCh
 			return
 		case src.antigravityQuotaEpoch == a.antigravityQuotaEpoch:
 			if !antigravityQuotaGateFacts(src.AntigravityQuota) {
+				// A catalog-only update may introduce groups even before the
+				// first successful quota summary. Keep the existing gate facts.
+				if len(src.AntigravityQuota.CatalogModels) > 0 {
+					a.AntigravityQuota.copyCatalog(src.AntigravityQuota)
+					a.antigravityCatalog = src.antigravityCatalog
+				}
 				return
 			}
 			if antigravityQuotaAppliedSeq(src.AntigravityQuota) < antigravityQuotaAppliedSeq(a.AntigravityQuota) {
@@ -234,7 +226,7 @@ func (a *Account) mergeAntigravityQuotaProjectionLocked(src *Account, identityCh
 	a.antigravityQuotaValid = src.antigravityQuotaValid
 	a.antigravityQuotaUsedPercent = src.antigravityQuotaUsedPercent
 	a.antigravityQuotaObservedAt = src.antigravityQuotaObservedAt
-	a.antigravityModelMaxOutput = cloneAntigravityModelMaxOutput(src.antigravityModelMaxOutput)
+	a.antigravityCatalog = src.antigravityCatalog
 }
 
 func (a *Account) antigravityUsagePercentForSchedulingLocked(now time.Time) float64 {

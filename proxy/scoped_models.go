@@ -45,6 +45,11 @@ type scopedModelRecord struct {
 	imageInput bool
 	// A non-Antigravity route may also receive this logical model or fixed tier.
 	mixedReasoningRoutes bool
+	// Only populated for tiers proven by the account's own model catalog.
+	dynamicBase    string
+	dynamicLevel   string
+	dynamicName    string
+	dynamicContext int
 }
 
 func stableModelCreated(t time.Time) int64 {
@@ -142,10 +147,10 @@ func exactModelAliases(mappingJSON string, targetExists func(string) bool) []str
 }
 
 func (h *Handler) scopedModelRecords(ctx context.Context, row *database.APIKeyRow, manifest *codexManifestPolicy) map[string]*scopedModelRecord {
-	return h.collectScopedModelRecords(ctx, row, manifest, nil)
+	return h.collectScopedModelRecords(ctx, row, manifest, nil, nil)
 }
 
-func (h *Handler) collectScopedModelRecords(ctx context.Context, row *database.APIKeyRow, manifest *codexManifestPolicy, reasoning *scopedReasoningRoutes) map[string]*scopedModelRecord {
+func (h *Handler) collectScopedModelRecords(ctx context.Context, row *database.APIKeyRow, manifest *codexManifestPolicy, reasoning *scopedReasoningRoutes, snapshot *ModelCatalog) map[string]*scopedModelRecord {
 	records := make(map[string]*scopedModelRecord)
 	if h == nil || h.store == nil || row == nil {
 		return records
@@ -163,7 +168,12 @@ func (h *Handler) collectScopedModelRecords(ctx context.Context, row *database.A
 		return accounts[i].DBID < accounts[j].DBID
 	})
 
-	catalog, _ := ListModelCatalog(ctx, h.db)
+	var catalog ModelCatalog
+	if snapshot != nil {
+		catalog = *snapshot
+	} else {
+		catalog, _ = ListModelCatalog(ctx, h.db)
+	}
 	efforts, _ := parseReasoningEffortModelEntries(h.store.GetReasoningEffortModels(), nil, false)
 	effortAliases := make(map[string]bool, len(efforts))
 	for _, entry := range efforts {
@@ -271,8 +281,8 @@ func (h *Handler) collectScopedModelRecords(ctx context.Context, row *database.A
 			// only the stable native surface understood by the Responses adapter;
 			// raw backing names and per-account aliases must not leak into Codex.
 			models := antigravityPublicModelsForAccount(account)
+			addAntigravityCatalogRecords(records, account, models)
 			for _, id := range models {
-				addScopedModel(records, id, modelBackingAntigravity, time.Time{}, false)
 				addTarget(id)
 			}
 
@@ -363,6 +373,9 @@ func (h *Handler) collectScopedModelRecords(ctx context.Context, row *database.A
 		}
 	}
 
+	// Resolve conflicts before narrowing to the key's allowed tiers. Denying
+	// a real bare model must never bring it back as a synthesized alias.
+	h.checkAntigravityDynamicRoutes(records, accounts, row, now)
 	// Model allow/deny applies to the name the downstream client requests. An
 	// alias may therefore remain visible while its hidden target is denied; the
 	// request path applies the same source-name policy before mapping.
@@ -371,7 +384,7 @@ func (h *Handler) collectScopedModelRecords(ctx context.Context, row *database.A
 		if record.backing != modelBackingKiro {
 			record.imageInput = false
 		}
-		if checkAPIKeyModel(record.id, row.Limits) != "" || h.daybreakMappedModelDenied(record.id, row.Limits) {
+		if checkAPIKeyModelWithBase(record.id, record.dynamicBase, row.Limits) != "" || h.daybreakMappedModelDenied(record.id, row.Limits) {
 			delete(records, key)
 		}
 	}

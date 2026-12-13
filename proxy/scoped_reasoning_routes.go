@@ -62,11 +62,12 @@ func (m scopedAccountMapping) admitsGrok(targets map[string]struct{}, target, ef
 
 func (h *Handler) scopedModelChoices(c *gin.Context, ctx context.Context, row *database.APIKeyRow) []api.Model {
 	if row.ID == 0 {
-		return collapseAntigravityModelChoices(h.scopedModels(ctx, row))
+		records := h.scopedModelRecords(ctx, row, nil)
+		return collapseScopedAntigravityModelChoices(scopedModelsFromRecords(records), records)
 	}
 
 	var routes scopedReasoningRoutes
-	records := h.collectScopedModelRecords(ctx, row, nil, &routes)
+	records := h.collectScopedModelRecords(ctx, row, nil, &routes, nil)
 	models := scopedModelsFromRecords(records)
 	channel := row.Limits.ResolveUpstreamChannel()
 	if len(models) == 0 || channel == database.UpstreamChannelAntigravity {

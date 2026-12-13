@@ -152,7 +152,7 @@ func (h *Handler) enforceAPIKeyLimitsChecks(c *gin.Context, model string, reserv
 
 	// 1. 模型白/黑名单 (O(1) 本机校验,无 I/O)
 	if model != "" {
-		if msg := checkAPIKeyModel(model, limits); msg != "" {
+		if msg := checkAPIKeyModelWithBase(model, antigravityDynamicRequestBase(c, model), limits); msg != "" {
 			return http.StatusForbidden, msg
 		}
 	}
@@ -379,8 +379,11 @@ func (h *Handler) enforceAPIKeyLimitsAndReply(c *gin.Context, model string) bool
 // 白名单非空 → 必须在白名单内;否则黑名单生效,模型不能在黑名单内。
 // 大小写不敏感比较。
 func checkAPIKeyModel(model string, limits database.APIKeyLimits) string {
+	return checkAPIKeyModelWithBase(model, "", limits)
+}
+
+func checkAPIKeyModelWithBase(model, base string, limits database.APIKeyLimits) string {
 	model = strings.ToLower(strings.TrimSpace(model))
-	base := ""
 	for _, logical := range antigravityLogicalCompatibilityCatalog {
 		for _, variant := range logical.variants {
 			if model == logical.id+"-"+variant.level {

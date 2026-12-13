@@ -57,7 +57,12 @@ func (h *Handler) GeminiGetModel(c *gin.Context) {
 		})
 		return
 	}
-	if h.enforceAPIKeyLimitsAndReply(c, normalizeGeminiPublicModel(action)) {
+	modelID := normalizeGeminiPublicModel(action)
+	dynamic, _ := h.resolveAntigravityDynamicTier(c, modelID, "", nil)
+	if dynamic.base != "" {
+		modelID = dynamic.id()
+	}
+	if h.enforceAPIKeyLimitsAndReply(c, modelID) {
 		return
 	}
 	ctx := context.Background()
@@ -75,7 +80,6 @@ func (h *Handler) GeminiGetModel(c *gin.Context) {
 		})
 		return
 	}
-	modelID := normalizeGeminiPublicModel(action)
 	for _, entry := range geminiNativeModelEntries(h.scopedModels(ctx, row)) {
 		name, _ := entry["name"].(string)
 		if normalizeGeminiPublicModel(name) == modelID {
@@ -156,6 +160,14 @@ func (h *Handler) GeminiModelsAction(c *gin.Context) {
 		return
 	}
 
+	dynamic, dynamicErr := h.resolveAntigravityDynamicTier(c, model, geminiNativeThinkingLevel(rawBody), nil)
+	if dynamicErr != nil {
+		writeGeminiNativeError(c, http.StatusBadRequest, dynamicErr.Message)
+		return
+	}
+	if dynamic.base != "" {
+		model = dynamic.id()
+	}
 	switch method {
 	case "generateContent":
 		h.handleGeminiGenerateContent(c, model, rawBody, false)
@@ -172,6 +184,22 @@ func (h *Handler) GeminiModelsAction(c *gin.Context) {
 			},
 		})
 	}
+}
+
+// Gemini clients can mix REST and protobuf spellings at each nesting level.
+func geminiNativeThinkingLevel(body []byte) string {
+	for _, generation := range []string{"generationConfig", "generation_config"} {
+		config := gjson.GetBytes(body, generation)
+		for _, key := range []string{"thinkingConfig", "thinking_config"} {
+			thinking := config.Get(key)
+			for _, field := range []string{"thinkingLevel", "thinking_level"} {
+				if level := thinking.Get(field).String(); level != "" {
+					return level
+				}
+			}
+		}
+	}
+	return ""
 }
 
 // geminiCountTokensInboundEndpoint 返回 native countTokens 入口的入站端点标识，

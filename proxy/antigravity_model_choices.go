@@ -55,6 +55,19 @@ func collapseAntigravityModelChoices(models []api.Model) []api.Model {
 	return collapseScopedAntigravityModelChoices(models, nil)
 }
 
+// Both model list formats use the same scoped evidence. A fixed tier from a
+// different provider must not become a variant just because its name matches.
+func addAntigravityDynamicChoices(fold map[string]string, levels map[string][]string, records map[string]*scopedModelRecord) map[string][]string {
+	dynamic := antigravityDynamicChoices(records)
+	for base, available := range dynamic {
+		levels[base] = available
+		for _, level := range available {
+			fold[base+"-"+level] = base
+		}
+	}
+	return dynamic
+}
+
 func collapseScopedAntigravityModelChoices(models []api.Model, records map[string]*scopedModelRecord) []api.Model {
 	var fold map[string]string
 	var levels map[string][]string
@@ -67,6 +80,7 @@ func collapseScopedAntigravityModelChoices(models []api.Model, records map[strin
 			return record != nil && record.backing&modelBackingAntigravity != 0
 		})
 	}
+	dynamic := addAntigravityDynamicChoices(fold, levels, records)
 	result := make([]api.Model, 0, len(models))
 	seen := make(map[string]bool, len(models))
 	for _, model := range models {
@@ -80,7 +94,9 @@ func collapseScopedAntigravityModelChoices(models []api.Model, records map[strin
 		seen[key] = true
 		if available := levels[key]; len(available) > 0 {
 			defaultLevel := antigravityModelChoiceDefaultLevel(key, available)
-			if records != nil {
+			if dynamic[key] != nil {
+				defaultLevel = antigravityDynamicDefault(available)
+			} else if records != nil {
 				available, defaultLevel = scopedAntigravityEfforts(key, available, defaultLevel, records)
 			}
 			model.DefaultReasoningLevel = defaultLevel

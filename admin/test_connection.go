@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1116,10 +1117,14 @@ func isTextConnectionModel(model string) bool {
 	return model != "" && !strings.Contains(model, "image")
 }
 
-// antigravityConnectionTestModels projects the account's catalog for explicit
-// admin tests. Disabled placeholders keep their original ID here, while normal
-// inference and automatic test selection continue to exclude them.
+// Shared quality-test and channel settings menus offer only active IDs.
 func antigravityConnectionTestModels(account *auth.Account) []string {
+	return slices.DeleteFunc(antigravityDiagnosticModels(account), proxy.AntigravityDisabledModel)
+}
+
+// Only an explicit connection test may target a disabled placeholder still
+// present in the account catalog.
+func antigravityDiagnosticModels(account *auth.Account) []string {
 	if account == nil {
 		return nil
 	}
@@ -1138,7 +1143,7 @@ func antigravityConnectionTestModels(account *auth.Account) []string {
 // 各级默认（渠道设置、全局测试模型），再偏向版本最新的 flash 低档，最后才落到
 // 第一个未冷却的模型。
 func antigravityConnectionTestModel(account *auth.Account, requested string, defaultModels ...string) (string, error) {
-	models := antigravityConnectionTestModels(account)
+	models := antigravityDiagnosticModels(account)
 	if len(models) == 0 {
 		return "", fmt.Errorf("该 Antigravity 账号没有可用于测试的文本模型")
 	}
@@ -1151,13 +1156,7 @@ func antigravityConnectionTestModel(account *auth.Account, requested string, def
 		}
 		return "", fmt.Errorf("该 Antigravity 账号不支持测试模型: %s", requested)
 	}
-	enabled := models[:0]
-	for _, model := range models {
-		if !proxy.AntigravityDisabledModel(model) {
-			enabled = append(enabled, model)
-		}
-	}
-	models = enabled
+	models = slices.DeleteFunc(models, proxy.AntigravityDisabledModel)
 	if len(models) == 0 {
 		return "", errAntigravityNoEnabledTestModel
 	}

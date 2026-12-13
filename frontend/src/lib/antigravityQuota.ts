@@ -35,6 +35,7 @@ export function normalizeFraction(value: unknown): number | null {
 
 export function quotaRemaining(info: AntigravityModelQuota): number | null {
   const record = toRecord(info);
+  if (record.fraction_present === false) return null;
   return normalizeFraction(
     record.remaining_fraction ?? record.remainingFraction ?? record.percentage,
   );
@@ -76,6 +77,15 @@ export function modelQuotaEntries(
       entries.push([model, { model_id: model }]);
       seen.add(model.toLowerCase());
     }
+  }
+  // Only enrich IDs already admitted by the current catalog. A stale
+  // capability snapshot must never revive a removed model or create quota.
+  if (quota?.catalog_models?.length) {
+    const details = new Map(quota.catalog_models.map((model) => [model.model_id.toLowerCase(), model]));
+    return entries.map(([id, info]) => {
+      const model = details.get(id.toLowerCase());
+      return [id, model ? { ...info, ...model } : info];
+    });
   }
   return entries;
 }

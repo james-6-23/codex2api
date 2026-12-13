@@ -77,6 +77,7 @@ func (h *Handler) buildAccountResponse(
 	var grokBilling json.RawMessage
 	var antigravityQuota json.RawMessage
 	var antigravityPermissions json.RawMessage
+	models := row.GetCredentialStringSlice("models")
 	if isGrokAccount {
 		if strings.TrimSpace(row.GetCredential("api_key")) != "" {
 			grokAuthKind = auth.GrokAuthKindAPIKey
@@ -91,7 +92,16 @@ func (h *Handler) buildAccountResponse(
 		}
 	}
 	if isAntigravityAccount {
-		antigravityQuota = antigravityPublishedQuotaJSON(row.GetCredential("antigravity_quota"))
+		if len(models) == 0 {
+			models = auth.AntigravityDefaultModelIDs()
+		}
+		quota := antigravityQuotaFromRow(row)
+		models = antigravityPublishedModels(antigravityVisibleModels(models, quota))
+		if quota != nil {
+			if encoded, err := json.Marshal(antigravityPublishedQuota(*quota)); err == nil {
+				antigravityQuota = encoded
+			}
+		}
 		if raw := strings.TrimSpace(row.GetCredential("antigravity_permissions")); raw != "" && json.Valid([]byte(raw)) {
 			antigravityPermissions = json.RawMessage(raw)
 		} else if raw := strings.TrimSpace(row.GetCredential("antigravity_entitlements")); raw != "" && json.Valid([]byte(raw)) {
@@ -280,7 +290,7 @@ func (h *Handler) buildAccountResponse(
 		AntigravitySyncWarning:       row.GetCredential("antigravity_sync_warning"),
 		BaseURL:                      baseURL,
 		BalanceQueryURL:              balanceQueryURL,
-		Models:                       row.GetCredentialStringSlice("models"),
+		Models:                       models,
 		ModelMapping:                 modelMapping,
 		ResponsesIdentityMode:        responsesIdentityMode,
 		IgnoreDefaultTier:            includeDetails && isOpenAIResponsesAccount && row.GetCredentialBool(auth.IgnoreDefaultTierKey) && auth.CustomResponsesRelay(baseURL),
@@ -326,9 +336,6 @@ func (h *Handler) buildAccountResponse(
 		resp.ModelsSource = row.CodexModelState().Source
 	}
 
-	if isAntigravityAccount {
-		resp.Models = antigravityPublishedModelsOrDefault(row.GetCredentialStringSlice("models"))
-	}
 	resp.AutoPause5hThreshold = accountQuotaAutoPauseThreshold(row, "auto_pause_5h_threshold")
 	resp.AutoPause7dThreshold = accountQuotaAutoPauseThreshold(row, "auto_pause_7d_threshold")
 	resp.AutoPause5hDisabled = row.GetCredentialBool("auto_pause_5h_disabled")

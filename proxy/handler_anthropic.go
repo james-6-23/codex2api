@@ -651,11 +651,23 @@ func (h *Handler) Messages(c *gin.Context) {
 	// 2. 选号前只解析模型/effort/tier，不把整段 Messages 转成有损 Codex 体。
 	// Grok 账号选中后再走一次 TranslateAnthropicToResponsesForGrok；
 	// Codex / OpenAI 中转仍按需翻译成 Codex-safe Responses。
-	supportedModels := h.supportedModelIDs(c.Request.Context())
+	// Use the same registry snapshot for validation, tier conflicts and dispatch.
+	catalog, _ := ListModelCatalog(c.Request.Context(), h.db)
+	registryIDs := catalog.supportedIDs()
+	supportedModels := h.supportedModelIDsWithAccounts(registryIDs)
 	routingBody := h.resolveMessagesRoutingBodyForRequest(c, canonicalBody, model, supportedModels)
 	rememberDaybreakRequest(c, canonicalBody)
 	originalModel := model
 	effectiveModel := effectiveRequestModel(routingBody, model)
+	effort := gjson.GetBytes(canonicalBody, "output_config.effort").String()
+	dynamic, dynamicErr := h.resolveAntigravityDynamicTier(c, model, effort, &catalog)
+	if dynamicErr == nil && dynamic.base == "" && effectiveModel != model {
+		dynamic, dynamicErr = h.resolveAntigravityDynamicTier(c, effectiveModel, effort, &catalog)
+	}
+	if dynamicErr != nil {
+		sendAnthropicError(c, http.StatusBadRequest, "invalid_request_error", dynamicErr.Message)
+		return
+	}
 	logicalRequestModel := effectiveModel
 	foldAntigravityLogical := false
 	if _, logical := antigravityLogicalCompatibilityModel(effectiveModel); logical {
@@ -663,7 +675,11 @@ func (h *Handler) Messages(c *gin.Context) {
 			return account.IsAntigravityAPI()
 		})
 	}
-	if foldAntigravityLogical {
+	if dynamic.base != "" {
+		effectiveModel = dynamic.id()
+		routingBody, _ = sjson.SetBytes(routingBody, "model", effectiveModel)
+		routingBody, _ = sjson.SetBytes(routingBody, "reasoning.effort", dynamic.level)
+	} else if foldAntigravityLogical {
 		// Resolve the actual tier before key limits and account selection. The
 		// generic Messages default must not override a model's own default.
 		if effectiveModel == model {
@@ -705,7 +721,7 @@ func (h *Handler) Messages(c *gin.Context) {
 	// A pinned request keeps only capability checks; cooldowns and pool
 	// routing belong to the external scheduler.
 	rateLimitGate := h.requestModelRateLimitGate(c, effectiveModel, pin)
-	accountFilter := accountFilterForResponsesModelWithGate(effectiveModel, effectiveModel, modelIDInList(effectiveModel, SupportedModelIDs(c.Request.Context(), h.db)), rateLimitGate)
+	accountFilter := accountFilterForResponsesModelWithGate(effectiveModel, effectiveModel, modelIDInList(effectiveModel, registryIDs), rateLimitGate)
 	if foldAntigravityLogical {
 		fixedTierFilter := accountFilter
 		logicalRelayFilter := accountFilterForResponsesModelWithGate(logicalRequestModel, logicalRequestModel, false, rateLimitGate)
@@ -1038,7 +1054,7 @@ func (h *Handler) Messages(c *gin.Context) {
 				}
 			}
 			if account.IsAntigravityAPI() {
-				if foldAntigravityLogical {
+				if foldAntigravityLogical || dynamic.base != "" {
 					upstreamBody, _ = sjson.SetBytes(upstreamBody, "model", attemptEffectiveModel)
 					upstreamBody, _ = sjson.SetBytes(upstreamBody, "reasoning.effort", extractReasoningEffort(routingBody))
 				}

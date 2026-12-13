@@ -197,12 +197,12 @@ type Account struct {
 	AntigravityHardBlocked     bool
 	AntigravityHardBlockReason string
 	// antigravityQuota* 是 antigravity_quota 凭据投影出的调度排序键（已用百分比），
-	// 见 scheduling_usage_key.go；随控制面同步快照更新。antigravityModelMaxOutput
-	// 是同一快照里各上游模型自报的最大输出 token(键为小写模型 ID)。
+	// 见 scheduling_usage_key.go；随控制面同步快照更新。antigravityCatalog
+	// 是同一快照的只读模型索引，随目录发布整体替换。
 	antigravityQuotaUsedPercent float64
 	antigravityQuotaObservedAt  time.Time
 	antigravityQuotaValid       bool
-	antigravityModelMaxOutput   map[string]int
+	antigravityCatalog          *antigravityCatalogIndex
 	// AntigravityQuota 是 credentials JSON 中 antigravity_quota 的内存 V2 投影，
 	// 受 a.mu 保护；由账号装载、client.Sync 落库后与 outbox consumer 投影共同更新。
 	AntigravityQuota AntigravityQuotaSnapshot
@@ -12836,9 +12836,12 @@ func antigravityRefreshModels(result AntigravitySyncResult) []string {
 func AntigravityDiscoveredModels(quota AntigravityQuotaSnapshot) []string {
 	internal := make(map[string]bool)
 	for _, id := range quota.InternalModelIDs {
-		internal[strings.ToLower(id)] = true
+		internal[strings.ToLower(strings.TrimSpace(id))] = true
 	}
 	models := append([]string(nil), quota.CatalogModelIDs...)
+	for _, model := range quota.CatalogModels {
+		models = append(models, model.ModelID)
+	}
 	for _, model := range quota.Models {
 		if id := strings.TrimSpace(model.ModelID); id != "" {
 			models = append(models, id)
@@ -12846,7 +12849,7 @@ func AntigravityDiscoveredModels(quota AntigravityQuotaSnapshot) []string {
 	}
 	visible := models[:0]
 	for _, id := range models {
-		if !internal[strings.ToLower(id)] {
+		if !internal[strings.ToLower(strings.TrimSpace(id))] {
 			visible = append(visible, id)
 		}
 	}

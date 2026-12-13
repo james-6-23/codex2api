@@ -258,3 +258,118 @@ func TestFetchAntigravityModelsProjectsWireCatalog(t *testing.T) {
 		}
 	}
 }
+
+func TestAntigravityAdminProjectsCatalogCapabilitiesWithoutQuota(t *testing.T) {
+	const visible = "gemini-future-high"
+	const disabled = "gemini-future-disabled"
+	const internal = "gemini-future-internal"
+	const tiered = "gemini-3.8-flash-tiered"
+	const raw = `{
+        "catalog_model_ids":["gemini-future-high","gemini-future-disabled","gemini-future-internal","gemini-3.8-flash-tiered"],
+        "internal_model_ids":["gemini-future-internal"],
+        "catalog_models":[
+            {"model_id":"gemini-future-high","display_name":"Future (High)","max_tokens":524288,"max_output_tokens":32768,"supports_images":true,"supports_thinking":true,"thinking_level":"high"},
+            {"model_id":"gemini-future-disabled","display_name":"Coming soon"},
+            {"model_id":"gemini-future-internal","display_name":"Hidden model"},
+            {"model_id":"gemini-3.8-flash-tiered","display_name":"Internal gemini-3.8-flash-tiered","max_tokens":131072}
+        ],
+        "models":[{"model_id":"gemini-3.8-flash-tiered","remaining_fraction":0,"fraction_present":true}]
+    }`
+	row := &database.AccountRow{ID: 7, Credentials: map[string]any{
+		"upstream_type": auth.UpstreamAntigravity, "models": []string{visible, disabled, internal, tiered},
+		"access_token": "token", "antigravity_quota": raw,
+	}}
+	store := auth.NewStore(nil, nil, &database.SystemSettings{MaxConcurrency: 1})
+	t.Cleanup(store.Stop)
+	handler := &Handler{store: store}
+	response := handler.buildAccountResponse(row, nil, nil, nil, nil, false)
+	state := antigravityStateFromRow(row)
+	want := []string{"gemini-3.8-flash-low", "gemini-3.8-flash-medium", "gemini-3.8-flash-high", disabled, visible}
+	if !reflect.DeepEqual(response.Models, want) || !reflect.DeepEqual(state.Catalog.Models, want) {
+		t.Fatalf("visible catalogs = %+v / %+v, want %+v", response.Models, state.Catalog.Models, want)
+	}
+	stateJSON, err := json.Marshal(state.Quota)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, data := range [][]byte{response.AntigravityQuota, stateJSON} {
+		if bytes.Contains(data, []byte(internal)) || bytes.Contains(data, []byte("Hidden model")) || bytes.Contains(data, []byte(tiered)) {
+			t.Fatalf("projected catalog leaked private backing: %s", data)
+		}
+		var snapshot auth.AntigravityQuotaSnapshot
+		if err := json.Unmarshal(data, &snapshot); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(snapshot.CatalogModelIDs, want) || len(snapshot.CatalogModels) != len(want) || len(snapshot.Models) != 3 {
+			t.Fatalf("projected catalog fabricated quota or dropped model details: %s", data)
+		}
+		for i, info := range snapshot.CatalogModels {
+			if want[i] != info.ModelID {
+				t.Fatalf("catalog entry %d = %+v", i, info)
+			}
+			switch info.ModelID {
+			case visible:
+				if info.DisplayName != "Future (High)" || info.MaxTokens == nil || *info.MaxTokens != 524288 || info.MaxOutputTokens == nil || *info.MaxOutputTokens != 32768 || info.SupportsImages == nil || !*info.SupportsImages || info.SupportsThinking == nil || !*info.SupportsThinking || info.ThinkingLevel != "high" {
+					t.Fatalf("missing catalog capabilities: %+v", info)
+				}
+			case disabled:
+				if info.DisplayName != "Coming soon" {
+					t.Fatalf("disabled placeholder lost label: %+v", info)
+				}
+			default:
+				if info.MaxTokens == nil || *info.MaxTokens != 131072 || info.DisplayName != info.ModelID {
+					t.Fatalf("alias lost context or exposed backing: %+v", info)
+				}
+				observed := snapshot.Models[i]
+				if !observed.FractionPresent || observed.RemainingFraction == nil || *observed.RemainingFraction != 0 {
+					t.Fatalf("observed zero quota was lost: %+v", observed)
+				}
+			}
+		}
+	}
+	if row.GetCredential("antigravity_quota") != raw {
+		t.Fatal("account display mutated persisted metadata")
+	}
+}
+
+func TestAntigravityProbeRejectsInternalAndDisabledCatalog(t *testing.T) {
+	handler, _, id := newAntigravityStateTestHandler(t, map[string]any{
+		"upstream_type": auth.UpstreamAntigravity, "access_token": "test-token", "project_id": "test-project",
+		"models":            []string{"gemini-future-high", "gemini-future-disabled"},
+		"antigravity_quota": `{"catalog_model_ids":["gemini-future-high","gemini-future-disabled"],"internal_model_ids":["gemini-future-high"]}`,
+	})
+	handler.antigravityCapabilityProbe = func(context.Context, *auth.Account, string, []byte, bool, string) (*http.Response, error) {
+		t.Fatal("internal/disabled model reached probe")
+		return nil, nil
+	}
+	rec := callAntigravityAdminHandler(t, http.MethodPost, "/probe", id, handler.ProbeAntigravityAccountCapabilities)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "no probe model") {
+		t.Fatalf("probe = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestAntigravityAdminModelChoicesExcludeInternalAndDisabled(t *testing.T) {
+	store := auth.NewStore(nil, nil, nil)
+	t.Cleanup(store.Stop)
+	account := newAntigravityConnectionTestAccount()
+	account.Models = []string{"gemini-future-high", "gemini-preview-disabled", "gemini-future-low"}
+	account.AntigravityQuota = auth.AntigravityQuotaSnapshot{
+		InternalModelIDs: []string{"gemini-future-low"},
+		CatalogModels: []auth.AntigravityCatalogModel{
+			{ModelID: "gemini-future-high", DisplayName: "Future (High)"},
+			{ModelID: "gemini-future-low", DisplayName: "Future (Low)"},
+		},
+	}
+	store.AddAccount(account)
+	handler := &Handler{store: store}
+	want := []string{"gemini-future-high"}
+	if got := handler.channelTestModelChoices()[channelTestChannelAntigravity]; !reflect.DeepEqual(got, want) {
+		t.Errorf("channel test choices = %v, want %v", got, want)
+	}
+	if got := handler.qualityTestOptionsForAccount(t.Context(), account).Models; !reflect.DeepEqual(got, want) {
+		t.Errorf("quality test choices = %v, want %v", got, want)
+	}
+	if got, err := antigravityConnectionTestModel(account, "gemini-preview-disabled"); err != nil || got != "gemini-preview-disabled" {
+		t.Fatalf("manual diagnosis = %q %v", got, err)
+	}
+}

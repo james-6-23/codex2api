@@ -153,14 +153,15 @@ func antigravityPublishedModelForObservation(model string, publishedModels []str
 func antigravityPublishedQuota(raw auth.AntigravityQuotaSnapshot) auth.AntigravityQuotaSnapshot {
 	projected := raw
 	projected.CatalogModelIDs = antigravityPublishedModels(auth.AntigravityDiscoveredModels(raw))
+	projected.CatalogModels = nil
 	projected.InternalModelIDs = nil
 	projected.Models = []auth.AntigravityModelQuota{}
 	// Forwarding rules are provider-wire implementation details and are not an
 	// admin-facing model contract.
 	projected.ModelForwardingRules = nil
 
-	rawModels := make([]string, 0, len(raw.Models))
 	byWireID := make(map[string]auth.AntigravityModelQuota, len(raw.Models))
+	details := make(map[string]auth.AntigravityCatalogModel, len(raw.CatalogModels))
 	internal := make(map[string]bool, len(raw.InternalModelIDs))
 	for _, model := range raw.InternalModelIDs {
 		internal[strings.ToLower(strings.TrimSpace(model))] = true
@@ -170,12 +171,17 @@ func antigravityPublishedQuota(raw auth.AntigravityQuotaSnapshot) auth.Antigravi
 		if wireID == "" || internal[wireID] {
 			continue
 		}
-		rawModels = append(rawModels, wireID)
 		if _, exists := byWireID[wireID]; !exists {
 			byWireID[wireID] = model
 		}
 	}
-	for _, publicID := range antigravityPublishedModels(rawModels) {
+	for _, model := range raw.CatalogModels {
+		wireID := strings.ToLower(strings.TrimSpace(model.ModelID))
+		if wireID != "" && !internal[wireID] {
+			details[wireID] = model
+		}
+	}
+	for _, publicID := range projected.CatalogModelIDs {
 		// Prefer the logical model's default effort backing so the quota shown in
 		// the account UI matches an effort-less request. If that backing was not
 		// returned by the provider, fall back to any available backing for the
@@ -189,40 +195,50 @@ func antigravityPublishedQuota(raw auth.AntigravityQuotaSnapshot) auth.Antigravi
 		if len(wireIDs) == 0 {
 			wireIDs = []string{publicID}
 		}
-		var (
-			model auth.AntigravityModelQuota
-			found bool
-		)
+		// Project capability hints separately: quota may arrive later, or
+		// never. A shared backing's label/level can describe the wrong tier.
 		for _, wireID := range wireIDs {
-			model, found = byWireID[strings.ToLower(strings.TrimSpace(wireID))]
-			if found {
+			if info, ok := details[strings.ToLower(wireID)]; ok {
+				if !strings.EqualFold(info.ModelID, publicID) {
+					info.DisplayName = publicID
+					info.ThinkingLevel = ""
+				}
+				info.ModelID = publicID
+				info.GroupDeclared = false
+				projected.CatalogModels = append(projected.CatalogModels, info)
 				break
 			}
 		}
-		if !found {
-			continue
+		for _, wireID := range wireIDs {
+			if model, ok := byWireID[strings.ToLower(wireID)]; ok {
+				model.ModelID = publicID
+				model.DisplayName = publicID
+				projected.Models = append(projected.Models, model)
+				break
+			}
 		}
-		model.ModelID = publicID
-		model.DisplayName = publicID
-		projected.Models = append(projected.Models, model)
 	}
 	return projected
 }
 
-func antigravityPublishedQuotaJSON(raw string) json.RawMessage {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return nil
-	}
+func antigravityQuotaFromRow(row *database.AccountRow) *auth.AntigravityQuotaSnapshot {
+	raw := strings.TrimSpace(row.GetCredential("antigravity_quota"))
 	var quota auth.AntigravityQuotaSnapshot
-	if json.Unmarshal([]byte(raw), &quota) != nil {
+	if raw == "" || json.Unmarshal([]byte(raw), &quota) != nil {
 		return nil
 	}
-	encoded, err := json.Marshal(antigravityPublishedQuota(quota))
-	if err != nil {
-		return nil
+	return &quota
+}
+
+// A previously persisted account list can still name a model Google now
+// marks internal. Apply that exclusion without granting any additional IDs.
+func antigravityVisibleModels(models []string, quota *auth.AntigravityQuotaSnapshot) []string {
+	if quota == nil || len(quota.InternalModelIDs) == 0 {
+		return models
 	}
-	return json.RawMessage(encoded)
+	return auth.AntigravityDiscoveredModels(auth.AntigravityQuotaSnapshot{
+		CatalogModelIDs: models, InternalModelIDs: quota.InternalModelIDs,
+	})
 }
 
 type antigravityImportItem struct {

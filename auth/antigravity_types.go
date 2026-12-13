@@ -123,10 +123,18 @@ func (a *Account) AntigravityModels() []string {
 	if !a.isAntigravityAPILocked() {
 		return nil
 	}
-	if len(a.Models) > 0 {
-		return cloneStringSlice(a.Models)
+	models := a.Models
+	if len(models) == 0 {
+		models = AntigravityDefaultModelIDs()
 	}
-	return AntigravityDefaultModelIDs()
+	internal := a.antigravityCatalogLocked().internal
+	visible := make([]string, 0, len(models))
+	for _, id := range models {
+		if !internal[strings.ToLower(strings.TrimSpace(id))] {
+			visible = append(visible, id)
+		}
+	}
+	return visible
 }
 
 // AntigravityModelMaxOutputTokens returns the provider-reported output limit
@@ -137,8 +145,11 @@ func (a *Account) AntigravityModelMaxOutputTokens(model string) (int, bool) {
 	}
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	limit, ok := a.antigravityModelMaxOutput[strings.ToLower(strings.TrimSpace(model))]
-	return limit, ok
+	entry := a.antigravityCatalogLocked().models[strings.ToLower(strings.TrimSpace(model))]
+	if entry.MaxOutputTokens == nil || *entry.MaxOutputTokens <= 0 {
+		return 0, false
+	}
+	return *entry.MaxOutputTokens, true
 }
 
 // AntigravitySupportsModel keeps admission aligned with the exposed catalog.
@@ -351,15 +362,16 @@ type AntigravityQuotaSnapshot struct {
 	// 0 表示历史快照，其数值不可作为硬封禁依据。
 	SchemaVersion int `json:"schema_version,omitempty"`
 	// Includes models with no quotaInfo; absence of quota is not zero capacity.
-	CatalogModelIDs      []string                `json:"catalog_model_ids,omitempty"`
-	InternalModelIDs     []string                `json:"internal_model_ids,omitempty"`
-	Models               []AntigravityModelQuota `json:"models"`
-	Groups               []AntigravityQuotaGroup `json:"quota_groups,omitempty"`
-	ModelForwardingRules map[string]string       `json:"model_forwarding_rules,omitempty"`
-	AICredits            *AntigravityAICredits   `json:"ai_credits,omitempty"`
-	Forbidden            bool                    `json:"forbidden,omitempty"`
-	SourceMetadata       map[string]SourceMeta   `json:"source_metadata,omitempty"`
-	UpdatedAt            time.Time               `json:"updated_at"`
+	CatalogModelIDs      []string                  `json:"catalog_model_ids,omitempty"`
+	CatalogModels        []AntigravityCatalogModel `json:"catalog_models,omitempty"`
+	InternalModelIDs     []string                  `json:"internal_model_ids,omitempty"`
+	Models               []AntigravityModelQuota   `json:"models"`
+	Groups               []AntigravityQuotaGroup   `json:"quota_groups,omitempty"`
+	ModelForwardingRules map[string]string         `json:"model_forwarding_rules,omitempty"`
+	AICredits            *AntigravityAICredits     `json:"ai_credits,omitempty"`
+	Forbidden            bool                      `json:"forbidden,omitempty"`
+	SourceMetadata       map[string]SourceMeta     `json:"source_metadata,omitempty"`
+	UpdatedAt            time.Time                 `json:"updated_at"`
 }
 
 // UnmarshalJSON accepts the historical "groups" field while all newly written

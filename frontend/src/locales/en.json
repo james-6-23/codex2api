@@ -354,6 +354,8 @@
     "recommended": "Recommended",
     "images": "Images",
     "thinking": "Thinking",
+    "contextWindow": "Context {{count}}",
+    "modelQuotaUnknown": "No model quota reported",
     "maxOutput": "Max output {{count}}",
     "viewDetails": "View quota and permission details",
     "stateTitle": "State and capabilities",

@@ -1278,9 +1278,21 @@ export interface AddGrokAccountRequest {
 
 export type UpdateGrokAccountRequest = AddGrokAccountRequest
 
-export interface AntigravityModelQuota {
+export interface AntigravityCatalogModel {
+  model_id: string
+  display_name?: string
+  supports_images?: boolean
+  supports_thinking?: boolean
+  thinking_level?: string
+  thinking_budget?: number
+  recommended?: boolean
+  max_tokens?: number
+  max_output_tokens?: number
+  supported_mime_types?: Record<string, boolean>
+}
+
+export interface AntigravityModelQuota extends Partial<AntigravityCatalogModel> {
   model?: string
-  model_id?: string
   name?: string
   /** V2 契约：null 表示无事实；配合 fraction_present 区分"未观测"与"观测到耗尽"。 */
   remaining_fraction?: number | null
@@ -1288,14 +1300,6 @@ export interface AntigravityModelQuota {
   fraction_present?: boolean
   remaining_percent?: number
   reset_time?: string
-  display_name?: string
-  supports_images?: boolean
-  supports_thinking?: boolean
-  thinking_budget?: number
-  recommended?: boolean
-  max_tokens?: number
-  max_output_tokens?: number
-  supported_mime_types?: Record<string, boolean>
 }
 
 export interface AntigravityQuotaBucket {
@@ -1319,6 +1323,7 @@ export interface AntigravityQuotaGroup {
 export interface AntigravityQuotaSnapshot {
   models: Record<string, AntigravityModelQuota> | AntigravityModelQuota[]
   catalog_model_ids?: string[]
+  catalog_models?: AntigravityCatalogModel[]
   quota_groups?: AntigravityQuotaGroup[]
   groups?: AntigravityQuotaGroup[]
   subscription_tier?: string

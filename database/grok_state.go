@@ -1017,7 +1017,13 @@ func (db *DB) MergeAccountCredentialsForGeneration(ctx context.Context, accountI
 		if current != expectedGeneration {
 			return nil
 		}
-		encoded, marshalErr := json.Marshal(encryptSensitiveCredentials(mergeCredentialMaps(decodeCredentials(raw), filtered)))
+		credentials := decodeCredentials(raw)
+		if _, catalog := filtered["antigravity_catalog_updated_at"]; catalog {
+			if mergeErr := mergeAntigravityCatalogQuota(credentials, filtered); mergeErr != nil {
+				return mergeErr
+			}
+		}
+		encoded, marshalErr := json.Marshal(encryptSensitiveCredentials(mergeCredentialMaps(credentials, filtered)))
 		if marshalErr != nil {
 			return marshalErr
 		}

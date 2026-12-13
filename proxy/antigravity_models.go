@@ -276,12 +276,7 @@ func AntigravityAdminModelIDs(rawModels []string) []string {
 // AntigravityDisabledModel derives availability from the latest provider ID,
 // rather than storing a disabled flag that could outlive a catalog refresh.
 func AntigravityDisabledModel(model string) bool {
-	for _, segment := range strings.FieldsFunc(strings.ToLower(strings.TrimSpace(model)), func(r rune) bool { return r == '-' || r == '_' }) {
-		if segment == "disabled" {
-			return true
-		}
-	}
-	return false
+	return auth.AntigravityDisabledModel(model)
 }
 
 func antigravityProjectedModelIDs(rawModels []string, includeDisabled bool) []string {

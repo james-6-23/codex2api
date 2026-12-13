@@ -159,18 +159,19 @@ export default function TestConnectionModal({
   const isCodexOAuthAccount = !isClaudeAccount && !isOpenAIResponsesAccount && !isAntigravityAccount && !isKiroAccount && !isOpenCodeAccount;
   const supportsModelDetector = isCodexOAuthAccount || isClaudeAccount || Boolean(account.openai_responses_api && !account.grok_api);
 
-  const modelSelectOptions = useMemo(
-    () =>
-      uniqueTestModels(
-        modelOptions,
-        isAntigravityAccount && !modelOptions.includes(selectedModel) ? undefined : selectedModel,
-        isCodexOAuthAccount,
-      ).filter((item) => !isAntigravityAccount || !isAntigravityDisabledModel(item)).map((item) => ({
-        label: item,
-        value: item,
-      })),
-    [isAntigravityAccount, isCodexOAuthAccount, modelOptions, selectedModel],
-  );
+  const modelSelectOptions = useMemo(() => {
+    const labels = new Map(
+      account.antigravity_quota?.catalog_models?.map((info) => [info.model_id, info.display_name]),
+    );
+    return uniqueTestModels(
+      modelOptions,
+      isAntigravityAccount && !modelOptions.includes(selectedModel) ? undefined : selectedModel,
+      isCodexOAuthAccount,
+    ).filter((item) => !isAntigravityAccount || !isAntigravityDisabledModel(item)).map((item) => {
+      const name = isAntigravityAccount && labels.get(item);
+      return { label: name && name !== item ? `${name} · ${item}` : item, value: item, triggerLabel: item };
+    });
+  }, [account.antigravity_quota, isAntigravityAccount, isCodexOAuthAccount, modelOptions, selectedModel]);
 
   useEffect(() => {
     let active = true;
@@ -776,6 +777,7 @@ export default function TestConnectionModal({
             value={selectedModel}
             onValueChange={setSelectedModel}
             options={modelSelectOptions}
+            dropdownFitContent={isAntigravityAccount}
             placeholder={model || t("settings.testModel")}
             disabled={running || !modelOptionsReady || modelSelectOptions.length === 0}
             aria-label={t("settings.testModel")}

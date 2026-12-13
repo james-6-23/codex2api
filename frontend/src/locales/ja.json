@@ -354,6 +354,8 @@
     "recommended": "推奨",
     "images": "画像",
     "thinking": "思考",
+    "contextWindow": "コンテキスト {{count}}",
+    "modelQuotaUnknown": "モデルの割り当ては報告されていません",
     "maxOutput": "最大出力 {{count}}",
     "viewDetails": "クォータと権限の詳細を表示",
     "stateTitle": "状態と機能",

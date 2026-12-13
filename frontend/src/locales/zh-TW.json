@@ -354,6 +354,8 @@
     "recommended": "推薦",
     "images": "圖像",
     "thinking": "思考",
+    "contextWindow": "上下文 {{count}}",
+    "modelQuotaUnknown": "上游未回報模型額度",
     "maxOutput": "最大輸出 {{count}}",
     "viewDetails": "檢視額度與權限詳情",
     "stateTitle": "狀態與能力",

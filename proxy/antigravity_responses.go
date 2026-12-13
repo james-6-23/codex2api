@@ -975,7 +975,7 @@ func responsesToGeminiInternalPrepared(raw []byte, project, model string, accoun
 	if t, ok := in["temperature"].(float64); ok {
 		generationConfig["temperature"] = t
 	}
-	if level, enabled := antigravityGeminiThinkingLevel(model, wireModel, reasoning); enabled {
+	if level, enabled := antigravityThinkingLevelForAccount(account, model, wireModel, reasoning); enabled {
 		thinkingConfig := map[string]any{"thinkingLevel": level}
 		if exposeThoughts {
 			thinkingConfig["includeThoughts"] = true
@@ -1285,6 +1285,21 @@ func antigravityGeminiResolvedModel(model string, reasoning map[string]any) stri
 		return wireModel
 	}
 	return strings.TrimSpace(model)
+}
+
+// Only a verified Gemini tier uses a dynamic thinkingLevel. Claude tiers
+// encode effort in their model IDs, and old budget-based families keep their
+// hand-written translation.
+func antigravityThinkingLevelForAccount(account *auth.Account, requestedModel, wireModel string, reasoning map[string]any) (string, bool) {
+	if level, ok := antigravityGeminiThinkingLevel(requestedModel, wireModel, reasoning); ok {
+		return level, true
+	}
+	if account != nil && requestedModel == wireModel && strings.HasPrefix(wireModel, "gemini-") {
+		if base, level, ok := account.AntigravityModelEffort(wireModel); ok && antigravityCanGroup(base) {
+			return strings.ToUpper(level), true
+		}
+	}
+	return "", false
 }
 
 // Named-level models do not use the older numeric budget ladder. Fixed

@@ -539,3 +539,68 @@ func TestAntigravityQuotaSource_StrictIdentityScopeFence(t *testing.T) {
 		}
 	}
 }
+
+func TestAntigravityCatalogMergePreservesCommittedQuotaSources(t *testing.T) {
+	ctx := t.Context()
+	driver, dsn := "sqlite", filepath.Join(t.TempDir(), "catalog.db")
+	if pg := os.Getenv("CODEX2API_TEST_POSTGRES_DSN"); pg != "" {
+		driver, dsn = "postgres", pg
+	}
+	db, err := New(driver, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	id, err := db.InsertAccountWithUpstream(ctx, "ag-catalog", "antigravity", "oauth", map[string]any{
+		"upstream_type": "antigravity", "credential_family_id": "fam1",
+		"antigravity_quota": map[string]any{"catalog_model_ids": []string{"old"}, "ai_credits": map[string]any{"balance": 13}},
+	}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seq, epoch, err := db.ReserveAntigravityQuotaSource(ctx, id, "groups", 1, "fam1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if applied, err := db.CommitAntigravityQuotaSource(ctx, id, "groups", seq, epoch, 1, "fam1", `{"schema_version":2,"quota_groups":[{"display_name":"current","buckets":[{"window":"5h"}]}]}`); err != nil || !applied {
+		t.Fatalf("summary commit: applied=%v error=%v", applied, err)
+	}
+	// A catalog request begun before the summary completed has stale quota
+	// fields, but its own model list and model metadata are authoritative.
+	updates := map[string]any{
+		"antigravity_catalog_updated_at": time.Now().UTC().Format(time.RFC3339),
+		"antigravity_quota":              `{"catalog_model_ids":["new"],"catalog_models":[{"model_id":"new","max_tokens":7000}],"quota_groups":[{"display_name":"stale"}],"source_metadata":{},"ai_credits":{"balance":2}}`,
+		"models":                         []string{"new"},
+	}
+	apply := func() {
+		t.Helper()
+		if applied, err := db.MergeAccountCredentialsForGeneration(ctx, id, 1, updates); err != nil || !applied {
+			t.Fatalf("catalog commit: applied=%v error=%v", applied, err)
+		}
+	}
+	read := func() string {
+		t.Helper()
+		row, err := db.GetAccountByID(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row.GetCredential("antigravity_quota")
+	}
+	apply()
+	raw := read()
+	for _, want := range []string{`"schema_version":2`, `"display_name":"current"`, `"applied_seq":1`, `"balance":13`, `"max_tokens":7000`, `"catalog_model_ids":["new"]`} {
+		if !strings.Contains(raw, want) {
+			t.Errorf("missing %s in %s", want, raw)
+		}
+	}
+	if strings.Contains(raw, "stale") || strings.Contains(raw, `"old"`) {
+		t.Errorf("stale data returned: %s", raw)
+	}
+	if _, err := db.ClearAntigravityQuotaSourcesCAS(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	apply()
+	if raw := read(); strings.Contains(raw, "quota_groups") || strings.Contains(raw, "ai_credits") || strings.Contains(raw, "source_metadata") {
+		t.Fatalf("catalog resurrected cleared sources: %s", raw)
+	}
+}

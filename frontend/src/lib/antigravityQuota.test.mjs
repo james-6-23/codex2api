@@ -12,6 +12,7 @@ import {
   normalizeFraction,
   parseModelList,
   parseRefreshTokenLines,
+  quotaDisplayName,
   quotaRemaining,
   quotaWindowKey,
   shortQuotaGroupLabel,
@@ -138,6 +139,38 @@ test('authoritative empty catalogs remove stale model rows', () => {
     models: [{ model_id: 'stale-model', remaining_fraction: 1 }],
     catalog_model_ids: [],
   }), [])
+})
+
+test('catalog capabilities enrich current rows independently of their quota observations', () => {
+  const active = 'gemini-future-low'
+  const unknown = 'gemini-future-high'
+  const quota = {
+    catalog_model_ids: [active, unknown],
+    catalog_models: [
+      { model_id: active, display_name: 'Gemini Future (Low)', max_output_tokens: 8192 },
+      { model_id: unknown, display_name: 'Gemini Future (High)', supports_images: true, supports_thinking: true, thinking_level: 'high', max_tokens: 524288 },
+      { model_id: 'stale-model', display_name: 'Stale' },
+    ],
+    models: [{ model_id: active, display_name: active, fraction_present: true, remaining_fraction: 0 }],
+  }
+  const entries = modelQuotaEntries(quota)
+  assert.deepEqual(entries.map(([model]) => model), [active, unknown])
+  assert.equal(quotaDisplayName(...entries[0]), 'Gemini Future (Low)')
+  assert.equal(entries[0][1].max_output_tokens, 8192)
+  assert.equal(quotaRemaining(entries[0][1]), 0)
+  assert.equal(quotaDisplayName(...entries[1]), 'Gemini Future (High)')
+  assert.equal(entries[1][1].max_tokens, 524288)
+  assert.equal(entries[1][1].thinking_level, 'high')
+  assert.ok(entries[1][1].supports_images && entries[1][1].supports_thinking)
+  assert.equal(quotaRemaining(entries[1][1]), null)
+  assert.equal(lowestModelRemaining({ ...quota, models: [] }), null)
+  assert.equal(quota.models[0].display_name, active)
+})
+
+test('a missing quota measurement is not a reported zero', () => {
+  assert.equal(quotaRemaining({ fraction_present: false, remaining_fraction: 0 }), null)
+  assert.equal(quotaRemaining({ fraction_present: true, remaining_fraction: 0 }), 0)
+  assert.equal(quotaRemaining({ remainingFraction: 0 }), 0)
 })
 
 test('fractions accept percentages and clamp out-of-range values', () => {

@@ -133,7 +133,7 @@ export function AntigravityQuotaCell({
             {t("antigravity.modelsCount", { count: models.length })}
           </span>
           <span className={cn("font-mono font-semibold tabular-nums", quotaTextTone(lowest))}>
-            {formatPercent(lowest)}
+            {lowest == null ? t("accounts.unknown") : formatPercent(lowest)}
           </span>
         </div>
         <QuotaBar fraction={lowest} className="mt-1.5" />
@@ -208,7 +208,8 @@ export function AntigravityQuotaOverview({ account }: { account: AccountRow }) {
     return <p className="text-xs text-muted-foreground">{t("antigravity.quotaNotApplicable")}</p>;
   }
   if (groups.length === 0 && lowest == null) {
-    return <p className="text-xs text-muted-foreground">{t("antigravity.quotaNotSynced")}</p>;
+    const hasCatalog = modelQuotaEntries(quota, account.models).length > 0;
+    return <p className="text-xs text-muted-foreground">{t(hasCatalog ? "antigravity.modelQuotaUnknown" : "antigravity.quotaNotSynced")}</p>;
   }
 
   return (
@@ -320,7 +321,12 @@ export function AntigravityModelQuotaList({
           const capabilities = (
             <div className="mt-0.5 flex flex-wrap gap-x-2 text-[10px] text-muted-foreground">
               {info.supports_images ? <span>{t("antigravity.images")}</span> : null}
-              {info.supports_thinking ? <span>{t("antigravity.thinking")}</span> : null}
+              {info.supports_thinking || info.thinking_level ? (
+                <span>{t("antigravity.thinking")} {info.thinking_level}</span>
+              ) : null}
+              {info.max_tokens && info.max_tokens > 0 ? (
+                <span>{t("antigravity.contextWindow", { count: info.max_tokens })}</span>
+              ) : null}
               {info.max_output_tokens ? (
                 <span>{t("antigravity.maxOutput", { count: info.max_output_tokens })}</span>
               ) : null}
@@ -371,7 +377,7 @@ export function AntigravityModelQuotaList({
                         {resetAt ? t("antigravity.resetAt", { time: formatBeijingTime(resetAt) }) : "-"}
                       </span>
                       <span className={cn("shrink-0 font-mono font-semibold tabular-nums", quotaTextTone(fraction))}>
-                        {formatPercent(fraction)}
+                        {fraction == null ? t("accounts.unknown") : formatPercent(fraction)}
                       </span>
                     </div>
                     <QuotaBar fraction={fraction} className="mt-1.5" />
@@ -390,8 +396,8 @@ export function AntigravityModelQuotaList({
                   {capabilities}
                 </div>
                 <QuotaBar fraction={fraction} className="w-16 shrink-0" />
-                <span className={cn("w-9 shrink-0 text-right text-[11px] font-semibold tabular-nums", quotaTextTone(fraction))}>
-                  {formatPercent(fraction)}
+                <span className={cn("min-w-9 shrink-0 text-right text-[11px] font-semibold tabular-nums", quotaTextTone(fraction))}>
+                  {fraction == null ? t("accounts.unknown") : formatPercent(fraction)}
                 </span>
               </div>
               {disabledOverlay}

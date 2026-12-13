@@ -453,6 +453,10 @@ func appendReasoningEffortModelInfos(items []ModelInfo, settingsJSON string) []M
 // SupportedModelIDs returns enabled runtime model IDs.
 func SupportedModelIDs(ctx context.Context, db *database.DB) []string {
 	catalog, _ := ListModelCatalog(ctx, db)
+	return catalog.supportedIDs()
+}
+
+func (catalog ModelCatalog) supportedIDs() []string {
 	// Accept a pinned snapshot without advertising another menu item. Explicit
 	// registry entries (including a disabled snapshot) always take precedence.
 	if modelIDInList(astra63Model, catalog.Models) {

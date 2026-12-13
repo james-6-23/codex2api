@@ -541,6 +541,29 @@ func antigravityQuotaFactsFromDocument(doc map[string]any) (map[string]any, bool
 	return nil, false
 }
 
+// The catalog endpoint cannot observe the quota summary or credits. Read those
+// fields from the locked row so an in-flight catalog refresh cannot undo a
+// newer summary commit or restore quota state that has since been cleared.
+func mergeAntigravityCatalogQuota(current, updates map[string]any) error {
+	if _, exists := updates[antigravityQuotaCredentialKey]; !exists {
+		return nil
+	}
+	catalog, ok := antigravityQuotaFactsFromDocument(updates)
+	if !ok {
+		return errors.New("invalid Antigravity catalog snapshot")
+	}
+	previous, _ := antigravityQuotaFactsFromDocument(current)
+	for _, key := range []string{antigravityQuotaKeySchemaVersion, antigravityQuotaKeyQuotaGroups, "groups", antigravityQuotaKeySourceMetadata, antigravityQuotaKeyAICredits} {
+		if value, present := previous[key]; present {
+			catalog[key] = value
+		} else {
+			delete(catalog, key)
+		}
+	}
+	updates[antigravityQuotaCredentialKey] = catalog
+	return normalizeAntigravityQuotaCredentialForWrite(updates)
+}
+
 // normalizeAntigravityQuotaCredentialForWrite 是 credentials 落库前的形态栅栏：
 // `antigravity_quota` 持久化后**恒为 JSON 字符串**（全仓库读取端一律经
 // `AccountRow.GetCredential` 取文本，它对非字符串返回 ""，会让内存硬门禁 fail-open）。

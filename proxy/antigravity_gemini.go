@@ -29,7 +29,7 @@ func ExecuteAntigravityGeminiRequest(ctx context.Context, account *auth.Account,
 	if project == "" || bearer == "" {
 		return nil, fmt.Errorf("antigravity account %d has no project_id or access token", account.ID())
 	}
-	payload, wireModel, reverseNameMap, err := geminiNativeToAntigravityEnvelope(body, project, model)
+	payload, wireModel, reverseNameMap, err := geminiNativeToAntigravityEnvelopeForAccount(body, project, model, account)
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +74,7 @@ func ExecuteAntigravityGeminiCountTokensRequest(ctx context.Context, account *au
 	if project == "" || bearer == "" {
 		return nil, fmt.Errorf("antigravity account %d has no project_id or access token", account.ID())
 	}
-	payload, wireModel, err := geminiNativeToAntigravityCountTokensEnvelope(body, project, model)
+	payload, wireModel, err := geminiNativeToAntigravityCountTokensEnvelopeForAccount(body, project, model, account)
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +90,11 @@ func ExecuteAntigravityGeminiCountTokensRequest(ctx context.Context, account *au
 }
 
 func geminiNativeToAntigravityCountTokensEnvelope(rawBody []byte, project, model string) ([]byte, string, error) {
-	payload, wireModel, _, err := geminiNativeToAntigravityEnvelope(rawBody, project, model)
+	return geminiNativeToAntigravityCountTokensEnvelopeForAccount(rawBody, project, model, nil)
+}
+
+func geminiNativeToAntigravityCountTokensEnvelopeForAccount(rawBody []byte, project, model string, account *auth.Account) ([]byte, string, error) {
+	payload, wireModel, _, err := geminiNativeToAntigravityEnvelopeForAccount(rawBody, project, model, account)
 	if err != nil {
 		return nil, "", err
 	}
@@ -138,6 +142,10 @@ func antigravityEnsureGeminiLeadingUserContent(request map[string]any, wireModel
 }
 
 func geminiNativeToAntigravityEnvelope(rawBody []byte, project, model string) ([]byte, string, map[string]string, error) {
+	return geminiNativeToAntigravityEnvelopeForAccount(rawBody, project, model, nil)
+}
+
+func geminiNativeToAntigravityEnvelopeForAccount(rawBody []byte, project, model string, account *auth.Account) ([]byte, string, map[string]string, error) {
 	model = normalizeGeminiPublicModel(model)
 	nameMap := antigravityGeminiFunctionNameMap(rawBody)
 	reverseNameMap := antigravityGeminiReverseNameMap(nameMap)
@@ -161,7 +169,7 @@ func geminiNativeToAntigravityEnvelope(rawBody []byte, project, model string) ([
 	}
 	antigravityRewriteNativeGeminiFunctionNames(request, nameMap)
 	wireModel := antigravityGeminiResolvedModel(model, nil)
-	antigravityApplyNativeGeminiThinkingConfig(request, model, wireModel)
+	antigravityApplyNativeGeminiThinkingConfigForAccount(request, model, wireModel, account)
 	antigravityNormalizeNativeGeminiResponseSchema(request)
 	antigravitySanitizeNativeGeminiThoughtSignatures(request, wireModel)
 	// Strip client scaffolding before the session id is derived from the
@@ -185,7 +193,14 @@ func geminiNativeToAntigravityEnvelope(rawBody []byte, project, model string) ([
 }
 
 func antigravityApplyNativeGeminiThinkingConfig(request map[string]any, publicModel, wireModel string) {
+	antigravityApplyNativeGeminiThinkingConfigForAccount(request, publicModel, wireModel, nil)
+}
+
+func antigravityApplyNativeGeminiThinkingConfigForAccount(request map[string]any, publicModel, wireModel string, account *auth.Account) {
 	genConfig, ok := request["generationConfig"].(map[string]any)
+	if !ok {
+		genConfig, ok = request["generation_config"].(map[string]any)
+	}
 	if !ok {
 		genConfig = map[string]any{}
 		request["generationConfig"] = genConfig
@@ -193,10 +208,12 @@ func antigravityApplyNativeGeminiThinkingConfig(request map[string]any, publicMo
 	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(wireModel)), "gemini-") {
 		delete(genConfig, "maxOutputTokens")
 	}
-	if thinking, ok := genConfig["thinkingConfig"].(map[string]any); ok && len(thinking) > 0 {
-		return
+	for _, field := range []string{"thinkingConfig", "thinking_config"} {
+		if thinking, ok := genConfig[field].(map[string]any); ok && len(thinking) > 0 {
+			return
+		}
 	}
-	if level, enabled := antigravityGeminiThinkingLevel(publicModel, wireModel, nil); enabled {
+	if level, enabled := antigravityThinkingLevelForAccount(account, publicModel, wireModel, nil); enabled {
 		thinkingConfig := map[string]any{"thinkingLevel": level}
 		if auth.AntigravityExposeThoughts() {
 			thinkingConfig["includeThoughts"] = true
