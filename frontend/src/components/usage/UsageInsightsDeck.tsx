@@ -17,6 +17,7 @@ import { Activity, Coins, ShieldCheck, Timer } from 'lucide-react'
 import { Card, CardContent } from '@/components/ui/card'
 import ModelLogo from '../ModelLogo'
 import type { ChartAggregation, UsageAPIKeyStat, UsageEndpointStat, UsageModelStat, UsageStats } from '../../types'
+import { inputCacheHitRate, rangeInputCacheHitRate } from '../../lib/usageFormat'
 import { getTimezone } from '../../utils/time'
 import { cn } from '@/lib/utils'
 
@@ -111,8 +112,6 @@ export default function UsageInsightsDeck({
       const errors4xx = pt.errors_4xx ?? 0
       const errors5xx = pt.errors_5xx ?? 0
       const success = Math.max(0, pt.requests - errors4xx - errors5xx)
-      const cacheDenom = pt.input_tokens + pt.cached_tokens
-      const cacheRate = cacheDenom > 0 ? Number(((pt.cached_tokens / cacheDenom) * 100).toFixed(1)) : 0
       return {
         label: formatBucketAxis(date, bucketMinutes),
         fullLabel: formatBucketFull(date, bucketMinutes),
@@ -124,7 +123,7 @@ export default function UsageInsightsDeck({
         avgTtft: pt.avg_first_token_ms && pt.avg_first_token_ms > 0 ? Math.round(pt.avg_first_token_ms) : null,
         userBilled: Number((pt.user_billed ?? 0).toFixed(4)),
         accountBilled: Number((pt.account_billed ?? 0).toFixed(4)),
-        cacheRate,
+        cacheRate: inputCacheHitRate(pt.cached_tokens, pt.input_tokens),
       }
     })
   }, [chartData, bucketMinutes])
@@ -150,7 +149,7 @@ export default function UsageInsightsDeck({
   const rangeUserBilled = usageStats?.today_user_billed ?? 0
   const rangeAccountBilled = usageStats?.today_account_billed ?? 0
   const rangeMargin = Math.max(0, rangeUserBilled - rangeAccountBilled)
-  const rangeCacheRate = usageStats?.today_cache_rate ?? 0
+  const rangeCacheRate = rangeInputCacheHitRate(usageStats)
 
   const diagRows = useMemo(() => {
     if (diagDim === 'model') {
@@ -481,8 +480,8 @@ export default function UsageInsightsDeck({
                 {formatUsd(rangeMargin)}
               </strong>
             </div>
-            <div className="min-w-0 sm:border-l sm:border-border/60 sm:pl-2.5">
-              <span className="block truncate text-[10.5px] text-muted-foreground">{t('dashboard.kpiCached')}</span>
+            <div className="min-w-0 sm:border-l sm:border-border/60 sm:pl-2.5" title={t('dashboard.tokenCacheHitRateHint')}>
+              <span className="block truncate text-[10.5px] text-muted-foreground">{t('dashboard.tokenCacheHitRate')}</span>
               <strong className="font-sans text-[15px] font-semibold tracking-tight text-foreground tabular-nums">
                 {rangeCacheRate.toFixed(1)}%
               </strong>
@@ -533,7 +532,7 @@ export default function UsageInsightsDeck({
                       labelFormatter={(_, payload) => (payload?.[0]?.payload as { fullLabel?: string } | undefined)?.fullLabel ?? ''}
                       formatter={(val) => `${Number(val ?? 0).toFixed(1)}%`}
                     />
-                    <Area type="monotone" dataKey="cacheRate" name={t('dashboard.seriesCachedTokens')} stroke="#8b5cf6" fill="url(#usage-cache-grad)" strokeWidth={2.2} />
+                    <Area type="monotone" dataKey="cacheRate" name={t('dashboard.tokenCacheHitRate')} stroke="#8b5cf6" fill="url(#usage-cache-grad)" strokeWidth={2.2} />
                   </AreaChart>
                 )}
               </ResponsiveContainer>

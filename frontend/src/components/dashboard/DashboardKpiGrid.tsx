@@ -3,7 +3,7 @@ import { useId, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Activity, Coins, Gauge, Users } from 'lucide-react'
 import type { ChartAggregation, UsageStats } from '../../types'
-import { formatUsageNumber } from '../../lib/usageFormat'
+import { formatUsageNumber, inputCacheHitRate, rangeInputCacheHitRate } from '../../lib/usageFormat'
 import { cn } from '@/lib/utils'
 
 interface DashboardKpiGridProps {
@@ -180,6 +180,7 @@ function KpiCard({
   icon,
   tone,
   label,
+  labelHint,
   value,
   suffix,
   visual,
@@ -189,6 +190,7 @@ function KpiCard({
   icon: ReactNode
   tone: KpiTone
   label: string
+  labelHint?: string
   value: string
   suffix?: string
   visual?: ReactNode
@@ -202,7 +204,7 @@ function KpiCard({
       <div aria-hidden="true" className={cn('pointer-events-none absolute inset-0 opacity-90', styles.wash)} />
 
       <div className="relative z-10 flex items-center justify-between gap-2">
-        <span className="truncate text-xs font-medium text-muted-foreground" title={label}>
+        <span className="truncate text-xs font-medium text-muted-foreground" title={labelHint ? `${label}\n${labelHint}` : label}>
           {label}
         </span>
         <span className={cn('flex size-8 shrink-0 items-center justify-center rounded-lg', styles.icon)} aria-hidden="true">
@@ -308,11 +310,7 @@ export default function DashboardKpiGrid({
   const requestSparkline = useMemo(() => timeline.map((p) => p.requests), [timeline])
   const tokenSparkline = useMemo(() => timeline.map((p) => p.input_tokens + p.output_tokens), [timeline])
   const cacheSparkline = useMemo(
-    () =>
-      timeline.map((p) => {
-        const denom = p.input_tokens + p.cached_tokens
-        return denom > 0 ? (p.cached_tokens / denom) * 100 : 0
-      }),
+    () => timeline.map((p) => inputCacheHitRate(p.cached_tokens, p.input_tokens)),
     [timeline],
   )
 
@@ -320,7 +318,7 @@ export default function DashboardKpiGrid({
   const rangeTokens = usageStats?.today_tokens ?? 0
   const rangeBilled = usageStats?.today_user_billed ?? 0
   const totalTokens = usageStats?.total_tokens ?? 0
-  const cacheRate = usageStats?.today_cache_rate ?? 0
+  const cacheRate = rangeInputCacheHitRate(usageStats)
   const cachedTokens = usageStats?.today_cached_tokens ?? 0
   const errorRate = usageStats?.error_rate ?? 0
   const rpm = usageStats?.rpm ?? 0
@@ -391,7 +389,8 @@ export default function DashboardKpiGrid({
         icon={<Gauge className="size-4" />}
         tone={errorRate > 5 ? 'rose' : 'emerald'}
         label={t('dashboard.rangeCacheHitRate', { range: rangeLabel })}
-        value={formatPercent(cacheRate)}
+        labelHint={t('dashboard.tokenCacheHitRateHint')}
+        value={`${cacheRate.toFixed(1)}%`}
         visual={<SmoothSparkline values={cacheSparkline} tone={errorRate > 5 ? 'rose' : 'emerald'} />}
         leftDetail={{
           label: t('dashboard.kpiCached'),

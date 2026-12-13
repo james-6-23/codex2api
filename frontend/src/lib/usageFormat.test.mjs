@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   getAccountStatusBadgeStatus,
+  inputCacheHitRate,
   isOfficialCostHiddenAccount,
   isOfficialCostTooNew,
   isUnsampledQuotaAccount,
@@ -10,9 +11,40 @@ import {
   needsUsageReload,
   officialUsdFromDailyItems,
   officialUsdValue,
+  rangeInputCacheHitRate,
   supportsOfficialUsage,
   isWorkspaceCreditHardStop,
 } from "./usageFormat.ts";
+
+test("cache hit rate weights input tokens and keeps request hits separate (#980)", () => {
+  const stats = {
+    today_requests: 603,
+    today_cache_rate: (334 / 603) * 100,
+    today_input_tokens: 36_770_000,
+    today_cached_tokens: 35_740_000,
+    today_prompt_tokens: 0,
+  };
+  assert.equal(rangeInputCacheHitRate(stats).toFixed(1), "97.2");
+  assert.equal(
+    rangeInputCacheHitRate(stats),
+    inputCacheHitRate(stats.today_cached_tokens, stats.today_input_tokens),
+  );
+  assert.equal(inputCacheHitRate(4096, 4096), 100);
+  assert.equal(inputCacheHitRate(2048, 4096), 50);
+});
+
+test("cache hit rate handles missing or invalid usage and older summaries", () => {
+  const legacy = { today_cached_tokens: 80, today_prompt_tokens: 100 };
+  assert.equal(rangeInputCacheHitRate(legacy), 80);
+  assert.equal(rangeInputCacheHitRate({ ...legacy, today_input_tokens: 0 }), 0);
+  assert.equal(rangeInputCacheHitRate({ today_cache_rate: 100 }), 0);
+  assert.equal(rangeInputCacheHitRate(null), 0);
+  for (const invalid of [undefined, 0, -1, NaN, Infinity]) {
+    assert.equal(inputCacheHitRate(50, invalid), 0);
+    assert.equal(inputCacheHitRate(invalid, 50), 0);
+  }
+  assert.equal(inputCacheHitRate(101, 100), 100);
+});
 
 test("usage reload accepts either optional usage window as sampled", () => {
   assert.equal(needsUsageReload({ status: "active" }), true);

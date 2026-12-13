@@ -5406,6 +5406,7 @@ type UsageStats struct {
 	TodayRequests      int64               `json:"today_requests"`
 	TodayTokens        int64               `json:"today_tokens"`
 	TodayPrompt        int64               `json:"today_prompt_tokens"`
+	TodayInput         int64               `json:"today_input_tokens"`
 	TodayCompletion    int64               `json:"today_completion_tokens"`
 	TodayCachedTokens  int64               `json:"today_cached_tokens"`
 	TodayCacheRate     float64             `json:"today_cache_rate"`
@@ -5518,6 +5519,7 @@ func (db *DB) getUsageStats(ctx context.Context, rangeStart, rangeEnd time.Time,
 		TodayRequests:      totals.Requests,
 		TodayTokens:        totals.Tokens,
 		TodayPrompt:        totals.Prompt,
+		TodayInput:         totals.Input,
 		TodayCompletion:    totals.Completion,
 		TodayCachedTokens:  totals.Cached,
 		TodayAccountBilled: totals.AccountBilled,
@@ -5573,18 +5575,19 @@ func (db *DB) getUsageStats(ctx context.Context, rangeStart, rangeEnd time.Time,
 
 // usageRangeTotals 是区间卡片用到的可加总计;均值在合并明细与汇总两部分后再算。
 type usageRangeTotals struct {
-	Requests, Tokens, Prompt, Completion, Cached int64
-	AccountBilled, UserBilled                    float64
-	DurationSum, DurationRows                    int64
-	FirstTokenSum, FirstTokenSamples             int64
-	CacheHits, Errors                            int64
-	RPM, TPM                                     int64
+	Requests, Tokens, Prompt, Input, Completion, Cached int64
+	AccountBilled, UserBilled                           float64
+	DurationSum, DurationRows                           int64
+	FirstTokenSum, FirstTokenSamples                    int64
+	CacheHits, Errors                                   int64
+	RPM, TPM                                            int64
 }
 
 func (t *usageRangeTotals) add(o usageRangeTotals) {
 	t.Requests += o.Requests
 	t.Tokens += o.Tokens
 	t.Prompt += o.Prompt
+	t.Input += o.Input
 	t.Completion += o.Completion
 	t.Cached += o.Cached
 	t.AccountBilled += o.AccountBilled
@@ -5639,7 +5642,7 @@ func (db *DB) usageRangeTotals(ctx context.Context, plan usageHourlyPlan, channe
 	scan := func(query string, args []interface{}) error {
 		var part usageRangeTotals
 		if err := db.conn.QueryRowContext(ctx, query, args...).Scan(
-			&part.Requests, &part.Tokens, &part.Prompt, &part.Completion, &part.Cached,
+			&part.Requests, &part.Tokens, &part.Prompt, &part.Input, &part.Completion, &part.Cached,
 			&part.AccountBilled, &part.UserBilled,
 			&part.DurationSum, &part.DurationRows, &part.FirstTokenSum, &part.FirstTokenSamples,
 			&part.CacheHits, &part.Errors, &part.RPM, &part.TPM,
@@ -5658,6 +5661,7 @@ func (db *DB) usageRangeTotals(ctx context.Context, plan usageHourlyPlan, channe
 				COUNT(*),
 				COALESCE(SUM(u.total_tokens), 0),
 				COALESCE(SUM(u.prompt_tokens), 0),
+				COALESCE(SUM(u.input_tokens), 0),
 				COALESCE(SUM(u.completion_tokens), 0),
 				COALESCE(SUM(u.cached_tokens), 0),
 				COALESCE(SUM(u.account_billed), 0),
@@ -5683,6 +5687,7 @@ func (db *DB) usageRangeTotals(ctx context.Context, plan usageHourlyPlan, channe
 				`+sumBigint("u.requests")+`,
 				`+sumBigint("u.total_tokens")+`,
 				`+sumBigint("u.prompt_tokens")+`,
+				`+sumBigint("u.input_tokens")+`,
 				`+sumBigint("u.completion_tokens")+`,
 				`+sumBigint("u.cached_tokens")+`,
 				COALESCE(SUM(u.account_billed), 0),
@@ -6108,18 +6113,22 @@ type AccountUsageDetail struct {
 
 // GetChartAggregation 在数据库层完成图表数据的分桶聚合（无需传输原始行）
 func (db *DB) GetChartAggregation(ctx context.Context, start, end time.Time, bucketMinutes int, channel string) (*ChartAggregation, error) {
-	channel = strings.TrimSpace(channel)
-	if db.isSQLite() {
-		return db.getChartAggregationSQLite(ctx, start, end, bucketMinutes, channel)
-	}
+	return db.GetChartAggregationFiltered(ctx, start, end, bucketMinutes, channel, UsageLogFilter{})
+}
 
+const usageChartWhere = `u.created_at >= $1 AND u.created_at < $2 AND u.status_code <> 499
+	AND TRIM(COALESCE(u.internal_reason, '')) = ''`
+
+// GetChartAggregationFiltered 让趋势和模型排行跟随 GetUsageStatsFiltered 的维度筛选，忽略状态类条件。
+func (db *DB) GetChartAggregationFiltered(ctx context.Context, start, end time.Time, bucketMinutes int, channel string, dim UsageLogFilter) (*ChartAggregation, error) {
+	channel = strings.TrimSpace(channel)
 	if bucketMinutes < 1 {
 		bucketMinutes = 5
 	}
-	channelClause := ""
-	if channel != "" {
-		channelClause = " AND channel = $4"
+	if db.isSQLite() {
+		return db.getChartAggregationSQLite(ctx, start, end, bucketMinutes, channel, dim)
 	}
+	where, timelineArgs := usageStatsFilterWhere(usageChartWhere, []interface{}{start, end, bucketMinutes}, channel, dim)
 	result := &ChartAggregation{}
 
 	// One GROUPING SETS query produces both the timeline and model ranking. The
@@ -6132,10 +6141,8 @@ func (db *DB) GetChartAggregation(ctx context.Context, start, end time.Time, buc
 			COALESCE(NULLIF(effective_model, ''), NULLIF(model, ''), 'unknown') AS model_name,
 			duration_ms, first_token_ms, input_tokens, output_tokens, reasoning_tokens, cached_tokens, status_code,
 			user_billed, account_billed
-		FROM usage_logs
-		WHERE created_at >= $1 AND created_at < $2
-		  AND status_code <> 499
-		  AND TRIM(COALESCE(internal_reason, '')) = ''` + channelClause + `
+		FROM usage_logs u
+		WHERE ` + where + `
 	)
 	SELECT
 		CASE WHEN GROUPING(bucket) = 0 THEN 'timeline' ELSE 'model' END AS row_kind,
@@ -6158,10 +6165,6 @@ func (db *DB) GetChartAggregation(ctx context.Context, start, end time.Time, buc
 	GROUP BY GROUPING SETS ((bucket), (model_name))
 	ORDER BY GROUPING(bucket), bucket, requests DESC, row_key`
 
-	timelineArgs := []interface{}{start, end, bucketMinutes}
-	if channel != "" {
-		timelineArgs = append(timelineArgs, channel)
-	}
 	rows, err := db.conn.QueryContext(ctx, timelineQuery, timelineArgs...)
 	if err != nil {
 		return nil, err
@@ -6569,7 +6572,7 @@ func (f UsageLogFilter) DimensionKey() string {
 		if value != "" {
 			b.WriteString(name)
 			b.WriteByte('=')
-			b.WriteString(value)
+			b.WriteString(strconv.Quote(value))
 			b.WriteByte(';')
 		}
 	}

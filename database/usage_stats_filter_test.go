@@ -89,6 +89,9 @@ func TestGetUsageStatsFilteredNarrowsRangeFieldsKeepsTotals(t *testing.T) {
 	if (UsageLogFilter{AccountID: &accountID}).DimensionKey() == (UsageLogFilter{Query: "x"}).DimensionKey() {
 		t.Fatal("different dimension filters must have different keys")
 	}
+	if (UsageLogFilter{Model: "m;stream=true"}).DimensionKey() == (UsageLogFilter{Model: "m", StreamOnly: new(true)}).DimensionKey() {
+		t.Fatal("delimiters within a filter value must not introduce extra dimensions")
+	}
 }
 
 // 回归:搜索词不应命中账号凭据 JSON(如模型目录)。
@@ -163,6 +166,80 @@ func TestUsageLogSearchIgnoresAccountCredentials(t *testing.T) {
 	}
 	if byName.TodayRequests != 2 {
 		t.Fatalf("query by account name today=%d, want 2", byName.TodayRequests)
+	}
+}
+
+func TestGetChartAggregationFilteredMatchesUsageStats(t *testing.T) {
+	for _, driver := range []string{"sqlite", "postgres"} {
+		t.Run(driver, func(t *testing.T) {
+			db := newManualFlushTestDB(t, driver)
+			ctx := t.Context()
+			start := time.Now().UTC().Truncate(time.Hour)
+			end := start.Add(5 * time.Minute)
+			for _, row := range []UsageLogInput{
+				{Channel: "codex", AccountID: 1, APIKeyID: 10, Model: "alias", EffectiveModel: "gpt-5.5", InboundEndpoint: "/v1/responses", Stream: true, InputTokens: 10000, CachedTokens: 9600, StatusCode: 200},
+				{Channel: "codex", AccountID: 1, APIKeyID: 11, Model: "gpt-5.5", InboundEndpoint: "/v1/chat/completions", InputTokens: 100, StatusCode: 500},
+				{Channel: "codex", AccountID: 2, APIKeyID: 10, Model: "gpt-5.6-sol", InputTokens: 500, CachedTokens: 50, StatusCode: 200},
+				{Channel: "grok", AccountID: 3, APIKeyID: 10, Model: "grok", InputTokens: 200, StatusCode: 200},
+				{Channel: "codex", AccountID: 1, InputTokens: 500, StatusCode: 499},
+				{Channel: "codex", AccountID: 1, InputTokens: 500, StatusCode: 200, InternalReason: "probe"},
+			} {
+				row.CreatedAt = start
+				row.TotalTokens = row.InputTokens
+				if err := db.InsertUsageLog(ctx, &row); err != nil {
+					t.Fatal(err)
+				}
+			}
+			db.FlushUsageLogs()
+
+			account, key := int64(1), int64(10)
+			stream, syncOnly := true, false
+			for _, tc := range []struct {
+				name, channel           string
+				dim                     UsageLogFilter
+				requests, input, cached int64
+				models                  int
+			}{
+				{"account ignores status", "", UsageLogFilter{AccountID: &account, ErrorOnly: true, IncludeCanceled: true, StatusCode: 500}, 2, 10100, 9600, 1},
+				{"channel and key", "codex", UsageLogFilter{APIKeyID: &key}, 2, 10500, 9650, 2},
+				{"effective model and shape", "codex", UsageLogFilter{Model: "gpt-5.5", Endpoint: "/v1/responses", StreamOnly: &stream}, 1, 10000, 9600, 1},
+				{"sync", "", UsageLogFilter{StreamOnly: &syncOnly}, 3, 800, 50, 3},
+				{"search", "", UsageLogFilter{Query: "5.6-sol"}, 1, 500, 50, 1},
+				{"no matches", "grok", UsageLogFilter{AccountID: &account}, 0, 0, 0, 0},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					chart, err := db.GetChartAggregationFiltered(ctx, start, end, 5, tc.channel, tc.dim)
+					if err != nil {
+						t.Fatal(err)
+					}
+					stats, err := db.GetUsageStatsFiltered(ctx, start, end, tc.channel, tc.dim, false)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if stats.TodayRequests != tc.requests || stats.TodayInput != tc.input || stats.TodayCachedTokens != tc.cached {
+						t.Fatalf("unexpected stats: %+v", stats)
+					}
+					if len(chart.Models) != tc.models {
+						t.Fatalf("models = %+v, want %d", chart.Models, tc.models)
+					}
+					var modelRequests, modelTokens int64
+					for _, model := range chart.Models {
+						modelRequests += model.Requests
+						modelTokens += model.Tokens
+					}
+					if modelRequests != tc.requests || modelTokens != tc.input {
+						t.Fatalf("unexpected model breakdown: %+v", chart.Models)
+					}
+					if tc.requests == 0 && len(chart.Timeline) == 0 {
+						return
+					}
+					if len(chart.Timeline) != 1 || chart.Timeline[0].Requests != tc.requests ||
+						chart.Timeline[0].InputTokens != tc.input || chart.Timeline[0].CachedTokens != tc.cached {
+						t.Fatalf("timeline = %+v, expected same counts as stats", chart.Timeline)
+					}
+				})
+			}
+		})
 	}
 }
 

@@ -1462,18 +1462,12 @@ export const api = {
     const searchParams = buildUsageLogSearchParams(params)
     return request<OpsErrorSummary>(`/usage/logs/error-summary?${searchParams.toString()}`)
   },
-  getChartData: (params: {
-    start: string
-    end: string
+  getChartData: (params: UsageLogQueryParams & {
     bucketMinutes: number
-    channel?: string
     signal?: AbortSignal
   }) => {
-    const searchParams = new URLSearchParams()
-    searchParams.set('start', params.start)
-    searchParams.set('end', params.end)
+    const searchParams = buildUsageLogSearchParams(params)
     searchParams.set('bucket_minutes', String(params.bucketMinutes))
-    if (params.channel) searchParams.set('channel', params.channel)
     return request<ChartAggregation>(`/usage/chart-data?${searchParams.toString()}`, {
       signal: params.signal,
     })

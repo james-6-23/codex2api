@@ -1,7 +1,34 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { buildUsageLogSearchParams } from "../api.ts";
+import { api, buildUsageLogSearchParams } from "../api.ts";
+
+test("usage chart keeps the same dimensions and time range as the stats card", async (t) => {
+  const storage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true, value: { getItem: () => null },
+  });
+  t.after(() => {
+    if (storage) Object.defineProperty(globalThis, "localStorage", storage);
+    else delete globalThis.localStorage;
+  });
+  const queries = {};
+  t.mock.method(globalThis, "fetch", async (path) => {
+    const url = new URL(path, "http://localhost");
+    queries[url.pathname] = Object.fromEntries(url.searchParams);
+    return Response.json({});
+  });
+  const filters = {
+    start: "2026-08-05T00:00:00Z", end: "2026-08-05T01:00:00Z",
+    channel: "codex", accountId: "24", apiKeyId: "12", stream: "false",
+    model: "gpt-5.5", q: "a+b", viaWebsocket: "false",
+  };
+  await api.getUsageStats(filters);
+  await api.getChartData({ ...filters, bucketMinutes: 5 });
+  assert.deepEqual(queries["/api/admin/usage/chart-data"], {
+    ...queries["/api/admin/usage/stats"], bucket_minutes: "5",
+  });
+});
 
 test("usage log search params include diagnostic and traffic filters", () => {
   const params = buildUsageLogSearchParams({

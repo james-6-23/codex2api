@@ -393,15 +393,16 @@ export default function DashboardPrimaryTrendCard({
                     />
                   </ComposedChart>
                 ) : activeTab === 'tokens' ? (
-                  <BarChart data={seriesData} margin={chartMargin}>
+                  <BarChart data={seriesData} margin={chartMargin} barGap={0} barCategoryGap="12%">
                     <CartesianGrid vertical={false} stroke={gridColor} strokeDasharray="3 3" strokeOpacity={0.5} />
                     <XAxis dataKey="label" tick={{ fill: axisColor, fontSize: 11 }} axisLine={false} tickLine={false} minTickGap={22} tickMargin={8} />
                     <YAxis tickFormatter={formatCompact} tick={{ fill: axisColor, fontSize: 11 }} axisLine={false} tickLine={false} width={44} />
                     <Tooltip content={(props) => <StudioChartTooltip active={props.active} payload={props.payload} formatter={(v) => v.toLocaleString()} />} />
-                    <Bar dataKey="inputTokens" stackId="t" name={t('dashboard.seriesInputTokens')} fill="#0ea5e9" fillOpacity={seriesOpacity('inputTokens')} isAnimationActive={false} radius={[0, 0, 3, 3]} maxBarSize={24} />
-                    <Bar dataKey="outputTokens" stackId="t" name={t('dashboard.seriesOutputTokens')} fill="#10b981" fillOpacity={seriesOpacity('outputTokens')} isAnimationActive={false} maxBarSize={24} />
-                    <Bar dataKey="reasoningTokens" stackId="t" name={t('dashboard.seriesReasoningTokens')} fill="#f59e0b" fillOpacity={pinnedSeries ? 0.2 : 0.9} isAnimationActive={false} maxBarSize={24} />
-                    <Bar dataKey="cachedTokens" stackId="t" name={t('dashboard.seriesCachedTokens')} fill="#8b5cf6" fillOpacity={seriesOpacity('cachedTokens')} isAnimationActive={false} radius={[3, 3, 0, 0]} maxBarSize={24} />
+                    {/* 缓存属于输入，推理属于输出，分组对比以免堆叠时重复计数。 */}
+                    <Bar dataKey="inputTokens" name={t('dashboard.seriesInputTokens')} fill="#0ea5e9" fillOpacity={seriesOpacity('inputTokens')} isAnimationActive={false} radius={[3, 3, 0, 0]} maxBarSize={24} />
+                    <Bar dataKey="cachedTokens" name={t('dashboard.seriesCachedTokens')} fill="#8b5cf6" fillOpacity={seriesOpacity('cachedTokens')} isAnimationActive={false} radius={[3, 3, 0, 0]} maxBarSize={24} />
+                    <Bar dataKey="outputTokens" name={t('dashboard.seriesOutputTokens')} fill="#10b981" fillOpacity={seriesOpacity('outputTokens')} isAnimationActive={false} radius={[3, 3, 0, 0]} maxBarSize={24} />
+                    <Bar dataKey="reasoningTokens" name={t('dashboard.seriesReasoningTokens')} fill="#f59e0b" fillOpacity={pinnedSeries ? 0.2 : 0.9} isAnimationActive={false} radius={[3, 3, 0, 0]} maxBarSize={24} />
                   </BarChart>
                 ) : activeTab === 'latency' ? (
                   <LineChart data={seriesData} margin={chartMargin}>

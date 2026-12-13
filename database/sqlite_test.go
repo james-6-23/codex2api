@@ -2424,8 +2424,16 @@ func TestUsageStatsIncludeCodex2APIBreakdowns(t *testing.T) {
 	if stats.TotalRequests != 3 {
 		t.Fatalf("TotalRequests = %d, want 3", stats.TotalRequests)
 	}
-	if stats.TodayCachedTokens != 128 {
-		t.Fatalf("TodayCachedTokens = %d, want 128", stats.TodayCachedTokens)
+	// #980: 输入含已命中的 Token；本组日志只写入 input_tokens，不能用 prompt_tokens 替代。
+	if stats.TodayInput != 1100 || stats.TodayCachedTokens != 128 {
+		t.Fatalf("input/cached tokens = %d/%d, want 1100/128", stats.TodayInput, stats.TodayCachedTokens)
+	}
+	summary, err := db.GetUsageStatsSummary(ctx, time.Time{}, time.Time{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.TodayInput != stats.TodayInput || summary.TodayCachedTokens != stats.TodayCachedTokens || summary.TodayCacheRate != stats.TodayCacheRate {
+		t.Fatalf("summary and full cache metrics differ: %+v vs %+v", summary, stats)
 	}
 	if stats.TodayCacheRate < 33.3 || stats.TodayCacheRate > 33.4 {
 		t.Fatalf("TodayCacheRate = %.4f, want about 33.33", stats.TodayCacheRate)

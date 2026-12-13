@@ -1030,11 +1030,9 @@ func (db *DB) loadTrafficSecondsSQLite(ctx context.Context, since time.Time, buc
 	return rows.Err()
 }
 
-func (db *DB) getChartAggregationSQLite(ctx context.Context, start, end time.Time, bucketMinutes int, channel string) (*ChartAggregation, error) {
+func (db *DB) getChartAggregationSQLite(ctx context.Context, start, end time.Time, bucketMinutes int, channel string, dim UsageLogFilter) (*ChartAggregation, error) {
 	startArg, endArg := db.timeRangeArgs(start, end)
-	if bucketMinutes < 1 {
-		bucketMinutes = 5
-	}
+	where, args := usageStatsFilterWhere(usageChartWhere, []interface{}{startArg, endArg, bucketMinutes}, channel, dim)
 	query := `
 		SELECT
 			datetime((CAST(strftime('%s', created_at) AS INTEGER) / ($3 * 60)) * ($3 * 60), 'unixepoch') AS bucket,
@@ -1045,17 +1043,8 @@ func (db *DB) getChartAggregationSQLite(ctx context.Context, start, end time.Tim
 			COALESCE(SUM(CASE WHEN status_code >= 400 AND status_code < 500 THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(CASE WHEN status_code >= 500 AND status_code < 600 THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(user_billed), 0), COALESCE(SUM(account_billed), 0)
-		FROM usage_logs
-		WHERE created_at >= $1 AND created_at < $2
-		  AND status_code <> 499
-		  AND TRIM(COALESCE(internal_reason, '')) = ''
-	`
-	args := []interface{}{startArg, endArg, bucketMinutes}
-	if channel != "" {
-		query += " AND channel = $4"
-		args = append(args, channel)
-	}
-	query += " GROUP BY 1 ORDER BY 1"
+		FROM usage_logs u WHERE ` + where + `
+		GROUP BY 1 ORDER BY 1`
 	rows, err := db.conn.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
@@ -1083,6 +1072,8 @@ func (db *DB) getChartAggregationSQLite(ctx context.Context, start, end time.Tim
 		result.Timeline = []ChartTimelinePoint{}
 	}
 
+	// 排行查询没有分桶参数，筛选条件的占位符从 $3 开始。
+	modelWhere, modelArgs := usageStatsFilterWhere(usageChartWhere, []interface{}{startArg, endArg}, channel, dim)
 	modelQuery := `SELECT
 		COALESCE(NULLIF(effective_model, ''), NULLIF(model, ''), 'unknown'),
 		COUNT(*),
@@ -1090,14 +1081,8 @@ func (db *DB) getChartAggregationSQLite(ctx context.Context, start, end time.Tim
 		COALESCE(SUM(CASE WHEN status_code >= 400 AND status_code < 600 THEN 1 ELSE 0 END), 0),
 		COALESCE(SUM(user_billed), 0),
 		COALESCE(AVG(CASE WHEN first_token_ms > 0 THEN first_token_ms END), 0)
-		FROM usage_logs WHERE created_at >= $1 AND created_at < $2 AND status_code <> 499
-		  AND TRIM(COALESCE(internal_reason, '')) = ''`
-	modelArgs := []interface{}{startArg, endArg}
-	if channel != "" {
-		modelQuery += " AND channel = $3"
-		modelArgs = append(modelArgs, channel)
-	}
-	modelQuery += " GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 10"
+		FROM usage_logs u WHERE ` + modelWhere + `
+		GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 10`
 	modelRows, err := db.conn.QueryContext(ctx, modelQuery, modelArgs...)
 	if err != nil {
 		return nil, err

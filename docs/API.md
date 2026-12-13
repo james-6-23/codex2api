@@ -2030,7 +2030,10 @@ OpenCode 渠道的连通性测试配置位于 `PUT /api/admin/settings/channel-t
 
 #### GET /api/admin/usage/stats
 
-获取使用统计。
+获取使用统计。默认统计本地当天，指定 RFC3339 的 `start`、`end` 后，`today_*` 表示所选区间（含开始、不含结束）。区间统计支持 `channel` 和日志的账号、密钥、模型、端点、搜索、流式等维度筛选，排除内部请求与 499，忽略状态类筛选。传入 `detail=summary` 可跳过分项统计。
+
+- **Token 缓存命中率**用于仪表盘和成本分析，按 `today_cached_tokens / today_input_tokens × 100%` 计算。输入总量已经包含缓存读取，输入为零时显示 0%。短请求按实际输入量计入。
+- **请求命中率**用于请求构成，`today_cache_rate` 表示区间内 `cached_tokens > 0` 的请求占比，`total_cache_rate` 表示累计请求命中率。两者均为 0 到 100 的百分数。`feature_stats.cache_hit_requests` 是区间内命中缓存的请求数。
 
 **响应:**
 
@@ -2040,6 +2043,10 @@ OpenCode 渠道的连通性测试配置位于 `PUT /api/admin/settings/channel-t
   "total_tokens": 500000,
   "today_requests": 500,
   "today_tokens": 25000,
+  "today_input_tokens": 20000,
+  "today_cached_tokens": 18000,
+  "today_cache_rate": 60,
+  "feature_stats": { "cache_hit_requests": 300 },
   "rpm": 50,
   "tpm": 2500,
   "error_rate": 0.02
@@ -2111,28 +2118,32 @@ HTTP `/v1/*` 响应的 `X-Codex2API-Request-ID` 对应下方可检索的 `reques
 
 #### GET /api/admin/usage/chart-data
 
-获取图表聚合数据。
+获取分时趋势与模型排行。维度筛选和请求纳入范围与 `/api/admin/usage/stats` 一致。每个时间桶的 Token 缓存命中率为 `cached_tokens / input_tokens × 100%`。计算整个区间时先分别汇总缓存量与输入量，再相除。
 
 **查询参数:**
 
 - `start`: RFC3339 开始时间
 - `end`: RFC3339 结束时间
 - `bucket_minutes`: 聚合桶大小（默认 5）
+- `channel`、`account_id`、`api_key_id`、`model`、`endpoint`、`q`、`stream` 等维度筛选均可选。
 
 **响应:**
 
 ```json
 {
-  "buckets": [
+  "timeline": [
     {
-      "time": "2024-01-01T12:00:00Z",
+      "bucket": "2024-01-01T12:00:00Z",
       "requests": 50,
-      "tokens": 2500,
-      "latency_ms": 500
+      "input_tokens": 2000,
+      "cached_tokens": 1800,
+      "output_tokens": 500,
+      "avg_latency": 500
     }
   ],
-  "total_requests": 1000,
-  "total_tokens": 50000
+  "models": [
+    { "model": "gpt-5.5", "requests": 50, "tokens": 2500 }
+  ]
 }
 ```
 

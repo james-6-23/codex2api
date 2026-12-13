@@ -1456,7 +1456,6 @@ export default function Usage() {
   const [channel, setChannel] = useUsageChannel()
   const [insightsChart, setInsightsChart] = useState<ChartAggregation | null>(null)
   const [insightsChartLoading, setInsightsChartLoading] = useState(false)
-  const insightsChartAbort = useRef<AbortController | null>(null)
 
   const insightsBucketMinutes = useMemo(() => {
     if (timeRange === 'custom' && customRange) {
@@ -1470,40 +1469,6 @@ export default function Usage() {
     if (timeRange === 'today') return 60
     return getBucketConfig((timeRange === 'custom' ? '24h' : timeRange) as TimeRangeKey).bucketMinutes
   }, [timeRange, customRange])
-
-  const loadInsightsChart = useCallback(async () => {
-    if (!showAnalysis) return
-    insightsChartAbort.current?.abort()
-    const controller = new AbortController()
-    insightsChartAbort.current = controller
-    setInsightsChartLoading(true)
-    try {
-      const { start, end } = resolveRangeISO(timeRange, customRange)
-      const res = await api.getChartData({
-        start,
-        end,
-        bucketMinutes: insightsBucketMinutes,
-        channel: channel || undefined,
-        signal: controller.signal,
-      })
-      if (!controller.signal.aborted) {
-        setInsightsChart(res)
-      }
-    } catch {
-      // 静默容错，不影响日志明细与卡片
-    } finally {
-      if (!controller.signal.aborted) {
-        setInsightsChartLoading(false)
-      }
-    }
-  }, [showAnalysis, timeRange, customRange, insightsBucketMinutes, channel])
-
-  useEffect(() => {
-    void loadInsightsChart()
-    return () => {
-      insightsChartAbort.current?.abort()
-    }
-  }, [loadInsightsChart])
 
   // 搜索防抖：输入停止 400ms 后触发查询
   const handleSearchChange = useCallback((value: string) => {
@@ -1530,7 +1495,7 @@ export default function Usage() {
     }
   }, [])
 
-  // 维度筛选(时间范围 + 账号/密钥/模型/端点/搜索/形态):顶部区间卡片与下方请求记录共用。
+  // 维度筛选(时间范围 + 账号/密钥/模型/端点/搜索/形态):区间卡片、趋势图与下方请求记录共用。
   // 状态类筛选(成功/错误/状态码)单独拼进列表参数,不影响卡片——卡片本身就按成功/错误拆分。
   const buildDimensionFilterParams = useCallback(() => {
     const { start, end } = resolveRangeISO(timeRange, customRange)
@@ -1577,19 +1542,21 @@ export default function Usage() {
 
   const loadStats = useCallback(async () => {
     const version = statsFiltersVersionRef.current
+    const filters = statsFilterParamsRef.current()
     const [stats, settings] = await Promise.all([
-      api.getUsageStats(statsFilterParamsRef.current()),
+      api.getUsageStats(filters),
       api.getSettings().catch((): SystemSettings | null => null),
     ])
-    return { stats, settings, version }
+    return { stats, settings, version, filters }
   }, [])
 
   const { data, loading, error, reload, reloadSilently } = useDataLoader<{
     stats: UsageStats | null
     settings: SystemSettings | null
     version: number
+    filters: ReturnType<typeof buildDimensionFilterParams> | null
   }>({
-    initialData: { stats: null, settings: null, version: 0 },
+    initialData: { stats: null, settings: null, version: 0, filters: null },
     load: loadStats,
     onError: setStatsLoadError,
   })
@@ -1703,6 +1670,29 @@ export default function Usage() {
   // 不能让旧区间的数字顶着新区间的标签显示。
   const statsOutdated = data.version !== statsFiltersVersion
   const statsOutdatedFailed = statsOutdated && statsLoadError !== null
+
+  // 跟随已返回的统计快照刷新，复用同一组起止时间和维度。切换筛选后不再展示旧趋势。
+  useEffect(() => {
+    if (!showAnalysis || statsOutdated || !data.filters) {
+      setInsightsChart(null)
+      return
+    }
+    const controller = new AbortController()
+    setInsightsChartLoading(true)
+    void api.getChartData({
+      ...data.filters,
+      bucketMinutes: insightsBucketMinutes,
+      signal: controller.signal,
+    }).then((chart) => {
+      if (!controller.signal.aborted) setInsightsChart(chart)
+    }).catch(() => {
+      if (!controller.signal.aborted) setInsightsChart(null)
+    }).finally(() => {
+      if (!controller.signal.aborted) setInsightsChartLoading(false)
+    })
+    return () => controller.abort()
+  }, [showAnalysis, statsOutdated, data.filters, insightsBucketMinutes])
+
   const showFullUsageNumbers = settings?.show_full_usage_numbers ?? false
   const showUpstreamModelMismatch = settings?.show_upstream_model_mismatch !== false
   showUpstreamModelMismatchRef.current = showUpstreamModelMismatch
@@ -1728,7 +1718,7 @@ export default function Usage() {
   const cumulativeUserBilled = stats?.total_user_billed ?? 0
   const rangeRequests = stats?.today_requests ?? 0
   const rangeTokens = stats?.today_tokens ?? 0
-  const rangePromptTokens = stats?.today_prompt_tokens ?? 0
+  const rangeInputTokens = stats?.today_input_tokens ?? stats?.today_prompt_tokens ?? 0
   const rangeCompletionTokens = stats?.today_completion_tokens ?? 0
   const rangeAccountBilled = stats?.today_account_billed ?? 0
   const rangeUserBilled = stats?.today_user_billed ?? 0
@@ -1944,7 +1934,7 @@ export default function Usage() {
                 {formatTokens(rangeTokens, showFullUsageNumbers)}
               </div>
               <div className="mt-auto flex flex-wrap items-center gap-x-2 gap-y-0.5 border-t border-border/45 pt-2 text-[11px] leading-snug text-muted-foreground tabular-nums">
-                <span>↓{formatTokens(rangePromptTokens, showFullUsageNumbers)}</span>
+                <span>↓{formatTokens(rangeInputTokens, showFullUsageNumbers)}</span>
                 <span>↑{formatTokens(rangeCompletionTokens, showFullUsageNumbers)}</span>
                 <span>· {t('usage.cumulative')} {formatTokens(cumulativeTokens, showFullUsageNumbers)}</span>
               </div>

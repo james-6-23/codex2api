@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { BarChart3, Clock, Gauge, Zap } from 'lucide-react'
 import type { UsageStats } from '../types'
-import { formatUsageNumber } from '../lib/usageFormat'
+import { formatUsageNumber, inputCacheHitRate, rangeInputCacheHitRate } from '../lib/usageFormat'
 import { Card, CardContent } from '@/components/ui/card'
 
 interface UsageStatsSummaryProps {
@@ -21,6 +21,7 @@ export default function UsageStatsSummary({
   const { t, i18n } = useTranslation()
   const locale = i18n.language
   const rangeParams = rangeLabel ? { range: rangeLabel } : undefined
+  const totalCacheRate = inputCacheHitRate(stats.total_cached_tokens, stats.total_input_tokens ?? stats.total_prompt_tokens)
 
   return (
     <Card className={`py-0 border-border/70 bg-card shadow-2xs ${className}`}>
@@ -60,13 +61,13 @@ export default function UsageStatsSummary({
             iconBg="bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 ring-1 ring-emerald-500/20"
             title={t('dashboard.cacheGroup')}
             primaryLabel={rangeLabel ? t('dashboard.rangeCacheHitRate', rangeParams) : t('dashboard.todayCacheHitRate')}
-            primaryValue={formatPercent(stats.today_cache_rate ?? 0)}
+            primaryValue={`${rangeInputCacheHitRate(stats).toFixed(1)}%`}
           >
             <MetricLine
               label={rangeLabel ? t('dashboard.rangeCachedTokens', rangeParams) : t('dashboard.todayCachedTokens')}
               value={formatUsageNumber(stats.today_cached_tokens ?? 0, showFullUsageNumbers, locale)}
             />
-            <MetricLine label={t('dashboard.totalCacheHitRate')} value={formatPercent(stats.total_cache_rate ?? 0)} />
+            <MetricLine label={t('dashboard.totalCacheHitRate')} value={`${totalCacheRate.toFixed(1)}%`} />
           </MetricGroup>
 
           <MetricGroup

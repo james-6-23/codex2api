@@ -299,7 +299,8 @@ type chartCacheEntry struct {
 }
 
 const (
-	adminUsageStatsCacheNamespace = "admin:usage-stats"
+	// v2 增加 today_input_tokens，避免复用旧缓存把缺失字段当作零输入。
+	adminUsageStatsCacheNamespace = "admin:usage-stats:v2"
 	adminChartCacheNamespace      = "admin:chart-data"
 	// v2:响应结构新增 reconciliation 字段,升版命名空间让 Redis 里
 	// 部署前写入的旧条目失效,避免零值对账在滚动窗口内展示。
@@ -8052,12 +8053,13 @@ func (h *Handler) GetChartData(c *gin.Context) {
 		bucketMinutes = 5
 	}
 
-	channel := parseUsageChannel(c)
+	dim, ok := parseUsageLogsFilter(c, startTime, endTime)
+	if !ok {
+		return
+	}
 
-	// Canonicalize moving ranges so periodic refreshes reuse the same result.
-	// The bucket width itself is the natural cache window for chart data.
-	cacheWindow := int64(bucketMinutes * 60)
-	cacheKey := fmt.Sprintf("%d|%d|%d|%s", startTime.Unix()/cacheWindow, endTime.Unix()/cacheWindow, bucketMinutes, channel)
+	// 与统计卡片同样按 30 秒归并移动区间，避免按小时或天分桶时不同的自定义区间共用图表。
+	cacheKey := fmt.Sprintf("%d|%d|%d|%s%s", startTime.Unix()/30, endTime.Unix()/30, bucketMinutes, dim.Channel, usageStatsDimensionCacheKey(dim))
 	h.chartCacheMu.RLock()
 	if entry, ok := h.chartCacheData[cacheKey]; ok && time.Now().Before(entry.expiresAt) {
 		h.chartCacheMu.RUnlock()
@@ -8082,7 +8084,7 @@ func (h *Handler) GetChartData(c *gin.Context) {
 		return
 	}
 
-	result, err := h.db.GetChartAggregation(ctx, startTime, endTime, bucketMinutes, channel)
+	result, err := h.db.GetChartAggregationFiltered(ctx, startTime, endTime, bucketMinutes, dim.Channel, dim)
 	if err != nil {
 		writeInternalError(c, err)
 		return
