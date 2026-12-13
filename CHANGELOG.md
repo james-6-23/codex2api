@@ -1,5 +1,19 @@
 # Changelog
 
+## v3.3.0 - 2026-12-14
+
+### Features
+
+- **Set upstream request headers across all model providers (#979, requested by @qwq233).** Administrators can add headers or replace matching client, account and default values in General Settings. Independent WebSocket requests use connections with matching overrides. Authentication, session, routing and transport headers remain protected. The default is an empty set.
+- **Discover new Antigravity reasoning tiers from account catalogs.** When an OAuth account confirms multiple tiers for a new Gemini or Claude family, the gateway can publish a base model with the levels available to each API key. Fixed model IDs still work. The account page keeps model limits visible when quota data is missing.
+- **Translate Google API key traffic to Gemini Interactions.** The experimental adapter now translates Responses, Chat Completions and Messages requests and handles JSON, streaming, tool calls and bounded continuations. Model discovery and ordinary traffic remain disabled by default. Review weekly limits against the actual Gemini model IDs before enabling `ANTIGRAVITY_ENABLE_EXPERIMENTAL_INTERACTIONS=true`. Native Gemini routes still require OAuth.
+
+### Fixes
+
+- **Separate cached input tokens from requests with cache hits (#980, reported by @RunamiYachiyo0721).** The dashboard and usage charts divide cached tokens by total input tokens. Request hit rates remain available separately. Summaries, time buckets and model rankings now use the same filters and time range.
+- **Preserve Gemini tool signatures and final usage in Antigravity OAuth conversations.** Matching tool calls can reuse signatures within the same process and session. Cloud Code streams now collect trailing usage after a terminal candidate and reject premature endings. Repeated usage snapshots no longer inflate token counts.
+- **Apply Google quota errors to the affected models.** The gateway recognizes single-error JSON arrays and explicit `QuotaFailure` violations, preserves retry hints and shares cooldowns across aliases of the same upstream model. A zero quota limit prevents an immediate retry on the same endpoint.
+
 ## v3.2.9 - 2026-12-13
 
 ### Features
