@@ -295,7 +295,7 @@ curl -X POST http://localhost:8080/api/admin/oauth/exchange-code \
 | **安全过滤与重写** | `/admin/prompt-filter/overview` · `/admin/payload-rules/editor` | Prompt 审核规则、触发审计日志、请求体 JSON 规则重写 |
 | **用量与模型定价** | `/admin/usage` · `/admin/model-pricing` | 请求日志、费用统计、官方模型/价格自动同步、生图按张计费 |
 | **运维与渠道监控** | `/admin/ops/overview` · `/ops/scheduler` · `/ops/runtime` · `/ops/errors` · `/admin/channel-monitor` | 调度看板、上下文缓存指标、Go Heap/GC、错误分析与渠道健康监控 |
-| **设置与内置文档** | `/admin/settings` · `/admin/docs` | 运行时业务参数、上下文缓存预算、可复制的客户端接入指南与 API 参考 |
+| **设置与内置文档** | `/admin/settings` · `/admin/docs` | 运行时业务参数、[全局请求头覆盖](docs/CONFIGURATION.md#全局请求头覆盖)、上下文缓存预算、可复制的客户端接入指南与 API 参考 |
 | **独立用户门户** | `/image-studio` · `/key-usage` · `/account-portal` | 凭自身 API Key 登录的独立生图工作台、自助额度查询页与账号提交门户 |
 
 ---

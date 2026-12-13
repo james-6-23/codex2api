@@ -441,7 +441,8 @@ func (h *Handler) PostBootstrap(c *gin.Context) {
 		settings = defaultBootstrapSettings()
 	}
 	settings.AdminSecret = secret
-	// This update does not own the Codex model settings.
+	// This update does not own the model settings or upstream headers.
+	settings.UpstreamHeaderOverrides = nil
 	settings.CodexPlanModelAllowlists = nil
 	settings.CodexModelAutoSyncMode = ""
 

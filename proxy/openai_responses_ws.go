@@ -76,6 +76,7 @@ func prepareOpenAIResponsesWebsocketBody(body []byte) []byte {
 }
 
 type openAIResponsesWSHeaderInput struct {
+	overrides    UpstreamHeaderOverrides
 	identityMode string
 	ctx          context.Context
 	account      *auth.Account
@@ -100,6 +101,8 @@ func openAIResponsesWebsocketHeadersChecked(input openAIResponsesWSHeaderInput) 
 		return nil, err
 	}
 	headers := req.Header.Clone()
+	input.overrides.Apply(headers)
+	RecordUpstreamUserAgent(input.ctx, headers.Get("User-Agent"))
 	for name := range headers {
 		if openAIResponsesWSHopHeader(name) {
 			headers.Del(name)
@@ -132,7 +135,8 @@ func executeOpenAIResponsesWebsocket(ctx context.Context, account *auth.Account,
 		return nil, ErrUpstream(0, "OpenAI Responses WebSocket 地址无效", err)
 	}
 	endpoint := auth.OpenAIResponsesEndpoint(baseURL, "/v1/responses")
-	headers, err := openAIResponsesWebsocketHeadersChecked(openAIResponsesWSHeaderInput{ctx: ctx, account: account, apiKey: apiKey, endpoint: endpoint, downstream: downstream, identityMode: identityMode})
+	overrides := CurrentUpstreamHeaderOverrides()
+	headers, err := openAIResponsesWebsocketHeadersChecked(openAIResponsesWSHeaderInput{overrides: overrides, ctx: ctx, account: account, apiKey: apiKey, endpoint: endpoint, downstream: downstream, identityMode: identityMode})
 	if err != nil {
 		return nil, err
 	}
@@ -143,6 +147,7 @@ func executeOpenAIResponsesWebsocket(ctx context.Context, account *auth.Account,
 	}
 	record := beginUpstreamTrace(ctx, account, proxyURL, true)
 	resp, err := openAIResponsesWebsocketPool.roundTrip(ctx, openAIResponsesWSSpec{
+		headerScope:  overrides.scope,
 		accountID:    account.ID(),
 		identityMode: identityMode,
 		accountBound: accountBound,
@@ -162,6 +167,7 @@ func openAIResponsesWSKeyHash(apiKey string) string {
 }
 
 type openAIResponsesWSSpec struct {
+	headerScope  string
 	identityMode string
 	accountBound bool
 	accountID    int64
@@ -192,6 +198,9 @@ func openAIResponsesWSExcludeScope(headers http.Header) string {
 
 func (s openAIResponsesWSSpec) id() string {
 	key := s.configID()
+	if s.headerScope != "" {
+		key += "\nheaders:" + s.headerScope
+	}
 	if s.identityMode == auth.ResponsesIdentityModeAPI {
 		key += "\nidentity:" + openAIResponsesWSAPIIdentityScope(s.headers)
 	}
@@ -207,6 +216,8 @@ func (s openAIResponsesWSSpec) id() string {
 // Every other identity/routing scope and account configuration must still match.
 // Standalone requests and unbound continuations keep the exact scope in id().
 func (s openAIResponsesWSSpec) canContinue(parent openAIResponsesWSSpec) bool {
+	// A continuation uses the producing handshake even after a global header edit.
+	s.headerScope = parent.headerScope
 	if s.id() == parent.id() {
 		return true
 	}
@@ -304,6 +315,7 @@ func (p *openAIResponsesWSPool) roundTrip(ctx context.Context, spec openAIRespon
 			return nil, fmt.Errorf("OpenAI Responses WebSocket 发送失败: %w", err)
 		}
 	}
+	RecordUpstreamUserAgent(ctx, conn.spec.headers.Get("User-Agent"))
 	return openAIResponsesWSStream(ctx, p, conn), nil
 }
 
@@ -726,7 +738,10 @@ func (p *openAIResponsesWSPool) retireStale(spec openAIResponsesWSSpec) {
 	snapshot := append([]*openAIResponsesWSConn(nil), p.conns...)
 	var sockets []*websocket.Conn
 	for _, conn := range snapshot {
-		if conn.spec.accountID == spec.accountID && conn.spec.configID() != spec.configID() && !conn.busy && !conn.dead {
+		// An old header scope may never be leased again. Keep it only for
+		// pending continuations within the normal connection lifetime.
+		expiredScope := conn.spec.headerScope != spec.headerScope && conn.expired()
+		if conn.spec.accountID == spec.accountID && !conn.busy && !conn.dead && (expiredScope || conn.spec.configID() != spec.configID()) {
 			if socket := p.retireLocked(conn); socket != nil {
 				sockets = append(sockets, socket)
 			}

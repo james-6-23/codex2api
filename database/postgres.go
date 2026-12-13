@@ -1497,6 +1497,7 @@ func (db *DB) migrate(ctx context.Context) error {
 	ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS codex_plan_model_allowlists TEXT NOT NULL DEFAULT '{}';
 	ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS codex_model_auto_sync_mode TEXT NOT NULL DEFAULT 'off';
 	ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS payload_rules TEXT DEFAULT '{}';
+	ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS upstream_header_overrides TEXT NOT NULL DEFAULT '{}';
 	ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS reasoning_effort_models TEXT DEFAULT '[]';
 	ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS background_refresh_interval_minutes INT DEFAULT 2;
 	ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS usage_probe_max_age_minutes INT DEFAULT 10;
@@ -2527,6 +2528,7 @@ type SystemSettings struct {
 	CodexPlanModelAllowlists           map[string][]string // nil preserves the current rules on update; an empty map clears them.
 	CodexModelAutoSyncMode             string              // Empty preserves the current mode on update.
 	PayloadRules                       string              // JSON: 请求体重写规则（default/override/append/filter 等规则组）
+	UpstreamHeaderOverrides            map[string]string   // nil preserves the current headers on update; an empty map clears them.
 	ReasoningEffortModels              string              // JSON: [{"model":"gpt-5.5","effort":"xhigh"}, ...]
 	BackgroundQuietHours               string
 	BackgroundRefreshIntervalMinutes   int
@@ -2770,7 +2772,7 @@ func (db *DB) GetSystemSettings(ctx context.Context) (*SystemSettings, error) {
 	// 模板缓存列仍留在表里，读取后丢弃，避免改动既有 SELECT 列序。
 	var ignoredTurnStateTemplateCache bool
 	var ignoredTurnStateAccountMode string
-	var codexPlanModelAllowlists string
+	var codexPlanModelAllowlists, upstreamHeaderOverrides string
 	err := db.conn.QueryRowContext(ctx, `
 		SELECT COALESCE(site_name, 'CodexProxy'), COALESCE(site_logo, ''),
 		       max_concurrency, global_rpm, test_model, COALESCE(test_content, 'hi'), test_concurrency, proxy_url, pg_max_conns, redis_pool_size,
@@ -2896,7 +2898,7 @@ func (db *DB) GetSystemSettings(ctx context.Context) (*SystemSettings, error) {
 		       COALESCE(background_quiet_hours, '[]'),
 		       COALESCE(claude_oauth_keepalive_enabled, false),
 		       codex_plan_model_allowlists, codex_model_auto_sync_mode,
-		       COALESCE(disable_chat_completions, false), COALESCE(persistent_settings, '{}')
+		       COALESCE(disable_chat_completions, false), COALESCE(persistent_settings, '{}'), upstream_header_overrides
 			FROM system_settings WHERE id = 1
 		`).Scan(
 		&s.SiteName, &s.SiteLogo,
@@ -2988,7 +2990,7 @@ func (db *DB) GetSystemSettings(ctx context.Context) (*SystemSettings, error) {
 		&s.AutoResetCreditsOnExhaustionEnabled,
 		&s.AutoResetCredits5hExhaustionEnabled,
 		&s.CodexWSDownstreamKeepaliveSlots, &s.BackgroundQuietHours, &s.ClaudeOAuthKeepaliveEnabled,
-		&codexPlanModelAllowlists, &s.CodexModelAutoSyncMode, &s.DisableChatCompletions, &s.PersistentSettingsJSON,
+		&codexPlanModelAllowlists, &s.CodexModelAutoSyncMode, &s.DisableChatCompletions, &s.PersistentSettingsJSON, &upstreamHeaderOverrides,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -2998,6 +3000,11 @@ func (db *DB) GetSystemSettings(ctx context.Context) (*SystemSettings, error) {
 	}
 	if err := json.Unmarshal([]byte(codexPlanModelAllowlists), &s.CodexPlanModelAllowlists); err != nil {
 		return nil, fmt.Errorf("read Codex plan model allowlists: %w", err)
+	}
+	// A malformed override must not disable unrelated settings, including admin authentication.
+	if err := json.Unmarshal([]byte(upstreamHeaderOverrides), &s.UpstreamHeaderOverrides); err != nil || s.UpstreamHeaderOverrides == nil {
+		log.Print("upstream_header_overrides 配置格式无效，已忽略")
+		s.UpstreamHeaderOverrides = map[string]string{}
 	}
 	if err := db.conn.QueryRowContext(ctx, `SELECT COALESCE(codex_synced_desktop_mac_build, ''),
 		COALESCE(codex_synced_desktop_windows_build, ''), COALESCE(codex_synced_vscode_build, '')
@@ -3176,6 +3183,15 @@ func updateSystemSettingsWithExecer(ctx context.Context, execer systemSettingsEx
 		rules := string(encoded)
 		codexPlanModelAllowlists = &rules
 	}
+	var upstreamHeaderOverrides *string
+	if s.UpstreamHeaderOverrides != nil {
+		encoded, err := json.Marshal(s.UpstreamHeaderOverrides)
+		if err != nil {
+			return err
+		}
+		headers := string(encoded)
+		upstreamHeaderOverrides = &headers
+	}
 	quietHours, quietErr := NormalizeBackgroundQuietHours(s.BackgroundQuietHours)
 	if quietErr != nil {
 		return quietErr
@@ -3286,9 +3302,9 @@ func updateSystemSettingsWithExecer(ctx context.Context, execer systemSettingsEx
 					codex_telemetry_timing_debug,
 					auto_reset_credits_on_exhaustion_enabled,
 					codex_ws_downstream_keepalive_slots, background_quiet_hours, claude_oauth_keepalive_enabled, codex_plan_model_allowlists, codex_model_auto_sync_mode,
-					codex_images_native_enabled, disable_chat_completions, auto_reset_credits_on_5h_exhaustion_enabled, persistent_settings
+					codex_images_native_enabled, disable_chat_completions, auto_reset_credits_on_5h_exhaustion_enabled, persistent_settings, upstream_header_overrides
 					)
-						VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61, $62, $63, $64, $65, $66, $67, $68, $69, $70, $71, $72, $73, $74, $75, $76, $77, $78, $79, $80, $81, $82, $83, $84, $85, $86, $87, $88, $89, $90, $91, $92, $93, $94, $95, $96, $97, $98, $99, $100, $101, $102, $103, $104, $105, $106, $107, $108, $109, $110, $111, $112, $113, $114, $115, $116, $117, $118, $119, $120, $121, $122, $123, $124, $125, $126, $127, $130, $131, $132, COALESCE($133, '{}'), COALESCE(NULLIF($134, ''), 'off'), $135, $136, $137, COALESCE(NULLIF($138, ''), '{}'))
+						VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61, $62, $63, $64, $65, $66, $67, $68, $69, $70, $71, $72, $73, $74, $75, $76, $77, $78, $79, $80, $81, $82, $83, $84, $85, $86, $87, $88, $89, $90, $91, $92, $93, $94, $95, $96, $97, $98, $99, $100, $101, $102, $103, $104, $105, $106, $107, $108, $109, $110, $111, $112, $113, $114, $115, $116, $117, $118, $119, $120, $121, $122, $123, $124, $125, $126, $127, $130, $131, $132, COALESCE($133, '{}'), COALESCE(NULLIF($134, ''), 'off'), $135, $136, $137, COALESCE(NULLIF($138, ''), '{}'), COALESCE($139, '{}'))
 				ON CONFLICT (id) DO UPDATE SET
 				site_name               = EXCLUDED.site_name,
 				site_logo               = EXCLUDED.site_logo,
@@ -3422,7 +3438,8 @@ func updateSystemSettingsWithExecer(ctx context.Context, execer systemSettingsEx
 					codex_plan_model_allowlists = COALESCE($133, system_settings.codex_plan_model_allowlists),
 					codex_model_auto_sync_mode = COALESCE(NULLIF($134, ''), system_settings.codex_model_auto_sync_mode),
 					disable_chat_completions = EXCLUDED.disable_chat_completions,
-					persistent_settings = COALESCE(NULLIF($138, ''), system_settings.persistent_settings)
+					persistent_settings = COALESCE(NULLIF($138, ''), system_settings.persistent_settings),
+					upstream_header_overrides = COALESCE($139, system_settings.upstream_header_overrides)
 			`, NormalizeSiteName(s.SiteName), strings.TrimSpace(s.SiteLogo),
 		s.MaxConcurrency, s.GlobalRPM, s.TestModel, testContent, s.TestConcurrency, s.ProxyURL, s.PgMaxConns, s.RedisPoolSize,
 		s.AutoCleanUnauthorized, s.AutoCleanRateLimited, s.AdminSecret, s.AutoCleanFullUsage, s.ProxyPoolEnabled,
@@ -3480,7 +3497,7 @@ func updateSystemSettingsWithExecer(ctx context.Context, execer systemSettingsEx
 		s.CodexTelemetryTimingDebug,
 		s.AutoResetCreditsOnExhaustionEnabled,
 		s.PreservePromptFilterCustomPatterns,
-		s.PreservePromptFilterReviewAPIKey, NormalizeCodexWSDownstreamKeepaliveSlots(s.CodexWSDownstreamKeepaliveSlots), quietHours, s.ClaudeOAuthKeepaliveEnabled, codexPlanModelAllowlists, s.CodexModelAutoSyncMode, s.CodexImagesNativeEnabled, s.DisableChatCompletions, s.AutoResetCredits5hExhaustionEnabled, s.PersistentSettingsJSON)
+		s.PreservePromptFilterReviewAPIKey, NormalizeCodexWSDownstreamKeepaliveSlots(s.CodexWSDownstreamKeepaliveSlots), quietHours, s.ClaudeOAuthKeepaliveEnabled, codexPlanModelAllowlists, s.CodexModelAutoSyncMode, s.CodexImagesNativeEnabled, s.DisableChatCompletions, s.AutoResetCredits5hExhaustionEnabled, s.PersistentSettingsJSON, upstreamHeaderOverrides)
 	return err
 }
 

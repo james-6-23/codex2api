@@ -2510,6 +2510,7 @@ export interface SystemSettings {
   model_mapping: string
   codex_model_mapping: string
   payload_rules: string
+  upstream_header_overrides: Record<string, string>
   reasoning_effort_models: string
   resin_url: string
   resin_platform_name: string

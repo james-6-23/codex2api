@@ -67,6 +67,8 @@ const (
 
 type RuntimeSettings struct {
 	database.PersistentSettings
+	UpstreamHeaderOverrides UpstreamHeaderOverrides
+
 	ClientCompatMode      string
 	CodexMinCLIVersion    string
 	CodexUserAgentConfig  string
@@ -354,6 +356,11 @@ func ApplyRuntimeSettingsFromSystem(settings *database.SystemSettings) RuntimeSe
 	next := DefaultRuntimeSettings()
 	if settings != nil {
 		next.PersistentSettings = database.ParsePersistentSettings(settings.PersistentSettingsJSON)
+		if overrides, err := NewUpstreamHeaderOverrides(settings.UpstreamHeaderOverrides); err != nil {
+			log.Print("upstream_header_overrides 配置无效，已忽略")
+		} else {
+			next.UpstreamHeaderOverrides = overrides
+		}
 		next.ClientCompatMode = settings.ClientCompatMode
 		next.CodexMinCLIVersion = settings.CodexMinCLIVersion
 		next.CodexUserAgentConfig = settings.CodexUserAgentConfig

@@ -387,7 +387,6 @@ func applyClaudeMessagesHeaders(req *http.Request, accessToken string, incoming 
 	} else {
 		req.Header.Set("anthropic-version", claudeAnthropicVersion)
 	}
-	req.Header.Set("anthropic-beta", buildClaudeBetaHeader(incoming, securityConfig, body))
 	// OAuth 凭据不带 x-api-key;若入站客户端塞了，务必剔除避免冲突。
 	req.Header.Del("x-api-key")
 	if stream {
@@ -450,6 +449,14 @@ func applyClaudeMessagesHeaders(req *http.Request, accessToken string, incoming 
 	if strings.TrimSpace(req.Header.Get("User-Agent")) == "" {
 		req.Header.Set("User-Agent", "claude-cli/"+auth.EffectiveClaudeCLIVersion()+" (external, cli)")
 	}
+	overrides := CurrentUpstreamHeaderOverrides()
+	overrides.Apply(req.Header)
+	// OAuth requires its own beta tokens and the configured allowlist even
+	// when an operator replaces the optional client beta list.
+	if _, ok := overrides.values["Anthropic-Beta"]; ok {
+		incoming = req.Header
+	}
+	req.Header.Set("Anthropic-Beta", buildClaudeBetaHeader(incoming, securityConfig, body))
 	// Keep Claude on the same request-scoped User-Agent audit path as Codex,
 	// Grok, and WebSocket transports. Record only the final sanitized header
 	// after preserve/force resolution so the Usage page can show whether the

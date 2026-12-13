@@ -44,7 +44,7 @@ func TestWebsocketPreservesDesktopIdentityUnderStabilization(t *testing.T) {
 		"899", "session-899", "api-key-899",
 		&proxy.DeviceProfileConfig{StabilizeDeviceProfile: true},
 		http.Header{"User-Agent": {desktopUA}, "Originator": {"Codex Desktop"}},
-		nil, "",
+		nil, "", proxy.CurrentUpstreamHeaderOverrides(),
 	)
 	if err != nil {
 		t.Fatal(err)

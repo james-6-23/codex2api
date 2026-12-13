@@ -178,6 +178,7 @@ func kiroOpenUpstream(ctx context.Context, account *auth.Account, model string, 
 		if err != nil {
 			return nil, nil, ErrInternalError("创建 Kiro 请求失败", err)
 		}
+		CurrentUpstreamHeaderOverrides().Apply(req.Header)
 		RecordUpstreamUserAgent(ctx, req.Header.Get("User-Agent"))
 		client := *getRequestClient(ctx, account, proxyURL)
 		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }

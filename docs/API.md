@@ -1234,7 +1234,7 @@ API Key 导入示例：
 API Key 账号还可选配置两项客户端请求特征（默认都不启用，出站保持"按原始内容转发"）：
 
 - `custom_headers`：账号级自定义出站请求头（对象），附加到该账号的每个上游请求
-  （含 `/v1/models` 模型发现），最后套用、优先级最高，可显式指定 `User-Agent`。
+  （含 `/v1/models` 模型发现），可显式指定 `User-Agent`。模型请求中的同名头会被全局请求头配置覆盖。
   `Authorization`、`x-api-key`、`Content-Type`、`Content-Length`、`Host`、`Accept`、
   `Accept-Encoding`、`Transfer-Encoding`、`Connection` 为网关保留头，出现即返回 400。
   `PATCH /api/admin/accounts/:id/scheduler` 的 `custom_headers` 对 API Key 账号执行同样校验，
@@ -2494,6 +2494,7 @@ curl -X DELETE "http://localhost:8080/api/admin/account-groups/1?force=true" \
   "continuous_retry_error_codes": [],
   "continuous_retry_max_duration_seconds": 600,
   "codex_fingerprint_default_mode": "off",
+  "upstream_header_overrides": {},
   "codex_plan_model_allowlists": {},
   "codex_model_auto_sync_mode": "off",
   "scheduler_mode": "round_robin",
@@ -2540,6 +2541,10 @@ curl -X DELETE "http://localhost:8080/api/admin/account-groups/1?force=true" \
 ```
 
 **响应:** 更新后的完整设置对象
+
+`upstream_header_overrides` 是可选的全局上游请求头对象。发送 `{"upstream_header_overrides":{"X-Project":"team-a","X-Source":"gateway"}}` 会整体替换原配置，字段值为 `{}` 时清空，省略字段时保留原配置。GET 和 PUT 均返回规范化后的名称和值。
+
+最多 64 个请求头。名称必须是有效的 HTTP 字段名，最长 128 字节，不区分大小写且不能重复。值必须是非空字符串，最长 8192 字节，禁止控制字符。名称和值两端的 ASCII 空格会被去掉。非法输入、`null` 或保留头会使整个请求返回 HTTP 400。适用范围和优先级见[全局请求头覆盖](CONFIGURATION.md#全局请求头覆盖)。
 
 `codex_plan_model_allowlists` 是可选的完整套餐规则表。例如发送 `{"codex_plan_model_allowlists":{"free":["gpt-5.4"]}}` 后，支持模型留空的 Free 账号仅承接名单内的文本模型。提交时以整张表替换，移除某个套餐或将它的列表清空即可撤销该套餐规则。`{}` 作为字段值会清空所有套餐规则，省略字段会保留现有设置。详见 [Codex 套餐默认模型白名单](CONFIGURATION.md#codex-套餐默认模型白名单)。
 

@@ -17,7 +17,7 @@ import (
 //     with API Key semantics: ""=off, preserve, force), see
 //     auth.ApplyClaudeAPIKeyIdentityHeaders.
 //  2. customHeaders — operator-configured credentials.custom_headers, applied
-//     last so they win; reserved gateway-owned headers are never overridden.
+//     before the global overrides. The gateway retains reserved headers.
 //
 // With neither configured the request is byte-for-byte the historical contract.
 func applyClaudeAPIKeyHeaders(req *http.Request, key string, incoming http.Header, stream bool, customHeaders map[string]string, identityMode string) {
@@ -47,6 +47,7 @@ func applyClaudeAPIKeyHeaders(req *http.Request, key string, incoming http.Heade
 	}
 	auth.ApplyClaudeAPIKeyIdentityHeaders(req.Header, incoming, identityMode)
 	auth.ApplyClaudeAPIKeyCustomHeaders(req.Header, customHeaders)
+	CurrentUpstreamHeaderOverrides().Apply(req.Header)
 	// Record only the final User-Agent so the Usage page shows what the upstream
 	// actually saw after identity emulation and custom headers were applied.
 	RecordUpstreamUserAgent(req.Context(), req.Header.Get("User-Agent"))

@@ -337,6 +337,7 @@ func sendAntigravityOAuthRequest(ctx context.Context, account *auth.Account, pro
 				req.Header.Set("Authorization", "Bearer "+bearer)
 				req.Header.Set("Content-Type", "application/json")
 				req.Header.Set("User-Agent", auth.AntigravityUserAgent())
+				applyUpstreamHeaderOverrides(req)
 				if useUserProject {
 					req.Header.Set("x-goog-user-project", project)
 				}

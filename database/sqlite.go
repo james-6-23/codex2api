@@ -781,6 +781,7 @@ func (db *DB) migrateSQLite(ctx context.Context) error {
 		{"system_settings", "codex_plan_model_allowlists", "TEXT NOT NULL DEFAULT '{}'"},
 		{"system_settings", "codex_model_auto_sync_mode", "TEXT NOT NULL DEFAULT 'off'"},
 		{"system_settings", "payload_rules", "TEXT DEFAULT '{}'"},
+		{"system_settings", "upstream_header_overrides", "TEXT NOT NULL DEFAULT '{}'"},
 		{"system_settings", "reasoning_effort_models", "TEXT DEFAULT '[]'"},
 		{"system_settings", "resin_url", "TEXT DEFAULT ''"},
 		{"system_settings", "resin_platform_name", "TEXT DEFAULT ''"},

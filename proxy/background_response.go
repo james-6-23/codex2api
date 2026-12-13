@@ -150,6 +150,7 @@ func (h *Handler) fetchBackgroundResponse(ctx context.Context, b *database.Respo
 	if err := applyOpenAIResponsesRequestHeadersForIdentityMode(req, a, apiKey, nil, a.OpenAIResponsesIdentityMode()); err != nil {
 		return nil, err
 	}
+	applyUpstreamHeaderOverrides(req)
 	req.Header.Set("Accept", "application/json")
 	if q.Get("stream") == "true" {
 		req.Header.Set("Accept", "text/event-stream")

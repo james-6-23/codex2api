@@ -31,7 +31,7 @@ func TestPinnedAccountVersionFollowsSyncOnWebsocketHandshake(t *testing.T) {
 		settings.ClientCompatMode, settings.CodexSyncedCLIVersion = test.mode, test.synced
 		proxy.ApplyRuntimeSettings(settings)
 		version := test.want
-		headers, err := NewExecutor().prepareWebsocketHeadersChecked(context.Background(), "token", account, "workspace", "session", "key", device, downstream, nil, "")
+		headers, err := NewExecutor().prepareWebsocketHeadersChecked(context.Background(), "token", account, "workspace", "session", "key", device, downstream, nil, "", proxy.CurrentUpstreamHeaderOverrides())
 		if err != nil {
 			t.Fatal(err)
 		}

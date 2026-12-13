@@ -61,6 +61,7 @@ func (h *Handler) executeNativeImagesRequest(c *gin.Context, account *auth.Accou
 	}
 	ApplyCodexFingerprintHeaders(req.Header, account, headers)
 	applyAccountCustomHeaders(req, account)
+	CurrentUpstreamHeaderOverrides().Apply(req.Header)
 	req.Header.Set("Authorization", "Bearer "+token)
 	if accountID != "" {
 		req.Header.Set("Chatgpt-Account-Id", accountID)

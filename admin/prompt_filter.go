@@ -336,7 +336,8 @@ func (h *Handler) ActivatePromptReviewProfile(c *gin.Context) {
 	settings.PromptFilterReviewTimeoutSeconds = profile.TimeoutSecond
 	settings.PromptFilterAdvancedConfig = document.Raw
 	settings.PreservePromptFilterReviewAPIKey = false
-	// This update does not own the Codex model settings.
+	// This update does not own the model settings or upstream headers.
+	settings.UpstreamHeaderOverrides = nil
 	settings.CodexPlanModelAllowlists = nil
 	settings.CodexModelAutoSyncMode = ""
 	if err := h.db.UpdateSystemSettings(c.Request.Context(), settings); err != nil {

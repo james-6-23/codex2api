@@ -278,7 +278,7 @@ Visit `/admin/` for the built-in management dashboard, plus standalone API-key-s
 | **Prompt Filter & Payload Rules** | `/admin/prompt-filter/overview` · `/admin/payload-rules/editor` | Guardrail rules, audit hit logs, JSON request body override/default rules |
 | **Usage & Model Pricing** | `/admin/usage` · `/admin/model-pricing` | Request logs, cost analytics, automated official model & price sync, per-image pricing |
 | **Operations & Monitoring** | `/admin/ops/overview` · `/ops/scheduler` · `/ops/runtime` · `/ops/errors` · `/admin/channel-monitor` | Scheduler board, response-context cache metrics, Go heap/GC, error diagnostics, channel health |
-| **Settings & Built-in Docs** | `/admin/settings` · `/admin/docs` | Runtime parameters, response-context budgets, interactive client integration guide & API reference |
+| **Settings & Built-in Docs** | `/admin/settings` · `/admin/docs` | Runtime parameters, global upstream request header overrides, response-context budgets, interactive client integration guide & API reference |
 | **Standalone User Portals** | `/image-studio` · `/key-usage` · `/account-portal` | Non-admin portals for teammates using their own API keys (image generation, quota lookup, account submission) |
 
 ---

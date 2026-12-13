@@ -125,6 +125,7 @@ func executeGoogleInteractions(ctx context.Context, account *auth.Account, model
 			req.Header.Set("Accept", "text/event-stream")
 		}
 		req.Header.Set("x-goog-api-key", key)
+		applyUpstreamHeaderOverrides(req)
 		if err := ConsumeAPIKeyModelRequestQuota(ctx, wireModel); err != nil {
 			return nil, err
 		}

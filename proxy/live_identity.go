@@ -87,6 +87,7 @@ func (h *Handler) applyLiveUpstreamHeaders(req *http.Request, input liveUpstream
 	applyCodexAllowedForwardHeaders(req, input.Downstream)
 	ApplyCodexFingerprintHeaders(req.Header, input.Account, input.Downstream)
 	applyAccountCustomHeaders(req, input.Account)
+	CurrentUpstreamHeaderOverrides().Apply(req.Header)
 	if input.Identity != nil {
 		input.Identity.apply(req.Header)
 	}

@@ -9,6 +9,8 @@ import PageHeader from '../components/PageHeader'
 import CodexClientVersionsPanel from '../components/CodexClientVersionsPanel'
 import CodexPlanModelAllowlists from '../components/CodexPlanModelAllowlists'
 import BackgroundQuietHoursEditor from '../components/BackgroundQuietHoursEditor'
+import UpstreamHeadersEditor from '../components/UpstreamHeadersEditor'
+import { prepareUpstreamHeaders, type HeaderRow } from '../lib/upstreamHeaders'
 import IPGeoDatabasePanel from '../components/IPGeoDatabasePanel'
 import SettingsQuickSearch, { type SettingsQuickJumpEntry } from '../components/SettingsQuickSearch'
 import StateShell from '../components/StateShell'
@@ -267,6 +269,7 @@ const isSettingsTabKey = (value: string | null): value is SettingsTabKey =>
 const LEGACY_SECTION_TABS: Record<string, SettingsTabKey> = {
   'settings-overview': 'general',
   'settings-traffic': 'general',
+  'settings-headers': 'general',
   'settings-runtime': 'general',
   'settings-storage': 'general',
   'settings-security': 'general',
@@ -302,6 +305,7 @@ const SETTINGS_TAB_SECTION_INDEX: Record<SettingsTabKey, ReadonlyArray<{ id: str
   general: [
     { id: 'settings-overview', labelKey: 'settings.nav.overview', icon: <Activity /> },
     { id: 'settings-traffic', labelKey: 'settings.nav.traffic', icon: <Gauge /> },
+    { id: 'settings-headers', labelKey: 'settings.headers.title', icon: <ArrowUpRight /> },
     { id: 'settings-runtime', labelKey: 'settings.nav.runtime', icon: <Wrench /> },
     { id: 'settings-storage', labelKey: 'settings.nav.storage', icon: <ImageIcon /> },
     { id: 'settings-security', labelKey: 'settings.nav.security', icon: <Shield /> },
@@ -3029,6 +3033,7 @@ export default function Settings() {
     model_mapping: '{}',
     codex_model_mapping: '{}',
     payload_rules: '{}',
+    upstream_header_overrides: {},
     reasoning_effort_models: '[]',
     resin_url: '',
     resin_platform_name: '',
@@ -3105,6 +3110,17 @@ export default function Settings() {
   // 服务端已确认的设置快照，用来算"手动保存字段还有几项没存"。自动保存路径按 key 局部合并，
   // 不能整份覆盖，否则一次开关自动保存会把其他还没点保存的文本改动一起标成已保存。
   const [persistedSettings, setPersistedSettings] = useState<SystemSettings | null>(null)
+  const [headerDraft, setHeaderDraft] = useState<HeaderRow[] | null>(null)
+  const headerRows = useMemo(
+    () => headerDraft ?? Object.entries(settingsForm.upstream_header_overrides ?? {}),
+    [headerDraft, settingsForm.upstream_header_overrides],
+  )
+  const headerUpdate = useMemo(
+    () => prepareUpstreamHeaders(headerRows, settingsForm.upstream_header_overrides ?? {}),
+    [headerRows, settingsForm.upstream_header_overrides],
+  )
+  const headerError = headerUpdate.error ? t(`settings.headers.${headerUpdate.error}`) : undefined
+  const headersDirty = Boolean(headerUpdate.error || headerUpdate.overrides)
   const markPersisted = useCallback((patch: Partial<SystemSettings>) => {
     setPersistedSettings((current) => (current ? { ...current, ...patch } : current))
   }, [])
@@ -3528,6 +3544,10 @@ export default function Settings() {
   })
 
   const handleSaveSettings = async () => {
+    if (headerError) {
+      showToast(`${t('settings.headers.title')} · ${headerError}`, 'error')
+      return
+    }
     const normalized = normalizeLazySettingsForm(settingsForm)
     const validationError = validateResponseCacheBudget(responseCacheBudgetFromSettings(normalized))
     setResponseCacheValidationError(validationError)
@@ -3546,6 +3566,8 @@ export default function Settings() {
       // Plan rules have their own Save button. A full-form save must not replay a stale rule map.
       delete payload.codex_plan_model_allowlists
       delete payload.codex_model_auto_sync_mode
+      if (headerUpdate.overrides) payload.upstream_header_overrides = headerUpdate.overrides
+      else delete payload.upstream_header_overrides
       // 失控防护字段只走自动保存：整表单提交会把手动打开页面时读到的陈旧快照
       // 连同新 generation 一起上送，可能覆盖其他管理员刚改过、甚至刚关闭的 guard。
       const updated = await api.updateSettings(payload)
@@ -3553,6 +3575,7 @@ export default function Settings() {
       // 防止保存期间或之前通过 autosave 生效的新 guard 值被手动响应里的旧 guard 字段冲回。
       const safeMerged = preserveOutputGuardFields(updated, settingsFormRef.current)
       setPersistedSettings(commitSettingsForm(safeMerged))
+      setHeaderDraft(null)
       // 手动保存同样刷新"最后一次服务器确认"快照，后续自动保存失败时不会
       // 回滚到这次手动保存之前的旧值。这里只把非 guard 字段从表单复制到确认快照；
       // 若响应中的 generation 大于确认快照，则同步采纳服务器 guard 字段与 generation，
@@ -4005,17 +4028,18 @@ export default function Settings() {
     const current = normalizeLazySettingsForm(settingsForm) as unknown as Record<string, unknown>
     const base = persistedSettings as unknown as Record<string, unknown>
     const keys = new Set([...Object.keys(current), ...Object.keys(base)])
-    const changed: string[] = []
+    const changed: string[] = headersDirty ? ['upstream_header_overrides'] : []
     for (const key of keys) {
       if (SETTINGS_DIRTY_IGNORED_KEYS.has(key)) continue
       if (!settingsValueEquals(current[key], base[key])) changed.push(key)
     }
     return changed
-  }, [normalizeLazySettingsForm, persistedSettings, settingsForm])
+  }, [headersDirty, normalizeLazySettingsForm, persistedSettings, settingsForm])
   const dirtyCount = dirtyKeys.length
   const discardChanges = useCallback(() => {
     if (!persistedSettings) return
     commitSettingsForm(persistedSettings)
+    setHeaderDraft(null)
     setResponseCacheValidationError(null)
   }, [commitSettingsForm, persistedSettings])
   const dirtyKeySet = useMemo(() => new Set(dirtyKeys), [dirtyKeys])
@@ -4226,6 +4250,7 @@ export default function Settings() {
     { tab: 'appearance', tabLabel: t('settings.nav.appearance'), sectionId: 'settings-appearance', title: t('settings.nav.appearance'), keywords: 'appearance 外观 主题 logo 标题 背景 玻璃 模糊 时区' },
     { tab: 'general', tabLabel: t('settings.nav.general'), sectionId: 'settings-overview', title: t('settings.systemStatus'), keywords: 'status overview 系统状态 供应商 显示 visible channels' },
     { tab: 'general', tabLabel: t('settings.nav.general'), sectionId: 'settings-traffic', title: t('settings.trafficProtection'), keywords: 'traffic 流量 并发 rpm 重试 retry 429 冷却 cooldown 调度 scheduler 引擎' },
+    { tab: 'general', tabLabel: t('settings.nav.general'), sectionId: 'settings-headers', title: t('settings.headers.title'), keywords: 'upstream header overrides request headers 全局 上游 请求头 添加 覆盖 user-agent' },
     { tab: 'general', tabLabel: t('settings.nav.general'), sectionId: 'settings-runtime', title: t('settings.runtimeOptimization'), keywords: 'runtime 运行时 日志 usage log 输出护栏 output guard github' },
     { tab: 'general', tabLabel: t('settings.nav.general'), sectionId: 'settings-storage', title: t('settings.imageStorage'), keywords: 'storage 存储 图片 清理 cleanup s3 r2' },
     { tab: 'general', tabLabel: t('settings.nav.general'), sectionId: 'settings-security', title: t('settings.security'), keywords: 'security 安全 密钥 admin secret prompt 过滤' },
@@ -5810,8 +5835,12 @@ export default function Settings() {
                   onOpen={() => setModelPanel('registry')}
                 />
                 <div className="space-y-2.5">
-                  <div className="px-0.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/90">
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-0.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/90">
                     {t('settings.modelRulesTitle')}
+                    <Button variant="outline" size="sm" onClick={() => selectTab('general', 'settings-headers')}>
+                      {t('settings.headers.title')}
+                      <ArrowUpRight className="size-3.5" />
+                    </Button>
                   </div>
                   <div className="grid gap-3 sm:grid-cols-2">
                     <ModelRuleCard
@@ -6987,6 +7016,23 @@ export default function Settings() {
                   </div>
                 </div>
               </SettingsCard>
+              </SettingsSection>
+
+              <SettingsSection id="settings-headers" title={t('settings.headers.title')} icon={<ArrowUpRight />}>
+                <SettingsCard
+                  title={t('settings.headers.scope')}
+                  description={t('settings.headers.description')}
+                  channels={ALL_UPSTREAM_CHANNELS}
+                  badge={headersDirty ? <UnsavedDot label={t('settings.modelRuleUnsaved')} /> : null}
+                >
+                  <UpstreamHeadersEditor
+                    rows={headerRows}
+                    onChange={setHeaderDraft}
+                    disabled={!persistedSettings || savingSettings}
+                    errorIndex={headerUpdate.index}
+                    errorMessage={headerError}
+                  />
+                </SettingsCard>
               </SettingsSection>
 
               <SettingsSection id="settings-runtime" title={t('settings.nav.runtime')} description={t('settings.nav.runtimeDesc')} icon={<Wrench className="size-4" />}>

@@ -147,7 +147,8 @@ func (e *Executor) ExecuteRequestViaWebsocket(
 	// 准备请求头
 	// 跨账号回声守卫在握手头装配末尾剥离已知来自其他账号的 turn state。
 	affinityKey := proxy.CodexTurnStateAffinityKeyFromContext(ctx)
-	headers, err := e.prepareWebsocketHeadersChecked(ctx, accessToken, account, accountIDStr, headerSessionID, apiKey, deviceCfg, ginHeaders, wsBody, affinityKey)
+	overrides := proxy.CurrentUpstreamHeaderOverrides()
+	headers, err := e.prepareWebsocketHeadersChecked(ctx, accessToken, account, accountIDStr, headerSessionID, apiKey, deviceCfg, ginHeaders, wsBody, affinityKey, overrides)
 	if err != nil {
 		return nil, err
 	}
@@ -214,9 +215,9 @@ func (e *Executor) ExecuteRequestViaWebsocket(
 	// for a different template identity. prompt_cache_key / session header isolation
 	// comments above are unchanged.
 	baseKey = reusablePoolBaseKeyWithModel(baseKey, gjson.GetBytes(wsBody, "model").String())
-	baseKey = websocketClientPoolKey(baseKey, headers)
+	baseKey = overrides.ScopeWebsocketKey(websocketClientPoolKey(baseKey, headers))
 	if wc == nil {
-		poolSessionID = websocketClientPoolKey(poolSessionID, headers)
+		poolSessionID = overrides.ScopeWebsocketKey(websocketClientPoolKey(poolSessionID, headers))
 		// A pooled handshake must belong to the same mapped conversation/thread.
 		poolSessionID = proxy.ScopeCodexFingerprintTransportKey(poolSessionID, account, ginHeaders)
 		baseKey = proxy.ScopeCodexFingerprintTransportKey(baseKey, account, ginHeaders)
@@ -372,7 +373,7 @@ func reusablePoolBaseKeyWithModel(baseKey, model string) string {
 
 // prepareWebsocketHeadersChecked 准备 WebSocket 请求头；客户端身份解析失败时返回错误，不组装残缺握手头。
 // affinityKey 用于 turn-state 跨账号回声守卫；空串时守卫为空操作。
-func (e *Executor) prepareWebsocketHeadersChecked(ctx context.Context, accessToken string, account *auth.Account, accountID, sessionID, apiKey string, deviceCfg *proxy.DeviceProfileConfig, ginHeaders http.Header, wsBody []byte, affinityKey string) (http.Header, error) {
+func (e *Executor) prepareWebsocketHeadersChecked(ctx context.Context, accessToken string, account *auth.Account, accountID, sessionID, apiKey string, deviceCfg *proxy.DeviceProfileConfig, ginHeaders http.Header, wsBody []byte, affinityKey string, overrides proxy.UpstreamHeaderOverrides) (http.Header, error) {
 	headers := http.Header{}
 
 	// 认证头
@@ -455,6 +456,10 @@ func (e *Executor) prepareWebsocketHeadersChecked(ctx context.Context, accessTok
 		}
 		headers.Set(name, value)
 	}
+	// The Responses WebSocket beta negotiates the wire protocol.
+	beta := headers.Get("OpenAI-Beta")
+	overrides.Apply(headers)
+	headers.Set("OpenAI-Beta", beta)
 	if err := proxy.ApplyCodexAttestation(ctx, proxy.CodexAttestationInput{Headers: headers, Account: account}); err != nil {
 		return nil, err
 	}

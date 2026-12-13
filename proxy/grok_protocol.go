@@ -1918,6 +1918,7 @@ func ExecuteGrokNativeProtocolProbeAtOriginWithHeaders(ctx context.Context, acco
 	if protocol == GrokProtocolMessages {
 		req.Header.Set("anthropic-version", "2023-06-01")
 	}
+	applyUpstreamHeaderOverrides(req)
 	resp, err := doTracedUpstreamRequest(getPooledClient(account, proxyURL), req, account, proxyURL)
 	if err != nil {
 		return nil, ErrUpstream(0, "请求 Grok 原生协议探针失败", err)
@@ -2210,6 +2211,7 @@ func ExecuteGrokProtocolRequest(ctx context.Context, account *auth.Account, inbo
 		if route.Protocol == GrokProtocolMessages && req.Header.Get("anthropic-version") == "" {
 			req.Header.Set("anthropic-version", "2023-06-01")
 		}
+		applyUpstreamHeaderOverrides(req)
 		// 额度按下游请求的模型名计。grok-4.7-fast 发到上游时会改成
 		// grok-4.7-build-fast，限额仍应命中列表里的那个名字。
 		quotaModel := model

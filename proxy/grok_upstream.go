@@ -345,6 +345,7 @@ func ExecuteGrokRequest(ctx context.Context, account *auth.Account, requestBody 
 			return nil, ErrInternalError("创建请求失败", err)
 		}
 		applyGrokRequestHeaders(req, account, bearer, headers, conversationBody)
+		applyUpstreamHeaderOverrides(req)
 		if encoding != "" {
 			req.Header.Set("Content-Encoding", encoding)
 		}

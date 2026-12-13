@@ -421,6 +421,7 @@ func ExecuteOpenCodeProtocolRequest(ctx context.Context, account *auth.Account, 
 		return nil, ErrInternalError("创建 OpenCode 上游请求失败", err)
 	}
 	applyOpenCodeRequestHeaders(req, route, cfg, headers, upstreamStream, inboundBody, responsesBody, outboundBody)
+	applyUpstreamHeaderOverrides(req)
 
 	resp, doErr := doTracedUpstreamRequest(getPooledClient(account, proxyURL), req, account, proxyURL)
 	if doErr != nil {

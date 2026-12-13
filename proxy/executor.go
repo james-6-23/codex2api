@@ -979,6 +979,7 @@ func ExecuteOpenAIResponsesRequest(ctx context.Context, account *auth.Account, r
 		if err := applyOpenAIResponsesRequestHeadersForIdentityMode(req, account, apiKey, headers, identityMode); err != nil {
 			return nil, err
 		}
+		applyUpstreamHeaderOverrides(req)
 		if err := ConsumeAPIKeyModelRequestQuota(ctx, gjson.GetBytes(body, "model").String()); err != nil {
 			return nil, err
 		}
@@ -1188,6 +1189,7 @@ func ExecuteOpenAIResponsesCompactRequest(ctx context.Context, account *auth.Acc
 	if err := applyOpenAIResponsesRequestHeadersForIdentityMode(req, account, apiKey, headers, identityMode); err != nil {
 		return nil, err
 	}
+	applyUpstreamHeaderOverrides(req)
 
 	if err := ConsumeAPIKeyModelRequestQuota(ctx, gjson.GetBytes(requestBody, "model").String()); err != nil {
 		return nil, err
@@ -1431,6 +1433,7 @@ func applyCodexRequestHeaders(req *http.Request, account *auth.Account, accessTo
 	// 可整体退回旧的 Session_id 形态。
 	ApplyCodexSessionHeaders(req.Header, account, cacheKey, downstreamHeaders, false)
 	applyAccountCustomHeaders(req, account)
+	CurrentUpstreamHeaderOverrides().Apply(req.Header)
 	if err := ApplyCodexAttestation(req.Context(), CodexAttestationInput{Headers: req.Header, Account: account}); err != nil {
 		return err
 	}

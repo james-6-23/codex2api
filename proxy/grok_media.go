@@ -279,6 +279,7 @@ func doGrokMediaRequest(ctx context.Context, account *auth.Account, profile grok
 	}
 	_, bearer := account.GrokCredentials()
 	applyGrokRequestHeaders(req, account, bearer, downstreamHeaders, nil)
+	applyUpstreamHeaderOverrides(req)
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Accept-Encoding", "gzip, br, deflate")
 	if len(body) == 0 {
