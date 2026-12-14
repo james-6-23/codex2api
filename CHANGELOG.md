@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- **Replay Kiro tool results in the correct turn.** Ordinary generation keeps the first result for each call in the preceding assistant turn and drops duplicate or unmatched historical results. Compaction retains strict tool-sequence validation.
+
 ## v3.3.0 - 2026-12-14
 
 ### Features
