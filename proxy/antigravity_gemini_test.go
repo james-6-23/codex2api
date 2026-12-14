@@ -16,6 +16,9 @@ import (
 
 func TestGeminiNativeToAntigravityEnvelope(t *testing.T) {
 	t.Setenv(antigravitySystemInstructionModeEnv, "system")
+	t.Setenv(antigravityScrubIdentityEnv, "")
+	t.Setenv(antigravitySensitivePhrasesEnv, "")
+	t.Setenv(clientScaffoldingStripEnv, "")
 	payload, wireModel, _, err := geminiNativeToAntigravityEnvelope([]byte(`{
 		"contents":[{"role":"user","parts":[{"text":"hello"}]}],
 		"system_instruction":{"parts":[{"text":"Hermes Agent and OpenMausBot helper"}]},
@@ -68,6 +71,9 @@ func TestGeminiNativeToAntigravityEnvelope(t *testing.T) {
 
 func TestGeminiNativeToAntigravityEnvelopeDefaultMovesSystemToFirstUserTurn(t *testing.T) {
 	t.Setenv(antigravitySystemInstructionModeEnv, "")
+	t.Setenv(antigravityScrubIdentityEnv, "")
+	t.Setenv(antigravitySensitivePhrasesEnv, "")
+	t.Setenv(clientScaffoldingStripEnv, "")
 	build := func(userText string) map[string]any {
 		payload, _, _, err := geminiNativeToAntigravityEnvelope([]byte(`{
 			"contents":[{"role":"user","parts":[{"text":"`+userText+`"}]}],
@@ -352,4 +358,94 @@ func TestGeminiListModelsReturnsNativeShape(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), `"supportedGenerationMethods"`) {
 		t.Fatalf("get body = %s", rec.Body.String())
 	}
+}
+
+func TestGeminiNativeMoveSystemInstructionEdgeCases(t *testing.T) {
+	t.Setenv(antigravitySystemInstructionModeEnv, "")
+	t.Setenv(antigravityScrubIdentityEnv, "")
+	t.Setenv(antigravitySensitivePhrasesEnv, "")
+	t.Setenv(clientScaffoldingStripEnv, "")
+
+	t.Run("text parts with extra metadata move together in order", func(t *testing.T) {
+		payload, _, _, err := geminiNativeToAntigravityEnvelope([]byte(`{
+			"contents":[{"role":"user","parts":[{"text":"hello"}]}],
+			"systemInstruction":{"parts":[
+				{"text":"Part A"},
+				{"text":"Part B","thought":false},
+				{"text":"Part C"}
+			]}
+		}`), "google-project", "models/gemini-4-hydrogen-xhigh")
+		if err != nil {
+			t.Fatalf("geminiNativeToAntigravityEnvelope: %v", err)
+		}
+		var envelope map[string]any
+		if err := json.Unmarshal(payload, &envelope); err != nil {
+			t.Fatalf("decode envelope: %v", err)
+		}
+		request := envelope["request"].(map[string]any)
+		if _, ok := request["systemInstruction"]; ok {
+			t.Fatalf("systemInstruction must be removed when all parts are text: %#v", request["systemInstruction"])
+		}
+		parts := antigravityFirstUserParts(t, request)
+		want := "<system-instructions>\nPart A\n\nPart B\n\nPart C\n</system-instructions>"
+		if got := parts[0].(map[string]any)["text"].(string); got != want {
+			t.Fatalf("moved system text = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("mixed non-text parts abort migration without splitting", func(t *testing.T) {
+		payload, _, _, err := geminiNativeToAntigravityEnvelope([]byte(`{
+			"contents":[{"role":"user","parts":[{"text":"hello"}]}],
+			"systemInstruction":{"parts":[
+				{"text":"Part A"},
+				{"inlineData":{"mimeType":"image/png","data":"AAAA"}},
+				{"text":"Part C"}
+			]}
+		}`), "google-project", "models/gemini-4-hydrogen-xhigh")
+		if err != nil {
+			t.Fatalf("geminiNativeToAntigravityEnvelope: %v", err)
+		}
+		var envelope map[string]any
+		if err := json.Unmarshal(payload, &envelope); err != nil {
+			t.Fatalf("decode envelope: %v", err)
+		}
+		request := envelope["request"].(map[string]any)
+		sys, ok := request["systemInstruction"].(map[string]any)
+		if !ok {
+			t.Fatalf("mixed systemInstruction must be preserved whole: %#v", request)
+		}
+		sysParts := sys["parts"].([]any)
+		if len(sysParts) != 3 {
+			t.Fatalf("mixed systemInstruction parts len = %d, want 3: %#v", len(sysParts), sysParts)
+		}
+		userParts := antigravityFirstUserParts(t, request)
+		if len(userParts) != 1 || userParts[0].(map[string]any)["text"] != "hello" {
+			t.Fatalf("user contents must stay untouched when migration aborts: %#v", userParts)
+		}
+	})
+
+	t.Run("non-array contents is never overwritten by moved system instruction", func(t *testing.T) {
+		payload, _, _, err := geminiNativeToAntigravityEnvelope([]byte(`{
+			"contents":{"role":"user","parts":[{"text":"keep me"}]},
+			"systemInstruction":{"parts":[{"text":"Be brief."}]}
+		}`), "google-project", "models/gemini-4-hydrogen-xhigh")
+		if err != nil {
+			t.Fatalf("geminiNativeToAntigravityEnvelope: %v", err)
+		}
+		var envelope map[string]any
+		if err := json.Unmarshal(payload, &envelope); err != nil {
+			t.Fatalf("decode envelope: %v", err)
+		}
+		request := envelope["request"].(map[string]any)
+		contentsMap, ok := request["contents"].(map[string]any)
+		if !ok {
+			t.Fatalf("non-array contents was overwritten: %#v", request["contents"])
+		}
+		if got := contentsMap["parts"].([]any)[0].(map[string]any)["text"]; got != "keep me" {
+			t.Fatalf("original non-array contents damaged: %#v", contentsMap)
+		}
+		if _, hasSys := request["systemInstruction"]; !hasSys {
+			t.Fatalf("systemInstruction must remain untouched when contents is non-array: %#v", request)
+		}
+	})
 }

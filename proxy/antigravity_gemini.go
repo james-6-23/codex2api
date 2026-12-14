@@ -409,6 +409,23 @@ func antigravityObfuscateNativeGeminiSystemInstruction(request map[string]any) {
 	systemInstruction["parts"] = kept
 }
 
+func antigravityGeminiPartHasNonTextPayload(partMap map[string]any) bool {
+	for _, key := range []string{
+		"inlineData", "inline_data",
+		"fileData", "file_data",
+		"functionCall", "function_call",
+		"functionResponse", "function_response",
+		"executableCode", "executable_code",
+		"codeExecutionResult", "code_execution_result",
+		"videoMetadata", "video_metadata",
+	} {
+		if partMap[key] != nil {
+			return true
+		}
+	}
+	return false
+}
+
 func antigravityMoveNativeGeminiSystemInstructionToFirstUserTurn(request map[string]any) {
 	systemInstruction, ok := request["systemInstruction"].(map[string]any)
 	if !ok {
@@ -418,30 +435,34 @@ func antigravityMoveNativeGeminiSystemInstructionToFirstUserTurn(request map[str
 	if !ok {
 		return
 	}
+	// Only migrate when contents is a non-empty array; malformed non-array
+	// contents must stay intact rather than being overwritten with only the
+	// moved system prompt.
+	contents, ok := request["contents"].([]any)
+	if !ok || len(contents) == 0 {
+		return
+	}
 	texts := make([]string, 0, len(parts))
-	nonText := make([]any, 0)
 	for _, part := range parts {
 		partMap, ok := part.(map[string]any)
-		if ok {
-			if text, isText := partMap["text"].(string); isText && len(partMap) == 1 {
-				if trimmed := strings.TrimSpace(text); trimmed != "" {
-					texts = append(texts, trimmed)
-				}
-				continue
-			}
+		if !ok {
+			return
 		}
-		nonText = append(nonText, part)
+		text, isText := partMap["text"].(string)
+		if !isText || antigravityGeminiPartHasNonTextPayload(partMap) {
+			// Abort without splitting systemInstruction across two roles when
+			// any genuine non-text part is present.
+			return
+		}
+		if trimmed := strings.TrimSpace(text); trimmed != "" {
+			texts = append(texts, trimmed)
+		}
 	}
-	if len(nonText) == 0 {
-		delete(request, "systemInstruction")
-		delete(request, "system_instruction")
-	} else {
-		systemInstruction["parts"] = nonText
-	}
+	delete(request, "systemInstruction")
+	delete(request, "system_instruction")
 	if len(texts) == 0 {
 		return
 	}
-	contents, _ := request["contents"].([]any)
 	request["contents"] = antigravityPrependSystemToFirstUserTurn(contents, strings.Join(texts, "\n\n"))
 }
 

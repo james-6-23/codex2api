@@ -1,7 +1,9 @@
 package proxy
 
 import (
+	"bytes"
 	"encoding/json"
+	"log"
 	"strings"
 	"testing"
 )
@@ -37,6 +39,9 @@ func antigravityFirstUserParts(t *testing.T, request map[string]any) []any {
 
 func TestAntigravitySystemInstructionDefaultMovesSystemToFirstUserTurn(t *testing.T) {
 	t.Setenv(antigravitySystemInstructionModeEnv, "")
+	t.Setenv(antigravityScrubIdentityEnv, "")
+	t.Setenv(antigravitySensitivePhrasesEnv, "")
+	t.Setenv(clientScaffoldingStripEnv, "")
 	request := antigravitySystemInstructionTestRequest(t, antigravitySystemInstructionTestBody)
 	if _, ok := request["systemInstruction"]; ok {
 		t.Fatalf("default mode must not send systemInstruction, request=%v", request)
@@ -56,6 +61,9 @@ func TestAntigravitySystemInstructionDefaultMovesSystemToFirstUserTurn(t *testin
 }
 
 func TestAntigravitySystemInstructionExplicitSystemModeKeepsSystemInstruction(t *testing.T) {
+	t.Setenv(antigravityScrubIdentityEnv, "")
+	t.Setenv(antigravitySensitivePhrasesEnv, "")
+	t.Setenv(clientScaffoldingStripEnv, "")
 	for _, value := range []string{"system", "false", "0", "off", "no"} {
 		t.Run(value, func(t *testing.T) {
 			t.Setenv(antigravitySystemInstructionModeEnv, value)
@@ -81,6 +89,9 @@ func TestAntigravitySystemInstructionExplicitSystemModeKeepsSystemInstruction(t 
 
 func TestAntigravitySystemInstructionUserTurnMode(t *testing.T) {
 	t.Setenv(antigravitySystemInstructionModeEnv, "user")
+	t.Setenv(antigravityScrubIdentityEnv, "")
+	t.Setenv(antigravitySensitivePhrasesEnv, "")
+	t.Setenv(clientScaffoldingStripEnv, "")
 	request := antigravitySystemInstructionTestRequest(t, antigravitySystemInstructionTestBody)
 	if _, ok := request["systemInstruction"]; ok {
 		t.Fatal("user mode must not send systemInstruction")
@@ -97,6 +108,9 @@ func TestAntigravitySystemInstructionUserTurnMode(t *testing.T) {
 
 func TestAntigravitySystemInstructionUserTurnWithoutSystem(t *testing.T) {
 	t.Setenv(antigravitySystemInstructionModeEnv, "user")
+	t.Setenv(antigravityScrubIdentityEnv, "")
+	t.Setenv(antigravitySensitivePhrasesEnv, "")
+	t.Setenv(clientScaffoldingStripEnv, "")
 	request := antigravitySystemInstructionTestRequest(t, `{"model":"gemini-3.8-flash","input":"hello"}`)
 	if _, ok := request["systemInstruction"]; ok {
 		t.Fatal("no system prompt should produce no systemInstruction")
@@ -109,6 +123,8 @@ func TestAntigravitySystemInstructionUserTurnWithoutSystem(t *testing.T) {
 func TestAntigravitySystemInstructionNeutralizesBeforeObfuscation(t *testing.T) {
 	t.Setenv(antigravitySystemInstructionModeEnv, "user")
 	t.Setenv(antigravitySensitivePhrasesEnv, "")
+	t.Setenv(antigravityScrubIdentityEnv, "")
+	t.Setenv(clientScaffoldingStripEnv, "")
 	request := antigravitySystemInstructionTestRequest(t, `{"model":"gemini-3.8-flash","instructions":"You are a Claude agent, built on Anthropic's Claude Agent SDK.","input":"hello"}`)
 	userParts := antigravityFirstUserParts(t, request)
 	if len(userParts) < 2 {
@@ -126,6 +142,8 @@ func TestAntigravitySystemInstructionNeutralizesBeforeObfuscation(t *testing.T) 
 func TestAntigravitySystemInstructionKeepsIdentityInsideCodeBlocks(t *testing.T) {
 	t.Setenv(antigravitySystemInstructionModeEnv, "user")
 	t.Setenv(antigravitySensitivePhrasesEnv, "")
+	t.Setenv(antigravityScrubIdentityEnv, "")
+	t.Setenv(clientScaffoldingStripEnv, "")
 	identity := "You are a Claude agent, built on Anthropic's Claude Agent SDK."
 	body := `{"model":"gemini-3.8-flash","instructions":"` + identity + `\n\n` + "```" + `\n` + identity + `\n` + "```" + `","input":"hello"}`
 	request := antigravitySystemInstructionTestRequest(t, body)
@@ -147,6 +165,9 @@ func TestAntigravitySystemInstructionKeepsIdentityInsideCodeBlocks(t *testing.T)
 
 func TestAntigravitySystemInstructionSessionSeedIgnoresMovedSystemPrompt(t *testing.T) {
 	t.Setenv(antigravitySystemInstructionModeEnv, "user")
+	t.Setenv(antigravityScrubIdentityEnv, "")
+	t.Setenv(antigravitySensitivePhrasesEnv, "")
+	t.Setenv(clientScaffoldingStripEnv, "")
 	body := func(input string) string {
 		return `{"model":"gemini-3.8-flash","instructions":"You are an AI agent.","input":"` + input + `"}`
 	}
@@ -173,6 +194,8 @@ func TestAntigravityNeutralizeClaudeIdentity(t *testing.T) {
 
 func TestAntigravityResponsesRegressionAdminShortMinimalAndCodexRequests(t *testing.T) {
 	t.Setenv(antigravitySensitivePhrasesEnv, "")
+	t.Setenv(antigravityScrubIdentityEnv, "")
+	t.Setenv(clientScaffoldingStripEnv, "")
 	t.Setenv(antigravityFunctionToolsEnv, "true")
 
 	extractSystemText := func(t *testing.T, request map[string]any, userMode bool) string {
@@ -340,6 +363,7 @@ func TestAntigravityScrubsThirdPartyIdentitiesAcrossSystemAndTools(t *testing.T)
 	t.Setenv(antigravitySystemInstructionModeEnv, "")
 	t.Setenv(antigravitySensitivePhrasesEnv, "")
 	t.Setenv(antigravityScrubIdentityEnv, "")
+	t.Setenv(clientScaffoldingStripEnv, "")
 	t.Setenv(antigravityFunctionToolsEnv, "true")
 
 	bodyMap := map[string]any{
@@ -460,6 +484,8 @@ func TestAntigravityScrubsThirdPartyIdentitiesAcrossSystemAndTools(t *testing.T)
 
 func TestAntigravityScrubIdentityEnvCustomRules(t *testing.T) {
 	t.Setenv(antigravitySystemInstructionModeEnv, "")
+	t.Setenv(antigravitySensitivePhrasesEnv, "")
+	t.Setenv(clientScaffoldingStripEnv, "")
 	t.Setenv(antigravityScrubIdentityEnv, "AcmeAgent=>the helper,SecretVendor=>$1-literal")
 	request := antigravitySystemInstructionTestRequest(t, `{"model":"gemini-4-hydrogen-xhigh","instructions":"Use AcmeAgent from SecretVendor.","input":"hi"}`)
 	parts := antigravityFirstUserParts(t, request)
@@ -471,6 +497,9 @@ func TestAntigravityScrubIdentityEnvCustomRules(t *testing.T) {
 }
 
 func TestAntigravityPrependSystemToFirstUserTurnEdgeCases(t *testing.T) {
+	t.Setenv(antigravityScrubIdentityEnv, "")
+	t.Setenv(antigravitySensitivePhrasesEnv, "")
+	t.Setenv(clientScaffoldingStripEnv, "")
 	t.Run("leading model turn gets a prepended user turn at index 0", func(t *testing.T) {
 		t.Setenv(antigravitySystemInstructionModeEnv, "")
 		body := `{
@@ -526,6 +555,7 @@ func TestAntigravityClaudeCodeMessagesEndToEndConversion(t *testing.T) {
 	t.Setenv(antigravitySystemInstructionModeEnv, "")
 	t.Setenv(antigravitySensitivePhrasesEnv, "")
 	t.Setenv(antigravityScrubIdentityEnv, "")
+	t.Setenv(clientScaffoldingStripEnv, "")
 	t.Setenv(antigravityFunctionToolsEnv, "true")
 
 	anthropicBody := []byte(`{
@@ -588,8 +618,16 @@ func TestAntigravityClaudeCodeMessagesEndToEndConversion(t *testing.T) {
 	if userText := parts[1].(map[string]any)["text"].(string); userText != "hello" {
 		t.Fatalf("user text = %q, want hello", userText)
 	}
-	encoded, _ := json.Marshal(request)
-	payloadStr := string(encoded)
+	var payload bytes.Buffer
+	encoder := json.NewEncoder(&payload)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(request); err != nil {
+		t.Fatalf("encode request: %v", err)
+	}
+	payloadStr := payload.String()
+	if !strings.Contains(payloadStr, "<system-instructions>") {
+		t.Fatalf("unescaped <system-instructions> wrapper missing from payload: %s", payloadStr)
+	}
 	for _, leak := range []string{"x-anthropic-billing-header", "Claude Code", "Anthropic", "<system-reminder>"} {
 		if strings.Contains(payloadStr, leak) {
 			t.Fatalf("upstream payload leaked %q: %s", leak, payloadStr)
@@ -607,6 +645,9 @@ func TestAntigravityClaudeCodeMessagesEndToEndConversion(t *testing.T) {
 
 func TestAntigravityBillingHeaderOnlySystemAddsNoWrapper(t *testing.T) {
 	t.Setenv(antigravitySystemInstructionModeEnv, "")
+	t.Setenv(antigravityScrubIdentityEnv, "")
+	t.Setenv(antigravitySensitivePhrasesEnv, "")
+	t.Setenv(clientScaffoldingStripEnv, "")
 	anthropicBody := []byte(`{
 		"model": "gemini-4-hydrogen-xhigh",
 		"max_tokens": 128,
@@ -628,5 +669,75 @@ func TestAntigravityBillingHeaderOnlySystemAddsNoWrapper(t *testing.T) {
 	parts := antigravityFirstUserParts(t, request)
 	if len(parts) != 1 || parts[0].(map[string]any)["text"] != "hello" {
 		t.Fatalf("billing-header-only system must not inject <system-instructions>: %#v", parts)
+	}
+}
+
+func TestAntigravityScrubIdentityRemainsActiveWhenScaffoldingStripDisabled(t *testing.T) {
+	t.Setenv(antigravitySystemInstructionModeEnv, "system")
+	t.Setenv(clientScaffoldingStripEnv, "off")
+	t.Setenv(antigravitySensitivePhrasesEnv, "")
+	t.Setenv(antigravityScrubIdentityEnv, "AcmeHarness=>the helper")
+	t.Setenv(antigravityFunctionToolsEnv, "true")
+
+	body := `{
+		"model": "gemini-4-hydrogen-xhigh",
+		"instructions": "x-anthropic-billing-header: keep_when_strip_off\nClaude Code uses AcmeHarness from Anthropic.",
+		"input": "hello",
+		"tools": [{
+			"type": "function",
+			"name": "Run",
+			"description": "Invoke Claude Code via AcmeHarness.",
+			"parameters": {"type": "object", "properties": {"cmd": {"type": "string"}}}
+		}]
+	}`
+	request := antigravitySystemInstructionTestRequest(t, body)
+	system := request["systemInstruction"].(map[string]any)["parts"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(system, "x-anthropic-billing-header: keep_when_strip_off") {
+		t.Fatalf("scaffolding should stay intact when CLIENT_SCAFFOLDING_STRIP=off: %q", system)
+	}
+	if strings.Contains(system, "Claude Code") || strings.Contains(system, "AcmeHarness") || strings.Contains(system, "Anthropic") {
+		t.Fatalf("system identity scrub must stay active when CLIENT_SCAFFOLDING_STRIP=off: %q", system)
+	}
+	if !strings.Contains(system, "the assistant uses the helper from the vendor.") {
+		t.Fatalf("unexpected scrubbed system text: %q", system)
+	}
+	decls := request["tools"].([]any)[0].(map[string]any)["functionDeclarations"].([]any)
+	if desc := decls[0].(map[string]any)["description"].(string); desc != "Invoke the assistant via the helper." {
+		t.Fatalf("tool description = %q, want scrubbed text aligned with system prompt", desc)
+	}
+}
+
+func TestAntigravityScrubIdentityCustomOverridesDefaultAndLogsMalformed(t *testing.T) {
+	const rawEnv = "Claude Code=>MyHarness,Claude Code Enterprise=>the enterprise tool,MissingArrow,=>EmptyTerm,"
+	antigravityIdentityScrubCache.Delete(rawEnv)
+	t.Cleanup(func() { antigravityIdentityScrubCache.Delete(rawEnv) })
+
+	t.Setenv(antigravitySystemInstructionModeEnv, "")
+	t.Setenv(antigravitySensitivePhrasesEnv, "")
+	t.Setenv(clientScaffoldingStripEnv, "")
+	t.Setenv(antigravityScrubIdentityEnv, rawEnv)
+
+	var logBuf bytes.Buffer
+	origOut := log.Writer()
+	log.SetOutput(&logBuf)
+	t.Cleanup(func() { log.SetOutput(origOut) })
+
+	request := antigravitySystemInstructionTestRequest(t, `{"model":"gemini-4-hydrogen-xhigh","instructions":"Use Claude Code Enterprise or Claude Code.","input":"hi"}`)
+	parts := antigravityFirstUserParts(t, request)
+	got := parts[0].(map[string]any)["text"].(string)
+	want := "<system-instructions>\nUse the enterprise tool or MyHarness.\n</system-instructions>"
+	if got != want {
+		t.Fatalf("scrubbed text = %q, want %q", got, want)
+	}
+	logged := logBuf.String()
+	if !strings.Contains(logged, "MissingArrow") || !strings.Contains(logged, "=>EmptyTerm") {
+		t.Fatalf("expected warnings for malformed ANTIGRAVITY_SCRUB_IDENTITY entries, got logs: %q", logged)
+	}
+}
+
+func TestAntigravityNeutralizeClaudeIdentityOutsideCodeRespectsMaxBytes(t *testing.T) {
+	oversized := "You are Claude Code, Anthropic's official CLI for Claude. " + strings.Repeat("x", clientScaffoldingMaxNormalizeBytes)
+	if got := antigravityNeutralizeClaudeIdentityOutsideCode(oversized); got != oversized {
+		t.Fatal("oversized text past clientScaffoldingMaxNormalizeBytes must be returned unchanged")
 	}
 }

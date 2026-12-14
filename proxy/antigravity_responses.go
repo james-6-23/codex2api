@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -36,7 +37,8 @@ const (
 	antigravityUserProjectHeaderEnv = "ANTIGRAVITY_X_GOOG_USER_PROJECT_ENABLED"
 	antigravitySensitivePhrasesEnv  = "ANTIGRAVITY_SYSTEM_INSTRUCTION_SENSITIVE_PHRASES"
 	// antigravityScrubIdentityEnv accepts comma-separated "term=>replacement"
-	// pairs appended to the default third-party identity scrub rules.
+	// pairs merged with (and overriding matching terms in) the default
+	// third-party identity scrub rules.
 	antigravityScrubIdentityEnv = "ANTIGRAVITY_SCRUB_IDENTITY"
 	// antigravitySystemInstructionModeEnv selects how the system prompt is
 	// delivered to Cloud Code. "user" (default) moves it into the first user
@@ -895,13 +897,19 @@ func parseAntigravityIdentityScrubEnv(raw string) [][2]string {
 	}
 	var pairs [][2]string
 	for _, entry := range strings.Split(raw, ",") {
-		term, replacement, ok := strings.Cut(entry, "=>")
+		trimmedEntry := strings.TrimSpace(entry)
+		if trimmedEntry == "" {
+			continue
+		}
+		term, replacement, ok := strings.Cut(trimmedEntry, "=>")
 		if !ok {
+			log.Printf("[antigravity] ignoring malformed %s entry %q (expected term=>replacement)", antigravityScrubIdentityEnv, trimmedEntry)
 			continue
 		}
 		term = strings.TrimSpace(term)
 		replacement = strings.TrimSpace(replacement)
 		if term == "" {
+			log.Printf("[antigravity] ignoring %s entry with empty term: %q", antigravityScrubIdentityEnv, trimmedEntry)
 			continue
 		}
 		pairs = append(pairs, [2]string{term, replacement})
@@ -914,9 +922,23 @@ func antigravityIdentityScrubRules() *antigravityIdentityScrubSet {
 	if cached, ok := antigravityIdentityScrubCache.Load(rawEnv); ok {
 		return cached.(*antigravityIdentityScrubSet)
 	}
-	pairs := make([][2]string, 0, len(antigravityDefaultIdentityScrubPairs)+4)
-	pairs = append(pairs, antigravityDefaultIdentityScrubPairs...)
-	pairs = append(pairs, parseAntigravityIdentityScrubEnv(rawEnv)...)
+	merged := make(map[string]string, len(antigravityDefaultIdentityScrubPairs)+4)
+	for _, pair := range antigravityDefaultIdentityScrubPairs {
+		merged[pair[0]] = pair[1]
+	}
+	for _, pair := range parseAntigravityIdentityScrubEnv(rawEnv) {
+		merged[pair[0]] = pair[1]
+	}
+	pairs := make([][2]string, 0, len(merged))
+	for term, replacement := range merged {
+		pairs = append(pairs, [2]string{term, replacement})
+	}
+	sort.Slice(pairs, func(i, j int) bool {
+		if len(pairs[i][0]) != len(pairs[j][0]) {
+			return len(pairs[i][0]) > len(pairs[j][0])
+		}
+		return pairs[i][0] < pairs[j][0]
+	})
 	rules := make([]antigravityIdentityScrubRule, 0, len(pairs))
 	exprs := make([]string, 0, len(pairs))
 	for _, pair := range pairs {
@@ -963,10 +985,13 @@ func antigravityScrubClientIdentityUnmasked(text string) string {
 // scrubbing, refused-sentence rewrites, and sensitive-phrase obfuscation in
 // the same pass.
 func antigravityNormalizeAndObfuscateSystemInstruction(system string) string {
-	if system == "" || len(system) > clientScaffoldingMaxNormalizeBytes || !clientScaffoldingStripEnabled() {
+	if system == "" || len(system) > clientScaffoldingMaxNormalizeBytes {
 		return system
 	}
-	hasScaffolding := clientScaffoldingMarkerPattern.MatchString(system)
+	// CLIENT_SCAFFOLDING_STRIP only gates harness scaffolding stripping and
+	// preamble rewriting; identity scrubbing, refused-sentence rewrites, and
+	// sensitive-phrase obfuscation stay active and aligned with tool descriptions.
+	hasScaffolding := clientScaffoldingStripEnabled() && clientScaffoldingMarkerPattern.MatchString(system)
 	hasRefused := antigravityHasRefusedSentence(system)
 	hasScrub := antigravityHasIdentityScrubTarget(system)
 	hasSensitive := os.Getenv(antigravitySensitivePhrasesEnv) != "" || antigravitySensitiveMarkerPattern.MatchString(system)
@@ -2920,9 +2945,10 @@ func antigravityNeutralizeClaudeIdentity(text string) string {
 
 // antigravityNeutralizeClaudeIdentityOutsideCode applies the identity rewrite
 // outside fenced code blocks, so documentation samples that quote a harness
-// identity sentence are preserved byte for byte.
+// identity sentence are preserved byte for byte. Oversized payloads and inputs
+// without a matching opener return early without scanning fences.
 func antigravityNeutralizeClaudeIdentityOutsideCode(text string) string {
-	if text == "" {
+	if text == "" || len(text) > clientScaffoldingMaxNormalizeBytes || !antigravityClaudeIdentityPattern.MatchString(text) {
 		return text
 	}
 	return maskCodeBlocksAndApply(text, antigravityNeutralizeClaudeIdentity)
