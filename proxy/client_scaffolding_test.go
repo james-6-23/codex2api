@@ -166,6 +166,7 @@ func TestNormalizeClientScaffoldingSkipsOversizedPayloads(t *testing.T) {
 }
 
 func TestResponsesToGeminiInternalStripsClientScaffolding(t *testing.T) {
+	t.Setenv(antigravitySystemInstructionModeEnv, "system")
 	body := `{
 		"instructions":"You are Claude Code, Anthropic's official CLI tool for Claude.",
 		"input":[{"role":"user","content":[

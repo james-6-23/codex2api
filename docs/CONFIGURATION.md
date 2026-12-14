@@ -105,6 +105,8 @@ Antigravity 渠道的首绑 / Fresh 选号默认启用加权避险：候选账�
 |------|------|--------|------|
 | `ANTIGRAVITY_ENABLE_EXPERIMENTAL_INTERACTIONS` | 否 | `false` | 开启后，Google API Key 账号可参与模型发现及 Responses、Chat 和 Messages 调度。关闭时仍可手动探测。原生 Gemini 路由仅支持 OAuth。[协议与验证说明](ANTIGRAVITY.md#gemini-interactions-with-an-api-key) |
 | `ANTIGRAVITY_BALANCED_AFFINITY` | 否 | `true` | 加权避险开关。取 `0` / `false` / `off` / `none` / `no`（大小写不敏感）时关闭，回退为原有 round-robin；其它值按开启处理。进程启动时读取一次，改动需重启生效。冷却正确性修复不受该开关影响、始终生效：public / wire 冷却写入（Gemini 配额耗尽时追加 family 键）、共享 wire / family 冷却不被更短事件缩短、跨实例冷却过滤（Antigravity 候选查三键） |
+| `ANTIGRAVITY_SYSTEM_INSTRUCTION_MODE` | 否 | `user` | Cloud Code 系统提示词投递方式。默认 `user`：剥离 `systemInstruction`，将清洗后的系统提示词以 `<system-instructions>` 包裹并置入首条 `user` 轮次，规避 Cloud Code 对第三方 Agent 系统提示词的裸 429 `RESOURCE_EXHAUSTED` 拦截；设为 `system` / `false` / `0` / `off` / `no` 可恢复写入 `systemInstruction` |
+| `ANTIGRAVITY_SCRUB_IDENTITY` | 否 | 空 | 可选，逗号分隔的 `原词=>替换词` 规则，追加到默认第三方身份词清洗列表（`Nous Research`、`Hermes Agent`、`Hermes`、`Claude Agent SDK`、`Claude Code`、`Anthropic`）之后，作用于 Antigravity 系统提示词与工具描述（跳过代码块） |
 
 ### OpenCode 上游配置
 

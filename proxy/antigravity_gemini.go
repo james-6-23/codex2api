@@ -177,6 +177,9 @@ func geminiNativeToAntigravityEnvelopeForAccount(rawBody []byte, project, model 
 	antigravityNormalizeNativeGeminiContents(request)
 	contents, _ := request["contents"].([]any)
 	request["sessionId"] = antigravitySessionID(nil, contents)
+	if antigravitySystemInstructionAsUserTurn() {
+		antigravityMoveNativeGeminiSystemInstructionToFirstUserTurn(request)
+	}
 	envelope := map[string]any{
 		"project":     project,
 		"requestId":   antigravityRequestID(),
@@ -375,6 +378,7 @@ func antigravityObfuscateNativeGeminiSystemInstruction(request map[string]any) {
 	if !ok {
 		return
 	}
+	systemAsUserTurn := antigravitySystemInstructionAsUserTurn()
 	kept := make([]any, 0, len(parts))
 	for _, part := range parts {
 		partMap, ok := part.(map[string]any)
@@ -386,6 +390,9 @@ func antigravityObfuscateNativeGeminiSystemInstruction(request map[string]any) {
 		if !ok {
 			kept = append(kept, part)
 			continue
+		}
+		if systemAsUserTurn {
+			text = antigravityNeutralizeClaudeIdentityOutsideCode(text)
 		}
 		text = strings.TrimSpace(antigravityNormalizeAndObfuscateSystemInstruction(text))
 		if text == "" {
@@ -400,6 +407,42 @@ func antigravityObfuscateNativeGeminiSystemInstruction(request map[string]any) {
 		return
 	}
 	systemInstruction["parts"] = kept
+}
+
+func antigravityMoveNativeGeminiSystemInstructionToFirstUserTurn(request map[string]any) {
+	systemInstruction, ok := request["systemInstruction"].(map[string]any)
+	if !ok {
+		return
+	}
+	parts, ok := systemInstruction["parts"].([]any)
+	if !ok {
+		return
+	}
+	texts := make([]string, 0, len(parts))
+	nonText := make([]any, 0)
+	for _, part := range parts {
+		partMap, ok := part.(map[string]any)
+		if ok {
+			if text, isText := partMap["text"].(string); isText && len(partMap) == 1 {
+				if trimmed := strings.TrimSpace(text); trimmed != "" {
+					texts = append(texts, trimmed)
+				}
+				continue
+			}
+		}
+		nonText = append(nonText, part)
+	}
+	if len(nonText) == 0 {
+		delete(request, "systemInstruction")
+		delete(request, "system_instruction")
+	} else {
+		systemInstruction["parts"] = nonText
+	}
+	if len(texts) == 0 {
+		return
+	}
+	contents, _ := request["contents"].([]any)
+	request["contents"] = antigravityPrependSystemToFirstUserTurn(contents, strings.Join(texts, "\n\n"))
 }
 
 // antigravityNormalizeNativeGeminiContents neutralizes client scaffolding in

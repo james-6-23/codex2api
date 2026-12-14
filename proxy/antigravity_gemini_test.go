@@ -15,9 +15,10 @@ import (
 )
 
 func TestGeminiNativeToAntigravityEnvelope(t *testing.T) {
+	t.Setenv(antigravitySystemInstructionModeEnv, "system")
 	payload, wireModel, _, err := geminiNativeToAntigravityEnvelope([]byte(`{
 		"contents":[{"role":"user","parts":[{"text":"hello"}]}],
-		"system_instruction":{"parts":[{"text":"Hermes Agent helper"}]},
+		"system_instruction":{"parts":[{"text":"Hermes Agent and OpenMausBot helper"}]},
 		"tools":[{"functionDeclarations":[{"name":"lookup","parameters":{"type":"object","properties":{"q":{"type":"string"}},"required":["missing"]}}]}],
 		"generationConfig":{"temperature":0.2,"maxOutputTokens":128}
 	}`), "google-project", "models/gemini-3.7-flash-high")
@@ -44,8 +45,12 @@ func TestGeminiNativeToAntigravityEnvelope(t *testing.T) {
 	systemInstruction, _ := request["systemInstruction"].(map[string]any)
 	parts, _ := systemInstruction["parts"].([]any)
 	part0, _ := parts[0].(map[string]any)
-	if text, _ := part0["text"].(string); !strings.Contains(text, "\u200B") {
-		t.Fatalf("system instruction must be obfuscated: %q", text)
+	text, _ := part0["text"].(string)
+	if strings.Contains(text, "Hermes Agent") || !strings.Contains(text, "the assistant") {
+		t.Fatalf("system instruction must scrub third-party identity: %q", text)
+	}
+	if !strings.Contains(text, "\u200B") {
+		t.Fatalf("system instruction must still obfuscate sensitive phrases: %q", text)
 	}
 	tools, _ := request["tools"].([]any)
 	tool0, _ := tools[0].(map[string]any)
@@ -58,6 +63,47 @@ func TestGeminiNativeToAntigravityEnvelope(t *testing.T) {
 	genConfig, _ := request["generationConfig"].(map[string]any)
 	if _, ok := genConfig["maxOutputTokens"]; ok {
 		t.Fatalf("Gemini wire models must omit maxOutputTokens: %#v", genConfig)
+	}
+}
+
+func TestGeminiNativeToAntigravityEnvelopeDefaultMovesSystemToFirstUserTurn(t *testing.T) {
+	t.Setenv(antigravitySystemInstructionModeEnv, "")
+	build := func(userText string) map[string]any {
+		payload, _, _, err := geminiNativeToAntigravityEnvelope([]byte(`{
+			"contents":[{"role":"user","parts":[{"text":"`+userText+`"}]}],
+			"system_instruction":{"parts":[{"text":"You are Claude Code, Anthropic's official CLI for Claude. Use Claude Code rules."}]}
+		}`), "google-project", "models/gemini-4-hydrogen-xhigh")
+		if err != nil {
+			t.Fatalf("geminiNativeToAntigravityEnvelope: %v", err)
+		}
+		var envelope map[string]any
+		if err := json.Unmarshal(payload, &envelope); err != nil {
+			t.Fatalf("decode envelope: %v", err)
+		}
+		return envelope["request"].(map[string]any)
+	}
+
+	alpha := build("alpha")
+	beta := build("beta")
+	if _, ok := alpha["systemInstruction"]; ok {
+		t.Fatalf("default mode must omit systemInstruction: %#v", alpha["systemInstruction"])
+	}
+	if _, ok := alpha["system_instruction"]; ok {
+		t.Fatalf("default mode must omit system_instruction: %#v", alpha["system_instruction"])
+	}
+	if alpha["sessionId"] == beta["sessionId"] {
+		t.Fatalf("moved system prompt must not collapse unrelated session IDs: %v", alpha["sessionId"])
+	}
+	parts := antigravityFirstUserParts(t, alpha)
+	if len(parts) != 2 {
+		t.Fatalf("first user parts = %d, want 2: %#v", len(parts), parts)
+	}
+	wantSys := "<system-instructions>\nYou are an AI agent. Use the assistant rules.\n</system-instructions>"
+	if got := parts[0].(map[string]any)["text"].(string); got != wantSys {
+		t.Fatalf("moved native system prompt = %q, want %q", got, wantSys)
+	}
+	if got := parts[1].(map[string]any)["text"].(string); got != "alpha" {
+		t.Fatalf("user text = %q, want alpha", got)
 	}
 }
 

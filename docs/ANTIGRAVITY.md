@@ -205,35 +205,45 @@ The cache accepts signatures up to 64 KiB each, with limits of 4,096 entries and
 
 ## Cloud Code system instruction delivery
 
-By default the adapter sends the client's system prompt as Gemini
-`systemInstruction` and normalizes known third-party harness identity openers
-(including versioned and versionless Codex / Codex CLI, Claude Code / Claude
-Agent SDK, OpenCode, and OpenMausBot preambles) per system/developer block while
-preserving subsequent instructions, tool declarations, and code-block samples.
-Cloud Code's anti-harness filter can still reject a long agent system
-instruction with a bare `429 RESOURCE_EXHAUSTED` (no error reason, quota violation or retry hint),
-even when the account still has full quota. The same text is accepted when it
-travels as the first user turn instead.
+Cloud Code's anti-harness filter rejects third-party agent system instructions
+(such as Claude Code's system prompt) placed in Gemini `systemInstruction` with
+a bare `429 RESOURCE_EXHAUSTED` (no error reason, quota violation, or retry
+hint), even when the account still has full quota. The same text is accepted
+when third-party client identities are scrubbed and the prompt is delivered in
+the first user turn instead.
 
-Operators can opt into that placement per process:
+By default (`ANTIGRAVITY_SYSTEM_INSTRUCTION_MODE=user`), the adapter:
+
+1. Normalizes known third-party harness identity openers (Codex / Codex CLI,
+   Claude Code / Claude Agent SDK, OpenCode, OpenMausBot) and scrubs
+   word-bounded third-party product/vendor names (`Claude Code`, `Anthropic`,
+   `Claude Agent SDK`, `Nous Research`, `Hermes Agent`, `Hermes`, plus any
+   comma-separated `term=>replacement` pairs in `ANTIGRAVITY_SCRUB_IDENTITY`)
+   across system instructions and tool descriptions outside code blocks while
+   keeping lowercase headers (`x-anthropic-beta`), filenames (`CLAUDE.md`),
+   camelCase identifiers, and bare `Claude` intact.
+2. Omits `request.systemInstruction` and prepends the caller's system prompt
+   wrapped in `<system-instructions>...</system-instructions>` to the first
+   user turn (or a dedicated leading user turn when the conversation begins
+   with a `model` turn or a `functionResponse`).
+
+Operators who need legacy `systemInstruction` delivery can explicitly opt back
+in per process:
 
 ```bash
-ANTIGRAVITY_SYSTEM_INSTRUCTION_MODE=user
+ANTIGRAVITY_SYSTEM_INSTRUCTION_MODE=system
 ```
 
 | value | behaviour |
 |---|---|
-| `system` (default) | keep `systemInstruction`; normalize known third-party identity openers |
-| `user` | move the system prompt to the first user turn and rewrite known identity openers |
+| `user` (default) | move the system prompt into `<system-instructions>` in the first user turn and scrub third-party client identities |
+| `system` (`0`/`false`/`off`/`no`) | keep `systemInstruction`; still normalize identity openers and scrub third-party client identities |
 
-Tradeoffs when enabled: the instruction loses system-level priority, the
-upstream prompt-cache prefix changes, and the identity sentences are replaced
-with a neutral one. Leave it at `system` unless the deployment actually hits the
-bare 429 on harness requests. Usage logs and sanitized console logs retain
-Google RPC `error.status`, `ErrorInfo.reason` (or `no_error_info` for bare
-429s), `RetryInfo.retryDelay`, resolved wire model, and cooldown scope so
-operators can distinguish bare anti-harness 429s from real `QUOTA_EXHAUSTED`,
-`RATE_LIMIT_EXCEEDED`, or `MODEL_CAPACITY_EXHAUSTED` responses.
+Usage logs and sanitized console logs retain Google RPC `error.status`,
+`ErrorInfo.reason` (or `no_error_info` for bare 429s), `RetryInfo.retryDelay`,
+resolved wire model, and cooldown scope so operators can distinguish bare
+anti-harness 429s from real `QUOTA_EXHAUSTED`, `RATE_LIMIT_EXCEEDED`, or
+`MODEL_CAPACITY_EXHAUSTED` responses.
 
 Some refusals are triggered by a single sentence rather than by the prompt as a
 whole, and breaking its words with a zero-width space does not help. The

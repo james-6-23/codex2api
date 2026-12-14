@@ -542,6 +542,7 @@ func extractGeminiRequestText(raw any) string {
 }
 
 func TestResponsesToGeminiInternalKeepsSystemInstructionsOutOfUserHistory(t *testing.T) {
+	t.Setenv(antigravitySystemInstructionModeEnv, "system")
 	got, err := responsesToGeminiInternal([]byte(`{"instructions":"global","input":[{"role":"developer","content":"developer"},{"role":"user","content":[{"type":"input_text","text":"hello"}]}]}`), "project", "gemini")
 	if err != nil {
 		t.Fatal(err)
@@ -559,6 +560,7 @@ func TestResponsesToGeminiInternalKeepsSystemInstructionsOutOfUserHistory(t *tes
 }
 
 func TestResponsesToGeminiInternalObfuscatesSensitivePhrasesOnlyInSystemInstruction(t *testing.T) {
+	t.Setenv(antigravitySystemInstructionModeEnv, "system")
 	t.Setenv(antigravitySensitivePhrasesEnv, "Custom Agent")
 	got, err := responsesToGeminiInternal([]byte(`{
 		"instructions":"You are Hermes Agent, an intelligent AI assistant created by Nous Research. Custom Agent uses Claude Agent SDK.",
@@ -569,9 +571,14 @@ func TestResponsesToGeminiInternalObfuscatesSensitivePhrasesOnlyInSystemInstruct
 	}
 	request := got["request"].(map[string]any)
 	system := request["systemInstruction"].(map[string]any)["parts"].([]any)[0].(map[string]any)["text"].(string)
-	for _, want := range []string{"H\u200Bermes Agent", "N\u200Bous Research", "C\u200Blaude Agent SDK", "C\u200Bustom Agent"} {
+	for _, want := range []string{"the assistant", "the assistant team", "the agent SDK", "C\u200Bustom Agent"} {
 		if !strings.Contains(system, want) {
 			t.Fatalf("systemInstruction missing %q: %q", want, system)
+		}
+	}
+	for _, leak := range []string{"Hermes Agent", "Nous Research", "Claude Agent SDK", "Custom Agent"} {
+		if strings.Contains(system, leak) {
+			t.Fatalf("systemInstruction leaked %q: %q", leak, system)
 		}
 	}
 	contents := request["contents"].([]any)

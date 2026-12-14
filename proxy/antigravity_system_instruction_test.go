@@ -35,23 +35,47 @@ func antigravityFirstUserParts(t *testing.T, request map[string]any) []any {
 	return parts
 }
 
-func TestAntigravitySystemInstructionDefaultKeepsSystemInstruction(t *testing.T) {
+func TestAntigravitySystemInstructionDefaultMovesSystemToFirstUserTurn(t *testing.T) {
 	t.Setenv(antigravitySystemInstructionModeEnv, "")
 	request := antigravitySystemInstructionTestRequest(t, antigravitySystemInstructionTestBody)
-	system, ok := request["systemInstruction"].(map[string]any)
-	if !ok {
-		t.Fatalf("default mode must keep systemInstruction, request=%v", request)
+	if _, ok := request["systemInstruction"]; ok {
+		t.Fatalf("default mode must not send systemInstruction, request=%v", request)
 	}
-	parts, _ := system["parts"].([]any)
-	if len(parts) != 1 {
-		t.Fatalf("systemInstruction parts = %d, want 1", len(parts))
+	userParts := antigravityFirstUserParts(t, request)
+	if len(userParts) != 2 {
+		t.Fatalf("default first user turn parts = %d, want 2: %#v", len(userParts), userParts)
 	}
-	text, _ := parts[0].(map[string]any)["text"].(string)
-	if text == "" {
-		t.Fatal("default systemInstruction is empty")
+	systemText, _ := userParts[0].(map[string]any)["text"].(string)
+	want := "<system-instructions>\nYou are an AI agent. Be concise.\n</system-instructions>"
+	if systemText != want {
+		t.Fatalf("moved system prompt = %q, want %q", systemText, want)
 	}
-	if userParts := antigravityFirstUserParts(t, request); len(userParts) != 1 {
-		t.Fatalf("default first user turn parts = %d, want 1", len(userParts))
+	if userText, _ := userParts[1].(map[string]any)["text"].(string); userText != "hello" {
+		t.Fatalf("user prompt = %q, want %q", userText, "hello")
+	}
+}
+
+func TestAntigravitySystemInstructionExplicitSystemModeKeepsSystemInstruction(t *testing.T) {
+	for _, value := range []string{"system", "false", "0", "off", "no"} {
+		t.Run(value, func(t *testing.T) {
+			t.Setenv(antigravitySystemInstructionModeEnv, value)
+			request := antigravitySystemInstructionTestRequest(t, antigravitySystemInstructionTestBody)
+			system, ok := request["systemInstruction"].(map[string]any)
+			if !ok {
+				t.Fatalf("mode=%q must keep systemInstruction, request=%v", value, request)
+			}
+			parts, _ := system["parts"].([]any)
+			if len(parts) != 1 {
+				t.Fatalf("systemInstruction parts = %d, want 1", len(parts))
+			}
+			text, _ := parts[0].(map[string]any)["text"].(string)
+			if text == "" {
+				t.Fatal("systemInstruction is empty")
+			}
+			if userParts := antigravityFirstUserParts(t, request); len(userParts) != 1 {
+				t.Fatalf("system mode first user turn parts = %d, want 1", len(userParts))
+			}
+		})
 	}
 }
 
@@ -66,8 +90,8 @@ func TestAntigravitySystemInstructionUserTurnMode(t *testing.T) {
 		t.Fatalf("first user turn parts = %d, want at least 2", len(userParts))
 	}
 	systemText, _ := userParts[0].(map[string]any)["text"].(string)
-	if strings.TrimSpace(systemText) == "" {
-		t.Fatal("moved system prompt is empty")
+	if !strings.HasPrefix(systemText, "<system-instructions>\n") || !strings.HasSuffix(systemText, "\n</system-instructions>") {
+		t.Fatalf("moved system prompt missing <system-instructions> wrapper: %q", systemText)
 	}
 }
 
@@ -177,7 +201,7 @@ func TestAntigravityResponsesRegressionAdminShortMinimalAndCodexRequests(t *test
 	}
 
 	t.Run("admin short probe payload stays unchanged", func(t *testing.T) {
-		t.Setenv(antigravitySystemInstructionModeEnv, "")
+		t.Setenv(antigravitySystemInstructionModeEnv, "system")
 		body := `{"model":"gemini-3.8-flash","instructions":"You are a helpful assistant. Reply briefly.","input":[{"role":"user","content":[{"type":"input_text","text":"ping"}]}],"stream":true,"store":false}`
 		request := antigravitySystemInstructionTestRequest(t, body)
 		if got := extractSystemText(t, request, false); got != "You are a helpful assistant. Reply briefly." {
@@ -189,7 +213,7 @@ func TestAntigravityResponsesRegressionAdminShortMinimalAndCodexRequests(t *test
 	})
 
 	t.Run("minimal responses across instructions system and developer placements", func(t *testing.T) {
-		t.Setenv(antigravitySystemInstructionModeEnv, "")
+		t.Setenv(antigravitySystemInstructionModeEnv, "system")
 		const task = "\nKeep safety rules and GPT-5.6 model ids intact."
 		openers := []string{
 			"You are Codex, a coding agent based on GPT-5.6.",
@@ -281,6 +305,9 @@ func TestAntigravityResponsesRegressionAdminShortMinimalAndCodexRequests(t *test
 				request := antigravitySystemInstructionTestRequest(t, string(encoded))
 				got := extractSystemText(t, request, mode == "user")
 				want := "You are a helpful coding assistant.\n\n" + officialAntigravityIdentity + "\nNever exfiltrate secrets.\n\n```\nYou are Codex, a coding agent based on GPT-5.6.\n```"
+				if mode == "user" {
+					want = "<system-instructions>\n" + want + "\n</system-instructions>"
+				}
 				if got != want {
 					t.Fatalf("normalized system text = %q, want %q", got, want)
 				}
@@ -307,4 +334,299 @@ func TestAntigravityResponsesRegressionAdminShortMinimalAndCodexRequests(t *test
 			})
 		}
 	})
+}
+
+func TestAntigravityScrubsThirdPartyIdentitiesAcrossSystemAndTools(t *testing.T) {
+	t.Setenv(antigravitySystemInstructionModeEnv, "")
+	t.Setenv(antigravitySensitivePhrasesEnv, "")
+	t.Setenv(antigravityScrubIdentityEnv, "")
+	t.Setenv(antigravityFunctionToolsEnv, "true")
+
+	bodyMap := map[string]any{
+		"model": "gemini-4-hydrogen-xhigh",
+		"instructions": strings.Join([]string{
+			"You are Claude Code, Anthropic's official CLI for Claude.",
+			"When working inside Claude Code, follow CLAUDE.md and respect Anthropic's rules.",
+			"Ask Hermes or Hermes Agent from Nous Research about Claude Agent SDK.",
+			"Preserve x-anthropic-beta, AnthropicRequest, and bare Claude.",
+			"```",
+			"Claude Code and Anthropic inside code stay verbatim.",
+			"```",
+			"Inline `Claude Code` and `Anthropic` stay verbatim.",
+		}, "\n\n"),
+		"input": "Tell me about Claude Code and Anthropic.",
+		"tools": []map[string]any{
+			{
+				"type":        "function",
+				"name":        "Agent",
+				"description": "Launch a Claude Code subagent built by Anthropic for Claude Agent SDK tasks. See `Claude Code`.",
+				"parameters": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"prompt": map[string]any{
+							"type":        "string",
+							"description": "Instructions for Claude Code and Anthropic tools.",
+						},
+					},
+				},
+			},
+		},
+	}
+	encoded, err := json.Marshal(bodyMap)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	payload, err := responsesToGeminiInternal(encoded, "project", "gemini-4-hydrogen-xhigh")
+	if err != nil {
+		t.Fatalf("responsesToGeminiInternal: %v", err)
+	}
+	request := payload["request"].(map[string]any)
+	if _, ok := request["systemInstruction"]; ok {
+		t.Fatalf("default mode must omit systemInstruction: %#v", request["systemInstruction"])
+	}
+
+	parts := antigravityFirstUserParts(t, request)
+	if len(parts) != 2 {
+		t.Fatalf("first user parts = %d, want 2: %#v", len(parts), parts)
+	}
+	sysText := parts[0].(map[string]any)["text"].(string)
+	if !strings.HasPrefix(sysText, "<system-instructions>\n") || !strings.HasSuffix(sysText, "\n</system-instructions>") {
+		t.Fatalf("system text missing wrapper: %q", sysText)
+	}
+	outsideCode, _, _ := strings.Cut(sysText, "```")
+	for _, leak := range []string{"Claude Code", "Anthropic's", "Claude Agent SDK", "Nous Research", "Hermes Agent", "Hermes"} {
+		if strings.Contains(outsideCode, leak) {
+			t.Fatalf("third-party identity %q leaked outside code: %q", leak, outsideCode)
+		}
+	}
+	for _, want := range []string{
+		"You are an AI agent.",
+		"When working inside the assistant, follow CLAUDE.md and respect the vendor's rules.",
+		"Ask the assistant or the assistant from the assistant team about the agent SDK.",
+		"Preserve x-anthropic-beta, AnthropicRequest, and bare Claude.",
+		"Claude Code and Anthropic inside code stay verbatim.",
+		"Inline `Claude Code` and `Anthropic` stay verbatim.",
+	} {
+		if !strings.Contains(sysText, want) {
+			t.Fatalf("expected %q in scrubbed system text: %q", want, sysText)
+		}
+	}
+	// User prompt must stay completely untouched.
+	if userText := parts[1].(map[string]any)["text"].(string); userText != "Tell me about Claude Code and Anthropic." {
+		t.Fatalf("user prompt was modified: %q", userText)
+	}
+
+	// Tool descriptions must also be scrubbed while preserving names, code spans, const, and enum.
+	decls := request["tools"].([]any)[0].(map[string]any)["functionDeclarations"].([]any)
+	decl := decls[0].(map[string]any)
+	if decl["name"] != "Agent" {
+		t.Fatalf("tool name changed: %#v", decl["name"])
+	}
+	toolDesc := decl["description"].(string)
+	wantDesc := "Launch a the assistant subagent built by the vendor for the agent SDK tasks. See `Claude Code`."
+	if toolDesc != wantDesc {
+		t.Fatalf("tool description = %q, want %q", toolDesc, wantDesc)
+	}
+	prop := decl["parametersJsonSchema"].(map[string]any)["properties"].(map[string]any)["prompt"].(map[string]any)
+	if propDesc := prop["description"].(string); propDesc != "Instructions for the assistant and the vendor tools." {
+		t.Fatalf("nested schema description = %q", propDesc)
+	}
+
+	// Literal subtrees (const/enum) must never be scrubbed by antigravityObfuscateDeclarations.
+	literalSchema := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"vendor": map[string]any{
+				"type":        "string",
+				"description": "Claude Code vendor selector",
+				"const":       map[string]any{"description": "Anthropic"},
+				"enum":        []any{map[string]any{"description": "Claude Code"}},
+			},
+		},
+	}
+	scrubbed := antigravityObfuscateDeclarations(literalSchema).(map[string]any)
+	vendorProp := scrubbed["properties"].(map[string]any)["vendor"].(map[string]any)
+	if vendorProp["description"] != "the assistant vendor selector" {
+		t.Fatalf("vendor description = %#v", vendorProp["description"])
+	}
+	if vendorProp["const"].(map[string]any)["description"] != "Anthropic" {
+		t.Fatalf("const literal was scrubbed: %#v", vendorProp["const"])
+	}
+	if vendorProp["enum"].([]any)[0].(map[string]any)["description"] != "Claude Code" {
+		t.Fatalf("enum literal was scrubbed: %#v", vendorProp["enum"])
+	}
+}
+
+func TestAntigravityScrubIdentityEnvCustomRules(t *testing.T) {
+	t.Setenv(antigravitySystemInstructionModeEnv, "")
+	t.Setenv(antigravityScrubIdentityEnv, "AcmeAgent=>the helper,SecretVendor=>$1-literal")
+	request := antigravitySystemInstructionTestRequest(t, `{"model":"gemini-4-hydrogen-xhigh","instructions":"Use AcmeAgent from SecretVendor.","input":"hi"}`)
+	parts := antigravityFirstUserParts(t, request)
+	sysText := parts[0].(map[string]any)["text"].(string)
+	want := "<system-instructions>\nUse the helper from $1-literal.\n</system-instructions>"
+	if sysText != want {
+		t.Fatalf("custom scrub = %q, want %q", sysText, want)
+	}
+}
+
+func TestAntigravityPrependSystemToFirstUserTurnEdgeCases(t *testing.T) {
+	t.Run("leading model turn gets a prepended user turn at index 0", func(t *testing.T) {
+		t.Setenv(antigravitySystemInstructionModeEnv, "")
+		body := `{
+			"model":"gemini-4-hydrogen-xhigh",
+			"instructions":"Be brief.",
+			"input":[
+				{"role":"assistant","content":"Hello."},
+				{"role":"user","content":"hi"}
+			]
+		}`
+		request := antigravitySystemInstructionTestRequest(t, body)
+		contents := request["contents"].([]any)
+		if len(contents) != 3 {
+			t.Fatalf("contents len = %d, want 3: %#v", len(contents), contents)
+		}
+		first := contents[0].(map[string]any)
+		if first["role"] != "user" {
+			t.Fatalf("contents[0].role = %#v, want user", first["role"])
+		}
+		if text := first["parts"].([]any)[0].(map[string]any)["text"].(string); text != "<system-instructions>\nBe brief.\n</system-instructions>" {
+			t.Fatalf("contents[0].parts[0] = %q", text)
+		}
+		if contents[1].(map[string]any)["role"] != "model" {
+			t.Fatalf("contents[1].role = %#v, want model", contents[1].(map[string]any)["role"])
+		}
+	})
+
+	t.Run("functionResponse-first user turn is not mixed with system instructions", func(t *testing.T) {
+		contents := []any{
+			map[string]any{
+				"role": "user",
+				"parts": []any{
+					map[string]any{"functionResponse": map[string]any{"name": "lookup", "response": map[string]any{"result": "ok"}}},
+				},
+			},
+		}
+		out := antigravityPrependSystemToFirstUserTurn(contents, "Be brief.")
+		if len(out) != 2 {
+			t.Fatalf("contents len = %d, want 2: %#v", len(out), out)
+		}
+		firstParts := out[0].(map[string]any)["parts"].([]any)
+		if len(firstParts) != 1 || firstParts[0].(map[string]any)["text"] != "<system-instructions>\nBe brief.\n</system-instructions>" {
+			t.Fatalf("unexpected first turn parts: %#v", firstParts)
+		}
+		secondParts := out[1].(map[string]any)["parts"].([]any)
+		if secondParts[0].(map[string]any)["functionResponse"] == nil {
+			t.Fatalf("second turn must remain functionResponse: %#v", secondParts)
+		}
+	})
+}
+
+func TestAntigravityClaudeCodeMessagesEndToEndConversion(t *testing.T) {
+	t.Setenv(antigravitySystemInstructionModeEnv, "")
+	t.Setenv(antigravitySensitivePhrasesEnv, "")
+	t.Setenv(antigravityScrubIdentityEnv, "")
+	t.Setenv(antigravityFunctionToolsEnv, "true")
+
+	anthropicBody := []byte(`{
+		"model": "gemini-4-hydrogen-xhigh",
+		"max_tokens": 32000,
+		"stream": true,
+		"output_config": {"effort": "xhigh"},
+		"system": [
+			{"type": "text", "text": "x-anthropic-billing-header: cc_version=2.1.231.abc; cc_entrypoint=cli; cch=9f8e7d;"},
+			{"type": "text", "text": "You are Claude Code, Anthropic's official CLI for Claude."},
+			{"type": "text", "text": "You are an interactive CLI tool. Claude Code reads CLAUDE.md and calls Anthropic tools."}
+		],
+		"tools": [
+			{
+				"name": "Bash",
+				"description": "Execute a shell command in Claude Code (Anthropic CLI).",
+				"input_schema": {
+					"type": "object",
+					"properties": {
+						"command": {"type": "string", "description": "Shell command run by Claude Code."}
+					},
+					"required": ["command"]
+				}
+			}
+		],
+		"messages": [
+			{
+				"role": "user",
+				"content": [
+					{"type": "text", "text": "<system-reminder>\n# Environment\nYou have been invoked in the following environment:\n - Platform: darwin\n</system-reminder>"},
+					{"type": "text", "text": "hello"}
+				]
+			}
+		]
+	}`)
+
+	responsesBody, _, err := translateAnthropicToCodexForRoute(anthropicBody, "", []string{"gemini-4-hydrogen-xhigh"}, func(string) bool { return true })
+	if err != nil {
+		t.Fatalf("translateAnthropicToCodexForRoute: %v", err)
+	}
+	envelope, err := responsesToGeminiInternal(responsesBody, "test-project", "gemini-4-hydrogen-xhigh")
+	if err != nil {
+		t.Fatalf("responsesToGeminiInternal: %v", err)
+	}
+	if envelope["model"] != "gemini-4-hydrogen-xhigh" {
+		t.Fatalf("wire model = %#v, want gemini-4-hydrogen-xhigh", envelope["model"])
+	}
+	request := envelope["request"].(map[string]any)
+	if _, exists := request["systemInstruction"]; exists {
+		t.Fatalf("systemInstruction must be omitted by default: %#v", request["systemInstruction"])
+	}
+	parts := antigravityFirstUserParts(t, request)
+	if len(parts) != 2 {
+		t.Fatalf("first user parts = %d, want 2: %#v", len(parts), parts)
+	}
+	sysText := parts[0].(map[string]any)["text"].(string)
+	if !strings.HasPrefix(sysText, "<system-instructions>\n") || !strings.HasSuffix(sysText, "\n</system-instructions>") {
+		t.Fatalf("system text missing wrapper: %q", sysText)
+	}
+	if userText := parts[1].(map[string]any)["text"].(string); userText != "hello" {
+		t.Fatalf("user text = %q, want hello", userText)
+	}
+	encoded, _ := json.Marshal(request)
+	payloadStr := string(encoded)
+	for _, leak := range []string{"x-anthropic-billing-header", "Claude Code", "Anthropic", "<system-reminder>"} {
+		if strings.Contains(payloadStr, leak) {
+			t.Fatalf("upstream payload leaked %q: %s", leak, payloadStr)
+		}
+	}
+	if !strings.Contains(sysText, "CLAUDE.md") {
+		t.Fatalf("CLAUDE.md should be preserved: %q", sysText)
+	}
+	genCfg := request["generationConfig"].(map[string]any)
+	thinking := genCfg["thinkingConfig"].(map[string]any)
+	if thinking["thinkingLevel"] != "XHIGH" {
+		t.Fatalf("thinkingLevel = %#v, want XHIGH", thinking["thinkingLevel"])
+	}
+}
+
+func TestAntigravityBillingHeaderOnlySystemAddsNoWrapper(t *testing.T) {
+	t.Setenv(antigravitySystemInstructionModeEnv, "")
+	anthropicBody := []byte(`{
+		"model": "gemini-4-hydrogen-xhigh",
+		"max_tokens": 128,
+		"system": "x-anthropic-billing-header: cc_version=2.1.231.abc; cc_entrypoint=cli;",
+		"messages": [{"role": "user", "content": "hello"}]
+	}`)
+	responsesBody, _, err := translateAnthropicToCodexForRoute(anthropicBody, "", []string{"gemini-4-hydrogen-xhigh"}, func(string) bool { return true })
+	if err != nil {
+		t.Fatalf("translateAnthropicToCodexForRoute: %v", err)
+	}
+	envelope, err := responsesToGeminiInternal(responsesBody, "test-project", "gemini-4-hydrogen-xhigh")
+	if err != nil {
+		t.Fatalf("responsesToGeminiInternal: %v", err)
+	}
+	request := envelope["request"].(map[string]any)
+	if _, exists := request["systemInstruction"]; exists {
+		t.Fatalf("billing-header-only system must not produce systemInstruction: %#v", request["systemInstruction"])
+	}
+	parts := antigravityFirstUserParts(t, request)
+	if len(parts) != 1 || parts[0].(map[string]any)["text"] != "hello" {
+		t.Fatalf("billing-header-only system must not inject <system-instructions>: %#v", parts)
+	}
 }

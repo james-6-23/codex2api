@@ -35,10 +35,14 @@ const (
 	antigravityFunctionToolsEnv     = "ANTIGRAVITY_FUNCTION_TOOLS_ENABLED"
 	antigravityUserProjectHeaderEnv = "ANTIGRAVITY_X_GOOG_USER_PROJECT_ENABLED"
 	antigravitySensitivePhrasesEnv  = "ANTIGRAVITY_SYSTEM_INSTRUCTION_SENSITIVE_PHRASES"
+	// antigravityScrubIdentityEnv accepts comma-separated "term=>replacement"
+	// pairs appended to the default third-party identity scrub rules.
+	antigravityScrubIdentityEnv = "ANTIGRAVITY_SCRUB_IDENTITY"
 	// antigravitySystemInstructionModeEnv selects how the system prompt is
-	// delivered to Cloud Code. "system" (default) keeps systemInstruction;
-	// "user" moves it into the first user turn, which Cloud Code accepts when
-	// its anti-harness filter rejects the same text as systemInstruction.
+	// delivered to Cloud Code. "user" (default) moves it into the first user
+	// turn wrapped in <system-instructions>, avoiding Cloud Code's anti-harness
+	// bare 429 RESOURCE_EXHAUSTED filter on systemInstruction. Set "system" (or
+	// false/0/off/no) to restore legacy systemInstruction delivery.
 	antigravitySystemInstructionModeEnv = "ANTIGRAVITY_SYSTEM_INSTRUCTION_MODE"
 	// Operators can pin a single Cloud Code endpoint for diagnostics. The
 	// default follows the official Antigravity client: daily first, then the
@@ -841,27 +845,169 @@ func antigravityObfuscateSystemInstruction(text string) string {
 	})
 }
 
+// antigravityIdentityScrubRule replaces one third-party product/vendor name
+// with a neutral term outside code blocks.
+type antigravityIdentityScrubRule struct {
+	pattern     *regexp.Regexp
+	replacement string
+}
+
+type antigravityIdentityScrubSet struct {
+	rules   []antigravityIdentityScrubRule
+	preScan *regexp.Regexp
+}
+
+// antigravityDefaultIdentityScrubPairs neutralizes known third-party AI
+// product and vendor names that trigger Cloud Code's opaque bare 429/403
+// anti-harness filter. Matching is case-sensitive with word boundaries so
+// lowercase headers (x-anthropic-beta), filenames (CLAUDE.md), camelCase
+// identifiers (AnthropicRequest), and bare "Claude" stay intact. Longer
+// phrases precede shorter prefixes.
+var antigravityDefaultIdentityScrubPairs = [][2]string{
+	{"Nous Research", "the assistant team"},
+	{"Hermes Agent", "the assistant"},
+	{"Hermes", "the assistant"},
+	{"Claude Agent SDK", "the agent SDK"},
+	{"Claude Code", "the assistant"},
+	{"Anthropic", "the vendor"},
+}
+
+var antigravityIdentityScrubCache sync.Map // raw env string -> *antigravityIdentityScrubSet
+
+func antigravityASCIIWordChar(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+}
+
+func antigravityIdentityScrubExpr(term string) string {
+	expr := regexp.QuoteMeta(term)
+	if len(term) > 0 && antigravityASCIIWordChar(term[0]) {
+		expr = `\b` + expr
+	}
+	if len(term) > 0 && antigravityASCIIWordChar(term[len(term)-1]) {
+		expr += `\b`
+	}
+	return expr
+}
+
+func parseAntigravityIdentityScrubEnv(raw string) [][2]string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var pairs [][2]string
+	for _, entry := range strings.Split(raw, ",") {
+		term, replacement, ok := strings.Cut(entry, "=>")
+		if !ok {
+			continue
+		}
+		term = strings.TrimSpace(term)
+		replacement = strings.TrimSpace(replacement)
+		if term == "" {
+			continue
+		}
+		pairs = append(pairs, [2]string{term, replacement})
+	}
+	return pairs
+}
+
+func antigravityIdentityScrubRules() *antigravityIdentityScrubSet {
+	rawEnv := os.Getenv(antigravityScrubIdentityEnv)
+	if cached, ok := antigravityIdentityScrubCache.Load(rawEnv); ok {
+		return cached.(*antigravityIdentityScrubSet)
+	}
+	pairs := make([][2]string, 0, len(antigravityDefaultIdentityScrubPairs)+4)
+	pairs = append(pairs, antigravityDefaultIdentityScrubPairs...)
+	pairs = append(pairs, parseAntigravityIdentityScrubEnv(rawEnv)...)
+	rules := make([]antigravityIdentityScrubRule, 0, len(pairs))
+	exprs := make([]string, 0, len(pairs))
+	for _, pair := range pairs {
+		expr := antigravityIdentityScrubExpr(pair[0])
+		compiled, err := regexp.Compile(expr)
+		if err != nil {
+			continue
+		}
+		rules = append(rules, antigravityIdentityScrubRule{
+			pattern:     compiled,
+			replacement: pair[1],
+		})
+		exprs = append(exprs, "(?:"+expr+")")
+	}
+	set := &antigravityIdentityScrubSet{rules: rules}
+	if len(exprs) > 0 {
+		set.preScan, _ = regexp.Compile(strings.Join(exprs, "|"))
+	}
+	actual, _ := antigravityIdentityScrubCache.LoadOrStore(rawEnv, set)
+	return actual.(*antigravityIdentityScrubSet)
+}
+
+func antigravityHasIdentityScrubTarget(text string) bool {
+	if text == "" {
+		return false
+	}
+	set := antigravityIdentityScrubRules()
+	return set != nil && set.preScan != nil && set.preScan.MatchString(text)
+}
+
+func antigravityScrubClientIdentityUnmasked(text string) string {
+	set := antigravityIdentityScrubRules()
+	if text == "" || set == nil || len(set.rules) == 0 {
+		return text
+	}
+	for _, rule := range set.rules {
+		text = rule.pattern.ReplaceAllLiteralString(text, rule.replacement)
+	}
+	return text
+}
+
 // antigravityNormalizeAndObfuscateSystemInstruction masks code once and then
-// runs scaffolding normalization, identity rewriting and brand obfuscation in
-// the same pass. The converters use this instead of normalizing and obfuscating
-// separately, which would scan the code twice.
+// runs scaffolding normalization, identity rewriting, third-party brand
+// scrubbing, refused-sentence rewrites, and sensitive-phrase obfuscation in
+// the same pass.
 func antigravityNormalizeAndObfuscateSystemInstruction(system string) string {
 	if system == "" || len(system) > clientScaffoldingMaxNormalizeBytes || !clientScaffoldingStripEnabled() {
 		return system
 	}
-	if !clientScaffoldingMarkerPattern.MatchString(system) {
-		if antigravityHasRefusedSentence(system) {
-			// The refused-sentence rewrite must run even when no scaffolding
-			// marker is present: harnesses such as DSH carry no other marker.
-			system = maskCodeBlocksAndApply(system, rewriteAntigravityRefusedSentencesUnmasked)
-		}
-		return antigravityObfuscateSystemInstruction(system)
+	hasScaffolding := clientScaffoldingMarkerPattern.MatchString(system)
+	hasRefused := antigravityHasRefusedSentence(system)
+	hasScrub := antigravityHasIdentityScrubTarget(system)
+	hasSensitive := os.Getenv(antigravitySensitivePhrasesEnv) != "" || antigravitySensitiveMarkerPattern.MatchString(system)
+	if !hasScaffolding && !hasRefused && !hasScrub && !hasSensitive {
+		return system
 	}
 	return maskCodeBlocksAndApply(system, func(masked string) string {
-		masked = normalizeClientScaffoldingUnmasked(masked)
-		masked = rewriteAntigravityIdentityPreamble(masked)
-		masked = rewriteAntigravityRefusedSentencesUnmasked(masked)
-		return obfuscateWithPhrases(masked, antigravitySensitivePhrases())
+		if hasScaffolding {
+			masked = normalizeClientScaffoldingUnmasked(masked)
+			masked = rewriteAntigravityIdentityPreamble(masked)
+		}
+		if hasRefused {
+			masked = rewriteAntigravityRefusedSentencesUnmasked(masked)
+		}
+		if hasScrub {
+			masked = antigravityScrubClientIdentityUnmasked(masked)
+		}
+		if hasSensitive {
+			masked = obfuscateWithPhrases(masked, antigravitySensitivePhrases())
+		}
+		return masked
+	})
+}
+
+func antigravitySanitizeToolDescription(text string) string {
+	if text == "" || len(text) > clientScaffoldingMaxNormalizeBytes {
+		return text
+	}
+	hasScrub := antigravityHasIdentityScrubTarget(text)
+	hasSensitive := os.Getenv(antigravitySensitivePhrasesEnv) != "" || antigravitySensitiveMarkerPattern.MatchString(text)
+	if !hasScrub && !hasSensitive {
+		return text
+	}
+	return maskCodeBlocksAndApply(text, func(masked string) string {
+		if hasScrub {
+			masked = antigravityScrubClientIdentityUnmasked(masked)
+		}
+		if hasSensitive {
+			masked = obfuscateWithPhrases(masked, antigravitySensitivePhrases())
+		}
+		return masked
 	})
 }
 
@@ -891,7 +1037,7 @@ func antigravityObfuscateSchemaValue(value any, inProperties bool) any {
 				continue
 			case "description":
 				if text, ok := item.(string); ok {
-					typed[key] = antigravityObfuscateSystemInstruction(text)
+					typed[key] = antigravitySanitizeToolDescription(text)
 					continue
 				}
 			case "properties":
@@ -2743,21 +2889,25 @@ func (u *geminiNativeUsage) observeDecodedMetadata(metadata map[string]any) {
 }
 func antigravityJSON(v any) string { b, _ := json.Marshal(v); return string(b) }
 
-// antigravitySystemInstructionAsUserTurn reports whether the operator opted
-// into delivering the system prompt as the first user turn. The default keeps
-// the existing systemInstruction behaviour unchanged.
+// antigravitySystemInstructionAsUserTurn reports whether the system prompt is
+// delivered in the first user turn instead of Gemini systemInstruction.
+// Defaults to true because Cloud Code's anti-harness filter rejects third-party
+// harness system prompts (such as Claude Code) in systemInstruction with a bare
+// 429 RESOURCE_EXHAUSTED even when the account has full quota. Operators can
+// explicitly set ANTIGRAVITY_SYSTEM_INSTRUCTION_MODE=system (or 0/false/no/off)
+// to restore systemInstruction delivery.
 func antigravitySystemInstructionAsUserTurn() bool {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv(antigravitySystemInstructionModeEnv))) {
-	case "user", "first_user", "1", "true", "yes", "on":
-		return true
-	default:
+	case "system", "0", "false", "no", "off":
 		return false
+	default:
+		return true
 	}
 }
 
 // antigravityClaudeIdentityPattern matches the Claude Code identity sentences
 // that Cloud Code's anti-harness filter treats as a third-party client marker.
-var antigravityClaudeIdentityPattern = regexp.MustCompile(`(?:You are Claude Code, Anthropic's official CLI for Claude(?:, running within the Claude Agent SDK)?\.|You are a Claude agent, built on Anthropic's Claude Agent SDK\.)`)
+var antigravityClaudeIdentityPattern = regexp.MustCompile(`(?:You are Claude Code, Anthropic's official CLI(?: tool)? for Claude(?:, running within the Claude Agent SDK)?\.|You are a Claude agent, built on Anthropic's Claude Agent SDK\.)`)
 
 // antigravityNeutralizeClaudeIdentity rewrites the known Claude Code identity
 // sentences when the system prompt is delivered as a user turn.
@@ -2778,22 +2928,47 @@ func antigravityNeutralizeClaudeIdentityOutsideCode(text string) string {
 	return maskCodeBlocksAndApply(text, antigravityNeutralizeClaudeIdentity)
 }
 
-// antigravityPrependSystemToFirstUserTurn prepends the system prompt to the
-// first user turn instead of sending it as systemInstruction. Cloud Code can
-// answer certain system instructions with a bare 429 RESOURCE_EXHAUSTED while
-// accepting the same text in a user turn.
+const (
+	antigravitySystemInstructionsOpenTag  = "<system-instructions>\n"
+	antigravitySystemInstructionsCloseTag = "\n</system-instructions>"
+)
+
+func antigravityWrapSystemInstructions(system string) string {
+	return antigravitySystemInstructionsOpenTag + system + antigravitySystemInstructionsCloseTag
+}
+
+func antigravityContentStartsWithFunctionResponse(content map[string]any) bool {
+	parts, _ := content["parts"].([]any)
+	if len(parts) == 0 {
+		return false
+	}
+	firstPart, ok := parts[0].(map[string]any)
+	if !ok {
+		return false
+	}
+	return firstPart["functionResponse"] != nil || firstPart["function_response"] != nil
+}
+
+// antigravityPrependSystemToFirstUserTurn prepends the system prompt wrapped in
+// <system-instructions> to the first user turn instead of sending it as
+// systemInstruction. Cloud Code rejects many third-party harness prompts in
+// systemInstruction with a bare 429 RESOURCE_EXHAUSTED while accepting the same
+// text in a user turn. Leading model turns and functionResponse-first user
+// turns receive a dedicated leading user turn so conversation structure stays
+// valid.
 func antigravityPrependSystemToFirstUserTurn(contents []any, system string) []any {
-	part := map[string]any{"text": system}
-	for _, raw := range contents {
-		content, ok := raw.(map[string]any)
-		if !ok {
-			continue
-		}
-		role, _ := content["role"].(string)
-		if strings.EqualFold(strings.TrimSpace(role), "user") {
-			parts, _ := content["parts"].([]any)
-			content["parts"] = append([]any{part}, parts...)
-			return contents
+	if strings.TrimSpace(system) == "" {
+		return contents
+	}
+	part := map[string]any{"text": antigravityWrapSystemInstructions(system)}
+	if len(contents) > 0 {
+		if first, ok := contents[0].(map[string]any); ok {
+			role, _ := first["role"].(string)
+			if strings.EqualFold(strings.TrimSpace(role), "user") && !antigravityContentStartsWithFunctionResponse(first) {
+				parts, _ := first["parts"].([]any)
+				first["parts"] = append([]any{part}, parts...)
+				return contents
+			}
 		}
 	}
 	return append([]any{map[string]any{"role": "user", "parts": []any{part}}}, contents...)
