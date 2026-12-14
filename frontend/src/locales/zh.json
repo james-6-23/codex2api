@@ -6298,6 +6298,7 @@
       "previewLegend": "输入 / 缓存读取 / 输出 · USD / 1M tokens",
       "groupLongPriority": "长上下文 · Priority",
       "editModel": "调整 {{model}} 的定价",
+      "copyModelId": "复制模型 ID",
       "editPrices": "调整价格",
       "closeEditor": "收起编辑",
       "editHint": "修改后点击保存，或撤销本次编辑。",

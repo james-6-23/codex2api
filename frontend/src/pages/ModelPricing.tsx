@@ -8,6 +8,7 @@ import {
   Check,
   ChevronDown,
   CloudDownload,
+  Copy,
   Link2,
   Loader2,
   RotateCcw,
@@ -45,6 +46,7 @@ import { useToast } from '../hooks/useToast'
 import { postAdminSSE } from '../hooks/useOperationProgress'
 import { applyModelRefreshEvent, readModelRefreshSSE, type ModelRefreshProgress } from '../lib/modelRefreshStream'
 import { getErrorMessage } from '../utils/error'
+import { copyTextToClipboard } from '../utils/copyTextToClipboard'
 import type { ModelPricingOverride, OfficialPricingSyncConfig, UserBillingMode } from '@/types'
 import {
   buildModelPricingPreview,
@@ -608,6 +610,12 @@ function PricingModelRow({ row: r, draft, expanded, advancedOpen, busy, isNew, h
   onDiscard: () => void
 }) {
   const { t } = useTranslation()
+  const { showToast } = useToast()
+  const [copied, setCopied] = useState(false)
+  const copyTimerRef = useRef<number | null>(null)
+  useEffect(() => () => {
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+  }, [])
   const dirty = isDirty(draft, r.pricing)
   const advDirty = isAdvancedDirty(draft, r.pricing)
   const source = sourceMeta(r.source)
@@ -631,14 +639,53 @@ function PricingModelRow({ row: r, draft, expanded, advancedOpen, busy, isNew, h
   const editorId = `pricing-editor-${encodeURIComponent(r.model)}`
   const advancedId = `${editorId}-advanced`
   const priceInput = (field: FieldDef, dense = false) => <PriceField key={field.key} field={field} dense={dense} value={normalizePrice(draft[field.key])} savedValue={normalizePrice(r.pricing[field.key])} changed={normalizePrice(draft[field.key]) !== normalizePrice(r.pricing[field.key])} onChange={next => onFieldChange(field.key, next)} onRevert={() => onRevertField(field.key)} />
+  const handleCopyModelId = async () => {
+    try {
+      await copyTextToClipboard(r.model)
+      setCopied(true)
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = window.setTimeout(() => setCopied(false), 1500)
+      showToast(t('common.copied'))
+    } catch {
+      showToast(t('common.copyFailed'), 'error')
+    }
+  }
 
   return (
     <article id={`pricing-row-${r.model.toLowerCase()}`} data-model={r.model} aria-label={r.model} className={cn('pricing-model-row', expanded && 'is-expanded', dirty && 'is-dirty', highlighted && 'is-highlighted')}>
-      <button type="button" className="pricing-row-summary" onClick={onToggle} aria-expanded={expanded} aria-controls={editorId} aria-describedby={`${editorId}-summary`} aria-label={t('settings.pricing.editModel', { model: r.model })}>
+      <div
+        role="button"
+        tabIndex={0}
+        className="pricing-row-summary"
+        onClick={onToggle}
+        onKeyDown={(event) => {
+          if (event.target !== event.currentTarget) return
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault()
+            onToggle()
+          }
+        }}
+        aria-expanded={expanded}
+        aria-controls={editorId}
+        aria-describedby={`${editorId}-summary`}
+        aria-label={t('settings.pricing.editModel', { model: r.model })}
+      >
         <span className="pricing-model-identity">
           <ModelLogo model={r.model} size={34} variant="ring" />
           <span className="pricing-model-copy">
-            <span className="pricing-model-name">{r.model}{isNew && <span className="pricing-new-badge">{t('settings.pricing.newBadge')}</span>}</span>
+            <span className="pricing-model-name">
+              {r.model}
+              <button
+                type="button"
+                className={cn('pricing-model-copy-btn', copied && 'is-copied')}
+                onClick={(event) => { event.stopPropagation(); void handleCopyModelId() }}
+                title={t('settings.pricing.copyModelId')}
+                aria-label={t('settings.pricing.copyModelId')}
+              >
+                {copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+              </button>
+              {isNew && <span className="pricing-new-badge">{t('settings.pricing.newBadge')}</span>}
+            </span>
             <span className="pricing-model-meta">
               <span className={cn('pricing-source-badge', source.className)}><i className={source.dot} />{t(source.labelKey)}</span>
               {!mediaUnit && !imageModel && (normalizePrice(draft.cache_write_5m) > 0 || normalizePrice(draft.cache_write_1h) > 0) && (
@@ -664,7 +711,7 @@ function PricingModelRow({ row: r, draft, expanded, advancedOpen, busy, isNew, h
         )}
         <span className="pricing-row-edit"><span>{t(expanded ? 'settings.pricing.closeEditor' : 'settings.pricing.editPrices')}</span><ChevronDown size={16} className={expanded ? 'is-open' : ''} aria-hidden="true" /></span>
         <span id={`${editorId}-summary`} className="sr-only">{mediaUnit ? `${t('settings.pricing.mediaBilling.upstreamCost')}: ${normalizePrice(draft.media_unit_cost) > 0 ? `$${formatPriceDisplay(normalizePrice(draft.media_unit_cost))}${t(mediaCostUnitKey(mediaUnit))}` : t('settings.pricing.mediaBilling.unpriced')}` : perImage ? `${t('settings.pricing.imageBilling.unitPrice')}: $${formatPriceDisplay(normalizePrice(draft.image_unit_price))}` : t('settings.pricing.summaryPrices', { input: formatPriceDisplay(inputVal), cached: formatPriceDisplay(normalizePrice(draft.cached_input)), output: formatPriceDisplay(outputVal) })}. {t(source.labelKey)}. {dirty ? t('settings.pricing.unsaved') : ''} {isNew ? t('settings.pricing.newBadge') : ''} {r.is_alias && r.canonical_model ? t('settings.pricing.aliasOf', { model: r.canonical_model }) : ''}</span>
-      </button>
+      </div>
       <div id={editorId} hidden={!expanded}>
         {expanded && (
           <div className="pricing-editor">
