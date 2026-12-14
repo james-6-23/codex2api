@@ -969,15 +969,38 @@ func antigravityHasIdentityScrubTarget(text string) bool {
 	return set != nil && set.preScan != nil && set.preScan.MatchString(text)
 }
 
+func antigravityApplyIdentityScrubRules(text string, rules []antigravityIdentityScrubRule) string {
+	for _, rule := range rules {
+		text = rule.pattern.ReplaceAllLiteralString(text, rule.replacement)
+	}
+	return text
+}
+
 func antigravityScrubClientIdentityUnmasked(text string) string {
 	set := antigravityIdentityScrubRules()
 	if text == "" || set == nil || len(set.rules) == 0 {
 		return text
 	}
-	for _, rule := range set.rules {
-		text = rule.pattern.ReplaceAllLiteralString(text, rule.replacement)
+	if !strings.ContainsRune(text, '\x00') {
+		return antigravityApplyIdentityScrubRules(text, set.rules)
 	}
-	return text
+	// Preserve masked code placeholders (\x00codeN\x00) verbatim so custom
+	// ANTIGRAVITY_SCRUB_IDENTITY terms (such as code0=>neutral) cannot corrupt
+	// a placeholder and break code-block restoration.
+	var out strings.Builder
+	out.Grow(len(text))
+	last := 0
+	for _, loc := range clientScaffoldingCodePlaceholder.FindAllStringIndex(text, -1) {
+		if loc[0] > last {
+			out.WriteString(antigravityApplyIdentityScrubRules(text[last:loc[0]], set.rules))
+		}
+		out.WriteString(text[loc[0]:loc[1]])
+		last = loc[1]
+	}
+	if last < len(text) {
+		out.WriteString(antigravityApplyIdentityScrubRules(text[last:], set.rules))
+	}
+	return out.String()
 }
 
 // antigravityNormalizeAndObfuscateSystemInstruction masks code once and then

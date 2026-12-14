@@ -741,3 +741,40 @@ func TestAntigravityNeutralizeClaudeIdentityOutsideCodeRespectsMaxBytes(t *testi
 		t.Fatal("oversized text past clientScaffoldingMaxNormalizeBytes must be returned unchanged")
 	}
 }
+
+func TestAntigravityScrubIdentityPreservesCodePlaceholders(t *testing.T) {
+	const rawEnv = "code0=>neutral"
+	antigravityIdentityScrubCache.Delete(rawEnv)
+	t.Cleanup(func() { antigravityIdentityScrubCache.Delete(rawEnv) })
+
+	t.Setenv(antigravitySystemInstructionModeEnv, "")
+	t.Setenv(antigravitySensitivePhrasesEnv, "")
+	t.Setenv(clientScaffoldingStripEnv, "")
+	t.Setenv(antigravityScrubIdentityEnv, rawEnv)
+	t.Setenv(antigravityFunctionToolsEnv, "true")
+
+	body := `{
+		"model": "gemini-4-hydrogen-xhigh",
+		"instructions": "Use ` + "`Anthropic`" + ` and code0 only.",
+		"input": "hello",
+		"tools": [{
+			"type": "function",
+			"name": "Inspect",
+			"description": "Keep ` + "`Anthropic`" + ` while replacing code0.",
+			"parameters": {"type": "object", "properties": {"q": {"type": "string"}}}
+		}]
+	}`
+	request := antigravitySystemInstructionTestRequest(t, body)
+	parts := antigravityFirstUserParts(t, request)
+	gotSystem := parts[0].(map[string]any)["text"].(string)
+	wantSystem := "<system-instructions>\nUse `Anthropic` and neutral only.\n</system-instructions>"
+	if gotSystem != wantSystem {
+		t.Fatalf("system instruction = %q, want %q", gotSystem, wantSystem)
+	}
+	decls := request["tools"].([]any)[0].(map[string]any)["functionDeclarations"].([]any)
+	gotToolDesc := decls[0].(map[string]any)["description"].(string)
+	wantToolDesc := "Keep `Anthropic` while replacing neutral."
+	if gotToolDesc != wantToolDesc {
+		t.Fatalf("tool description = %q, want %q", gotToolDesc, wantToolDesc)
+	}
+}

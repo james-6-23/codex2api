@@ -215,17 +215,29 @@ the first user turn instead.
 By default (`ANTIGRAVITY_SYSTEM_INSTRUCTION_MODE=user`), the adapter:
 
 1. Normalizes known third-party harness identity openers (Codex / Codex CLI,
-   Claude Code / Claude Agent SDK, OpenCode, OpenMausBot) and scrubs
-   word-bounded third-party product/vendor names (`Claude Code`, `Anthropic`,
-   `Claude Agent SDK`, `Nous Research`, `Hermes Agent`, `Hermes`, plus any
-   comma-separated `term=>replacement` pairs in `ANTIGRAVITY_SCRUB_IDENTITY`)
-   across system instructions and tool descriptions outside code blocks while
+   Claude Code / Claude Agent SDK, OpenCode, OpenMausBot) in system instructions
+   outside code blocks (tool descriptions do not receive opener normalization).
+   When `CLIENT_SCAFFOLDING_STRIP=off`, scaffolding stripping and preamble
+   rewriting are disabled; in `user` mode, Claude Code / Claude Agent SDK
+   identity openers are still neutralized before migrating the prompt.
+2. Scrubs word-bounded third-party product/vendor names (`Claude Code`,
+   `Anthropic`, `Claude Agent SDK`, `Nous Research`, `Hermes Agent`, `Hermes`,
+   merged with and overridden by any comma-separated `term=>replacement` pairs
+   in `ANTIGRAVITY_SCRUB_IDENTITY`) across both system instructions and tool
+   descriptions outside code blocks—even when `CLIENT_SCAFFOLDING_STRIP=off`—while
    keeping lowercase headers (`x-anthropic-beta`), filenames (`CLAUDE.md`),
-   camelCase identifiers, and bare `Claude` intact.
-2. Omits `request.systemInstruction` and prepends the caller's system prompt
-   wrapped in `<system-instructions>...</system-instructions>` to the first
-   user turn (or a dedicated leading user turn when the conversation begins
-   with a `model` turn or a `functionResponse`).
+   camelCase identifiers, and bare `Claude` intact. Individual system text blocks
+   and tool descriptions larger than 1 MiB bypass normalization and scrubbing
+   even though the request body limit permits larger payloads; operators must not
+   rely on this pass to scrub inputs exceeding 1 MiB.
+3. Migrates text-only system prompts out of `request.systemInstruction` and
+   prepends them wrapped in `<system-instructions>...</system-instructions>` to
+   the first user turn (or a dedicated leading user turn when the conversation
+   begins with a `model` turn or a `functionResponse`), omitting
+   `request.systemInstruction` when migration occurs. On native Gemini `/v1beta`
+   requests, migration is skipped—retaining the full `systemInstruction`
+   intact—when `systemInstruction` contains any non-text part (such as
+   `inlineData` or `fileData`) or when `contents` is empty or not an array.
 
 Operators who need legacy `systemInstruction` delivery can explicitly opt back
 in per process:
@@ -236,8 +248,8 @@ ANTIGRAVITY_SYSTEM_INSTRUCTION_MODE=system
 
 | value | behaviour |
 |---|---|
-| `user` (default) | move the system prompt into `<system-instructions>` in the first user turn and scrub third-party client identities |
-| `system` (`0`/`false`/`off`/`no`) | keep `systemInstruction`; still normalize identity openers and scrub third-party client identities |
+| `user` (default) | migrate text-only system prompts into `<system-instructions>` in the first user turn (keeping `systemInstruction` intact on native Gemini when non-text parts are present or `contents` is empty/non-array) and scrub third-party client identities |
+| `system` (`0`/`false`/`off`/`no`) | keep `systemInstruction`; normalize identity openers in system instructions unless `CLIENT_SCAFFOLDING_STRIP=off`, and still scrub third-party client identities |
 
 Usage logs and sanitized console logs retain Google RPC `error.status`,
 `ErrorInfo.reason` (or `no_error_info` for bare 429s), `RetryInfo.retryDelay`,
