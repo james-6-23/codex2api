@@ -653,23 +653,16 @@ function PricingModelRow({ row: r, draft, expanded, advancedOpen, busy, isNew, h
 
   return (
     <article id={`pricing-row-${r.model.toLowerCase()}`} data-model={r.model} aria-label={r.model} className={cn('pricing-model-row', expanded && 'is-expanded', dirty && 'is-dirty', highlighted && 'is-highlighted')}>
-      <div
-        role="button"
-        tabIndex={0}
-        className="pricing-row-summary"
-        onClick={onToggle}
-        onKeyDown={(event) => {
-          if (event.target !== event.currentTarget) return
-          if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault()
-            onToggle()
-          }
-        }}
-        aria-expanded={expanded}
-        aria-controls={editorId}
-        aria-describedby={`${editorId}-summary`}
-        aria-label={t('settings.pricing.editModel', { model: r.model })}
-      >
+      <div className="pricing-row-summary">
+        <button
+          type="button"
+          className="pricing-row-summary-hit"
+          onClick={onToggle}
+          aria-expanded={expanded}
+          aria-controls={editorId}
+          aria-describedby={`${editorId}-summary`}
+          aria-label={t('settings.pricing.editModel', { model: r.model })}
+        />
         <span className="pricing-model-identity">
           <ModelLogo model={r.model} size={34} variant="ring" />
           <span className="pricing-model-copy">
@@ -678,9 +671,9 @@ function PricingModelRow({ row: r, draft, expanded, advancedOpen, busy, isNew, h
               <button
                 type="button"
                 className={cn('pricing-model-copy-btn', copied && 'is-copied')}
-                onClick={(event) => { event.stopPropagation(); void handleCopyModelId() }}
+                onClick={() => void handleCopyModelId()}
                 title={t('settings.pricing.copyModelId')}
-                aria-label={t('settings.pricing.copyModelId')}
+                aria-label={t('settings.pricing.copyModelIdOf', { model: r.model })}
               >
                 {copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
               </button>

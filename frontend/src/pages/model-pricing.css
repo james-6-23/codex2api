@@ -481,18 +481,31 @@
   background: var(--pricing-soft);
 }
 .pricing-row-summary {
+  position: relative;
   width: 100%;
   min-height: 78px;
   padding-block: 15px;
   text-align: left;
-  cursor: pointer;
   transition: background 0.16s var(--bui-ease-out);
+}
+.pricing-row-summary-hit {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  border-radius: inherit;
+  cursor: pointer;
+}
+.pricing-row-summary > :not(.pricing-row-summary-hit) {
+  position: relative;
+  z-index: 1;
+  pointer-events: none;
 }
 .pricing-row-summary:hover,
 .pricing-model-row.is-expanded > .pricing-row-summary {
   background: var(--pricing-soft);
 }
-.model-pricing-page .pricing-row-summary:focus-visible { outline: 2px solid var(--color-ring); outline-offset: -3px; }
+.model-pricing-page .pricing-row-summary-hit:focus-visible { outline: 2px solid var(--color-ring); outline-offset: -3px; }
 
 .pricing-model-identity { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .pricing-model-identity > :first-child { flex-shrink: 0; }
@@ -510,11 +523,12 @@
 .pricing-model-copy-btn {
   display: inline-grid;
   place-items: center;
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   flex-shrink: 0;
   border-radius: 6px;
   color: var(--pricing-muted);
+  pointer-events: auto;
   transition: background 0.16s, color 0.16s;
 }
 .pricing-model-copy-btn:hover {
