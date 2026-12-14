@@ -103,6 +103,11 @@ func TestConvertKiroRequestHistoryToolsAndEffort(t *testing.T) {
 
 func TestKiroGenerationRepairsHistoricalToolResultsByTurn(t *testing.T) {
 	const imageBlock = `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="}}`
+	var currentPNG bytes.Buffer
+	if err := png.Encode(&currentPNG, image.NewRGBA(image.Rect(0, 0, 2, 1))); err != nil {
+		t.Fatal(err)
+	}
+	currentImage := `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"` + base64.StdEncoding.EncodeToString(currentPNG.Bytes()) + `"}}`
 	body := []byte(`{"model":"claude-sonnet-4-6","messages":[
 	  {"role":"user","content":"start"},
 	  {"role":"assistant","content":[{"type":"tool_use","id":"first","name":"Read","input":{}},{"type":"tool_use","id":"missing","name":"Read","input":{}}]},
@@ -110,7 +115,7 @@ func TestKiroGenerationRepairsHistoricalToolResultsByTurn(t *testing.T) {
 	  {"role":"assistant","content":[{"type":"tool_use","id":"second","name":"Read","input":{}}]},
 	  {"role":"user","content":[{"type":"tool_result","tool_use_id":"missing","content":"wrong turn"},{"type":"tool_result","tool_use_id":"second","content":[{"type":"text","text":"keep second"},` + imageBlock + `]}]},
 	  {"role":"assistant","content":[{"type":"tool_use","id":"last","name":"Read","input":{}}]},
-	  {"role":"user","content":[{"type":"tool_result","tool_use_id":"missing","content":"late current result"},{"type":"tool_result","tool_use_id":"last","content":"keep last"}]}
+	  {"role":"user","content":[{"type":"tool_result","tool_use_id":"missing","content":[` + currentImage + `]},{"type":"tool_result","tool_use_id":"first","content":"updated first"},{"type":"tool_result","tool_use_id":"last","content":[{"type":"text","text":"keep last"},` + currentImage + `]}]}
 	]}`)
 	account := &auth.Account{DBID: 913503, UpstreamType: auth.UpstreamKiro, AccessToken: strings.Repeat("x", 3)}
 	var outbound kiroRequest
@@ -147,9 +152,13 @@ func TestKiroGenerationRepairsHistoricalToolResultsByTurn(t *testing.T) {
 	if len(second) != 1 || second[0].ToolUseID != "second" || second[0].text() != "keep second\n[image #1 attached to this message]" {
 		t.Fatalf("second turn results: %+v", second)
 	}
-	last := state.CurrentMessage.UserInputMessage.UserInputMessageContext.ToolResults
-	if len(last) != 1 || last[0].ToolUseID != "last" || last[0].text() != "keep last" {
-		t.Fatalf("current turn results: %+v", last)
+	current := state.CurrentMessage.UserInputMessage
+	last := current.UserInputMessageContext.ToolResults
+	if len(current.Images) != 1 || len(last) != 1 || last[0].ToolUseID != "last" || last[0].text() != "keep last\n[image #1 attached to this message]" {
+		t.Fatalf("late result must not take the valid current result's attachment: %d images, results: %+v", len(current.Images), last)
+	}
+	if want := "[tool result for first sent again with different content]\nupdated first"; current.Content != want {
+		t.Fatalf("resent result note = %q, want %q", current.Content, want)
 	}
 
 	for _, fallback := range []bool{false, true} {

@@ -390,23 +390,9 @@ func convertKiroRequest(req *kiroInboundRequest, purpose kiroConversionPurpose) 
 		return nil, err
 	}
 	var images []kiroImage
-	text, toolResults := c.processUserContent(messages[len(messages)-1].Content, &images, nil)
-	var validated []kiroToolResult
-	if purpose != kiroPurposeGenerate {
-		if err := kiroValidateCompactionToolSequence(history, toolResults); err != nil {
-			return nil, err
-		}
-		validated = toolResults
-	} else {
-		if resent := kiroResentToolResultNotes(history, toolResults); len(resent) > 0 {
-			if text != "" {
-				resent = append(resent, text)
-			}
-			text = strings.Join(resent, "\n")
-		}
-		var orphaned map[string]struct{}
-		validated, orphaned = kiroValidateToolPairing(history, toolResults)
-		validated = append(validated, kiroPairOrphanedToolUses(history, orphaned)...)
+	text, validated, err := c.processCurrentUserContent(messages[len(messages)-1].Content, &images, history)
+	if err != nil {
+		return nil, err
 	}
 
 	// Kiro 要求历史里引用过的工具都在 tools 列表中（名称比较忽略大小写）。
@@ -781,12 +767,12 @@ func (c *kiroConverter) attachImage(block map[string]any, origin string, images 
 	return len(*images), ""
 }
 
-func (c *kiroConverter) processUserContent(raw json.RawMessage, images *[]kiroImage, pending map[string]struct{}) (string, []kiroToolResult) {
+func (c *kiroConverter) processUserContent(raw json.RawMessage, images *[]kiroImage, pending map[string]struct{}, answered map[string]kiroToolResult) (string, []kiroToolResult) {
 	text, isString, blocks := kiroContent(raw)
 	if isString {
 		return text, nil
 	}
-	var parts []string
+	var parts, resent []string
 	var results []kiroToolResult
 	for _, block := range blocks {
 		switch kiroString(block, "type") {
@@ -806,6 +792,12 @@ func (c *kiroConverter) processUserContent(raw json.RawMessage, images *[]kiroIm
 			id = kiroToolUseID(id)
 			if pending != nil {
 				if _, ok := pending[id]; !ok {
+					if previous, ok := answered[id]; ok {
+						// 重发的结果只补文本，不能附图或影响图片去重。
+						if text := c.toolResultContent(block["content"], id, nil); text != previous.text() {
+							resent = append(resent, "[tool result for "+id+" sent again with different content]\n"+text)
+						}
+					}
 					continue
 				}
 				delete(pending, id)
@@ -817,7 +809,14 @@ func (c *kiroConverter) processUserContent(raw json.RawMessage, images *[]kiroIm
 			parts = append(parts, kiroUnsupportedBlockPlaceholder(block))
 		}
 	}
-	return strings.Join(parts, "\n"), results
+	text = strings.Join(parts, "\n")
+	if len(resent) > 0 {
+		if text != "" {
+			resent = append(resent, text)
+		}
+		text = strings.Join(resent, "\n")
+	}
+	return text, results
 }
 
 func (c *kiroConverter) toolResultContent(content any, toolUseID string, images *[]kiroImage) string {
@@ -833,6 +832,10 @@ func (c *kiroConverter) toolResultContent(content any, toolUseID string, images 
 			block, _ := item.(map[string]any)
 			switch kiroString(block, "type") {
 			case "image":
+				if images == nil {
+					parts = append(parts, "[image omitted: resent tool result]")
+					continue
+				}
 				if n, placeholder := c.attachImage(block, origin, images); n > 0 {
 					parts = append(parts, fmt.Sprintf("[image #%d attached to this message]", n))
 				} else {
@@ -987,7 +990,7 @@ func (c *kiroConverter) mergeUserMessages(messages []kiroInboundMessage, history
 		pending = kiroPreviousToolIDs(history)
 	}
 	for _, message := range messages {
-		text, toolResults := c.processUserContent(message.Content, &images, pending)
+		text, toolResults := c.processUserContent(message.Content, &images, pending, nil)
 		if text != "" {
 			parts = append(parts, text)
 		}
@@ -1120,44 +1123,38 @@ func kiroPreviousToolIDs(history []kiroHistoryEntry) map[string]struct{} {
 	return ids
 }
 
-func kiroHistoryToolIDs(history []kiroHistoryEntry) (uses []string, results map[string]struct{}) {
-	results = map[string]struct{}{}
+func (c *kiroConverter) processCurrentUserContent(raw json.RawMessage, images *[]kiroImage, history []kiroHistoryEntry) (string, []kiroToolResult, error) {
+	if c.purpose != kiroPurposeGenerate {
+		text, results := c.processUserContent(raw, images, nil, nil)
+		return text, results, kiroValidateCompactionToolSequence(history, results)
+	}
+
+	unpaired := map[string]struct{}{}
+	answered := map[string]kiroToolResult{}
 	for _, entry := range history {
 		if entry.Assistant != nil {
 			for _, use := range entry.Assistant.ToolUses {
-				uses = append(uses, use.ToolUseID)
+				unpaired[use.ToolUseID] = struct{}{}
 			}
 		}
 		if entry.User != nil && entry.User.UserInputMessageContext != nil {
 			for _, result := range entry.User.UserInputMessageContext.ToolResults {
-				results[result.ToolUseID] = struct{}{}
+				if _, exists := answered[result.ToolUseID]; !exists {
+					answered[result.ToolUseID] = result
+				}
 			}
 		}
 	}
-	return uses, results
-}
-
-// kiroValidateToolPairing 只用当前结果回答紧邻的 assistant，并返回历史中仍缺结果的 id。
-func kiroValidateToolPairing(history []kiroHistoryEntry, results []kiroToolResult) ([]kiroToolResult, map[string]struct{}) {
-	uses, answered := kiroHistoryToolIDs(history)
-	unpaired := map[string]struct{}{}
-	for _, id := range uses {
-		if _, ok := answered[id]; !ok {
-			unpaired[id] = struct{}{}
-		}
-	}
 	pending := kiroPreviousToolIDs(history)
-	var filtered []kiroToolResult
-	for _, result := range results {
-		if _, ok := pending[result.ToolUseID]; !ok {
-			continue
-		}
-		if _, ok := unpaired[result.ToolUseID]; ok {
-			filtered = append(filtered, result)
-			delete(unpaired, result.ToolUseID)
-		}
+	for id := range answered {
+		delete(unpaired, id)
+		delete(pending, id)
 	}
-	return filtered, unpaired
+	text, results := c.processUserContent(raw, images, pending, answered)
+	for _, result := range results {
+		delete(unpaired, result.ToolUseID)
+	}
+	return text, append(results, kiroPairOrphanedToolUses(history, unpaired)...), nil
 }
 
 // kiroPairOrphanedToolUses 给没拿到结果的工具调用补「被中断」结果：历史中段的补到紧随的
@@ -1228,33 +1225,6 @@ func kiroValidateCompactionToolSequence(history []kiroHistoryEntry, current []ki
 		return fmt.Errorf("消息序列无效: tool_use without result: %s", strings.Join(ids, ", "))
 	}
 	return nil
-}
-
-// kiroResentToolResultNotes：已在历史里回答过、这次内容又不同的结果并进正文，不悄悄丢。
-func kiroResentToolResultNotes(history []kiroHistoryEntry, results []kiroToolResult) []string {
-	if len(results) == 0 {
-		return nil
-	}
-	earlier := map[string]string{}
-	for _, entry := range history {
-		if entry.User == nil || entry.User.UserInputMessageContext == nil {
-			continue
-		}
-		for _, result := range entry.User.UserInputMessageContext.ToolResults {
-			if _, ok := earlier[result.ToolUseID]; !ok {
-				earlier[result.ToolUseID] = result.text()
-			}
-		}
-	}
-	var notes []string
-	for _, result := range results {
-		previous, ok := earlier[result.ToolUseID]
-		if !ok || previous == result.text() {
-			continue
-		}
-		notes = append(notes, "[tool result for "+result.ToolUseID+" sent again with different content]\n"+result.text())
-	}
-	return notes
 }
 
 func kiroCollectHistoryToolNames(history []kiroHistoryEntry) []string {
