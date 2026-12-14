@@ -2,14 +2,19 @@ package proxy
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"hash/crc32"
 	"image"
 	"image/png"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/codex2api/auth"
 )
 
 func TestKiroMapModel(t *testing.T) {
@@ -93,6 +98,67 @@ func TestConvertKiroRequestHistoryToolsAndEffort(t *testing.T) {
 	}
 	if !names["old_tool"] {
 		t.Fatal("history-only tool needs a placeholder definition")
+	}
+}
+
+func TestKiroGenerationRepairsHistoricalToolResultsByTurn(t *testing.T) {
+	const imageBlock = `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="}}`
+	body := []byte(`{"model":"claude-sonnet-4-6","messages":[
+	  {"role":"user","content":"start"},
+	  {"role":"assistant","content":[{"type":"tool_use","id":"first","name":"Read","input":{}},{"type":"tool_use","id":"missing","name":"Read","input":{}}]},
+	  {"role":"user","content":[{"type":"text","text":"keep this"},{"type":"tool_result","tool_use_id":"first","content":"keep first"},{"type":"tool_result","tool_use_id":"first","content":"duplicate"},{"type":"tool_result","tool_use_id":"unknown","content":[` + imageBlock + `]}]},
+	  {"role":"assistant","content":[{"type":"tool_use","id":"second","name":"Read","input":{}}]},
+	  {"role":"user","content":[{"type":"tool_result","tool_use_id":"missing","content":"wrong turn"},{"type":"tool_result","tool_use_id":"second","content":[{"type":"text","text":"keep second"},` + imageBlock + `]}]},
+	  {"role":"assistant","content":[{"type":"tool_use","id":"last","name":"Read","input":{}}]},
+	  {"role":"user","content":[{"type":"tool_result","tool_use_id":"missing","content":"late current result"},{"type":"tool_result","tool_use_id":"last","content":"keep last"}]}
+	]}`)
+	account := &auth.Account{DBID: 913503, UpstreamType: auth.UpstreamKiro, AccessToken: strings.Repeat("x", 3)}
+	var outbound kiroRequest
+	calls := 0
+	frames := kiroTestFrames(t, [2]string{"assistantResponseEvent", `{"content":"ok"}`})
+	installClaudeBoundaryTransport(t, account, func(req *http.Request) (*http.Response, error) {
+		calls++
+		if err := json.NewDecoder(req.Body).Decode(&outbound); err != nil {
+			return nil, err
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(frames), Header: make(http.Header)}, nil
+	})
+
+	resp, err := ExecuteKiroMessagesRequest(context.Background(), account, body, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || calls != 1 {
+		t.Fatalf("generation status=%d upstream calls=%d", resp.StatusCode, calls)
+	}
+	state := outbound.ConversationState
+	if len(state.History) != 6 || state.History[2].User.Content != "keep this" {
+		t.Fatalf("unexpected history: %+v", state.History)
+	}
+	if len(state.History[2].User.Images) != 0 || len(state.History[4].User.Images) != 1 {
+		t.Fatal("the orphaned attachment must be omitted without suppressing the same image in a valid result")
+	}
+	first := state.History[2].User.UserInputMessageContext.ToolResults
+	if len(first) != 2 || first[0].ToolUseID != "first" || first[0].text() != "keep first" || first[1].ToolUseID != "missing" || !first[1].IsError {
+		t.Fatalf("first turn results: %+v", first)
+	}
+	second := state.History[4].User.UserInputMessageContext.ToolResults
+	if len(second) != 1 || second[0].ToolUseID != "second" || second[0].text() != "keep second\n[image #1 attached to this message]" {
+		t.Fatalf("second turn results: %+v", second)
+	}
+	last := state.CurrentMessage.UserInputMessage.UserInputMessageContext.ToolResults
+	if len(last) != 1 || last[0].ToolUseID != "last" || last[0].text() != "keep last" {
+		t.Fatalf("current turn results: %+v", last)
+	}
+
+	for _, fallback := range []bool{false, true} {
+		if _, err := runKiroCompactionAttempt(context.Background(), account, body, fallback, ""); err == nil || !strings.Contains(err.Error(), "tool_result first has no preceding tool_use") {
+			t.Fatalf("compaction fallback=%t should reject duplicate result, got %v", fallback, err)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("invalid compaction reached upstream: calls=%d", calls)
 	}
 }
 

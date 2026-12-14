@@ -390,7 +390,7 @@ func convertKiroRequest(req *kiroInboundRequest, purpose kiroConversionPurpose) 
 		return nil, err
 	}
 	var images []kiroImage
-	text, toolResults := c.processUserContent(messages[len(messages)-1].Content, &images)
+	text, toolResults := c.processUserContent(messages[len(messages)-1].Content, &images, nil)
 	var validated []kiroToolResult
 	if purpose != kiroPurposeGenerate {
 		if err := kiroValidateCompactionToolSequence(history, toolResults); err != nil {
@@ -781,7 +781,7 @@ func (c *kiroConverter) attachImage(block map[string]any, origin string, images 
 	return len(*images), ""
 }
 
-func (c *kiroConverter) processUserContent(raw json.RawMessage, images *[]kiroImage) (string, []kiroToolResult) {
+func (c *kiroConverter) processUserContent(raw json.RawMessage, images *[]kiroImage, pending map[string]struct{}) (string, []kiroToolResult) {
 	text, isString, blocks := kiroContent(raw)
 	if isString {
 		return text, nil
@@ -804,6 +804,12 @@ func (c *kiroConverter) processUserContent(raw json.RawMessage, images *[]kiroIm
 				continue
 			}
 			id = kiroToolUseID(id)
+			if pending != nil {
+				if _, ok := pending[id]; !ok {
+					continue
+				}
+				delete(pending, id)
+			}
 			isError, _ := block["is_error"].(bool)
 			results = append(results, newKiroToolResult(id, c.toolResultContent(block["content"], id, images), isError))
 		case "tool_use", "thinking", "redacted_thinking":
@@ -910,7 +916,7 @@ func (c *kiroConverter) buildHistory(messages []kiroInboundMessage) ([]kiroHisto
 			userBuffer = append(userBuffer, message)
 		case "assistant":
 			if len(userBuffer) > 0 {
-				merged := c.mergeUserMessages(userBuffer)
+				merged := c.mergeUserMessages(userBuffer, history)
 				history = append(history, kiroHistoryEntry{User: &merged})
 				userBuffer = nil
 			}
@@ -971,12 +977,17 @@ func kiroFinishedAssistantTurns(messages []kiroInboundMessage) int {
 	return count
 }
 
-func (c *kiroConverter) mergeUserMessages(messages []kiroInboundMessage) kiroUserMessage {
+func (c *kiroConverter) mergeUserMessages(messages []kiroInboundMessage, history []kiroHistoryEntry) kiroUserMessage {
 	var parts []string
 	var images []kiroImage
 	var results []kiroToolResult
+	var pending map[string]struct{}
+	if c.purpose == kiroPurposeGenerate {
+		// 先过滤再转换，丢弃的结果不能留下图片或影响后续图片去重。
+		pending = kiroPreviousToolIDs(history)
+	}
 	for _, message := range messages {
-		text, toolResults := c.processUserContent(message.Content, &images)
+		text, toolResults := c.processUserContent(message.Content, &images, pending)
 		if text != "" {
 			parts = append(parts, text)
 		}
@@ -1097,6 +1108,18 @@ func (c *kiroConverter) mergeAssistantMessages(messages []kiroInboundMessage, ke
 
 // ---- 工具配对 ----
 
+func kiroPreviousToolIDs(history []kiroHistoryEntry) map[string]struct{} {
+	ids := map[string]struct{}{}
+	if len(history) > 0 {
+		if previous := history[len(history)-1].Assistant; previous != nil {
+			for _, use := range previous.ToolUses {
+				ids[use.ToolUseID] = struct{}{}
+			}
+		}
+	}
+	return ids
+}
+
 func kiroHistoryToolIDs(history []kiroHistoryEntry) (uses []string, results map[string]struct{}) {
 	results = map[string]struct{}{}
 	for _, entry := range history {
@@ -1114,7 +1137,7 @@ func kiroHistoryToolIDs(history []kiroHistoryEntry) (uses []string, results map[
 	return uses, results
 }
 
-// kiroValidateToolPairing 只保留能配上历史里未回答 tool_use 的结果，并返回仍缺结果的 id。
+// kiroValidateToolPairing 只用当前结果回答紧邻的 assistant，并返回历史中仍缺结果的 id。
 func kiroValidateToolPairing(history []kiroHistoryEntry, results []kiroToolResult) ([]kiroToolResult, map[string]struct{}) {
 	uses, answered := kiroHistoryToolIDs(history)
 	unpaired := map[string]struct{}{}
@@ -1123,8 +1146,12 @@ func kiroValidateToolPairing(history []kiroHistoryEntry, results []kiroToolResul
 			unpaired[id] = struct{}{}
 		}
 	}
+	pending := kiroPreviousToolIDs(history)
 	var filtered []kiroToolResult
 	for _, result := range results {
+		if _, ok := pending[result.ToolUseID]; !ok {
+			continue
+		}
 		if _, ok := unpaired[result.ToolUseID]; ok {
 			filtered = append(filtered, result)
 			delete(unpaired, result.ToolUseID)
