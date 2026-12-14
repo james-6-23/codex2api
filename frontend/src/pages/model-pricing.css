@@ -496,7 +496,7 @@
   border-radius: inherit;
   cursor: pointer;
 }
-.pricing-row-summary > :not(.pricing-row-summary-hit) {
+.pricing-row-summary > :not(.pricing-row-summary-hit):not(.sr-only) {
   position: relative;
   z-index: 1;
   pointer-events: none;
