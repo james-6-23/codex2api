@@ -6331,6 +6331,8 @@
       "previewLegend": "Input / cache read / output · USD / 1M tokens",
       "groupLongPriority": "Long context · Priority",
       "editModel": "Edit pricing for {{model}}",
+      "copyModelId": "Copy model ID",
+      "copyModelIdOf": "Copy model ID: {{model}}",
       "editPrices": "Edit rates",
       "closeEditor": "Close editor",
       "editHint": "Save to apply your changes, or discard this edit.",

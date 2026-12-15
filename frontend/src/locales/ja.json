@@ -6298,6 +6298,8 @@
       "previewLegend": "入力 / キャッシュ読み取り / 出力 · USD / 1M tokens",
       "groupLongPriority": "ロングコンテキスト · Priority",
       "editModel": "{{model}} の料金を編集",
+      "copyModelId": "モデル ID をコピー",
+      "copyModelIdOf": "モデル ID をコピー：{{model}}",
       "editPrices": "料金を編集",
       "closeEditor": "編集を閉じる",
       "editHint": "変更を適用するには保存をクリックするか、この編集を破棄してください。",
