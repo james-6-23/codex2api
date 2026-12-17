@@ -1,10 +1,24 @@
 # Changelog
 
-## Unreleased
+## v3.3.1 - 2026-12-18
+
+### Features
+
+- **Recover Codex WebSocket sessions after transport failures (#990, requested by @mice33).** Once WebSocket retries run out, eligible requests can switch to HTTP/SSE before any visible output. New requests in the same session retry WebSocket after a five-minute cooldown by default. A longer handshake `Retry-After` takes precedence, and a 426 response keeps the session on HTTP until it expires.
+- **Read video frames from a Responses client with Codex OAuth (#985, reported by @BenliusYang).** HTTP and WebSocket clients can answer metadata and frame requests for one local video, with up to 12 frames per read. The original file stays on the client. Native OpenAI Responses relays pass through video tools and replay items.
+- **Preview and delete filtered usage logs.** Administrators can review the number of matching requests across all pages before permanently deleting the details. A changed selection requires a fresh preview. Time-range reports reflect the remaining rows, while lifetime totals and the metering data needed for recent API key limits are preserved.
+- **Show model limits and reasoning overrides.** `/v1/models` reports conservative context and output limits when the eligible Codex accounts for the caller's API key provide them. Administrators can inspect catalog summaries and compare requested reasoning effort with the value forwarded after payload rules.
+- **Copy model IDs from the pricing page (#984, @TsinHzl).** Each row has a keyboard-accessible copy button with confirmation feedback. Copying leaves the row's expanded state unchanged.
 
 ### Fixes
 
-- **Replay Kiro tool results in the correct turn.** Ordinary generation keeps the first result for each call in the preceding assistant turn and drops duplicate or unmatched historical results. Compaction retains strict tool-sequence validation.
+- **Check the upstream WebSocket size limit before uploading (#989, requested by @mice33).** The gateway compares the final uncompressed `response.create` frame with the limit advertised on that connection. Oversized requests can use HTTP for that turn without starting a session cooldown. Missing or invalid limits retain the existing close-code 1009 handling.
+- **Keep automatic intelligence checks on schedule (#986, reported by @zouqinchuan).** Saving an unchanged switch preserves the next check. When an outdated run finishes or its lease expires, the scheduler keeps any future deadline or applies the current interval before checking again.
+- **Keep compatible compressed history during quota failover (#987, @CberYellowstone).** Responses requests with full history can retain encrypted compaction data when switching accounts within the same compatibility domain. The gateway can wait out brief throttles on the original account. If quota prevents failover, requests with full history return 429. A 409 still signals an unrecoverable `previous_response_id` in this path.
+- **Replay Kiro tool results in the correct turn (#983, @wangbingnan136).** Ordinary generation keeps the first result for each call in the preceding assistant turn and drops duplicate or unmatched results before processing images. Compaction retains strict tool-sequence validation.
+- **Sync complete Codex model IDs.** Display names such as GPT-6.3 Astra no longer create truncated entries such as `gpt-6.3`. A successful sync removes stale entries from the official documentation source and preserves manually configured models.
+- **Preserve tool references, refusals and final usage during protocol conversion.** Responses keeps matching tool IDs across HTTP and WebSocket. The Chat Completions bridge carries refusal text and trailing usage into Responses and marks content-filtered results as incomplete. Messages conversion filters unsupported hosted tools while retaining client tools with the same name.
+- **Bound idle reads and collect usage after a disconnect.** Upstream HTTP SSE reads time out after 180 seconds of inactivity by default, or 900 seconds for explicit Codex image generation. For non-streaming Responses, Chat Completions and Messages requests, the gateway waits up to 30 seconds for final usage after the client disconnects.
 
 ## v3.3.0 - 2026-12-14
 
