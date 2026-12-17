@@ -34,12 +34,16 @@ func TestOrdinaryModelListReportsReasoningForItsKey(t *testing.T) {
 		}
 		account := &auth.Account{DBID: id, CredentialGeneration: row.CredentialGeneration, AccessToken: "test-token", PlanType: "plus"}
 		store.AddAccount(account)
+		window := "200000"
+		if name == "secondary" {
+			window = "120000"
+		}
 		manifest := CodexModelsManifest{
 			capabilityAccount: account,
 			capabilitySnapshot: database.ModelCapabilitySnapshot{
 				AccountID: id, CredentialGeneration: row.CredentialGeneration, ObservedAt: time.Now().UnixNano(),
 			},
-			Body: []byte(`{"models":[{"slug":"gpt-6.2-sol","supported_reasoning_levels":` + levels + `,"default_reasoning_level":"` + defaultLevel + `"}]}`),
+			Body: []byte(`{"models":[{"slug":"gpt-6.2-sol","context_window":` + window + `,"max_context_window":300000,"max_output_tokens":4096,"supported_reasoning_levels":` + levels + `,"default_reasoning_level":"` + defaultLevel + `"}]}`),
 		}
 		if err := manifest.SaveCapabilities(ctx, db); err != nil {
 			t.Fatal(err)
@@ -48,6 +52,10 @@ func TestOrdinaryModelListReportsReasoningForItsKey(t *testing.T) {
 	}
 	primary := addAccount("primary", `["low",{"effort":"medium","description":"Balanced"},"high"]`, "medium")
 	secondary := addAccount("secondary", `["medium","high","xhigh"]`, "high")
+	observed, err := CatalogObservations(ctx, db, store.Accounts())
+	if err != nil || observed[model] == nil || observed[model].ContextWindow != 120000 || observed[model].Accounts != 2 || len(observed[model].Reasoning) != 2 {
+		t.Fatalf("admin observations=%+v, err=%v", observed[model], err)
+	}
 	secondary.SetAllowedAPIKeyIDs([]int64{2})
 	handler := NewHandler(store, db, nil, nil)
 
@@ -72,6 +80,21 @@ func TestOrdinaryModelListReportsReasoningForItsKey(t *testing.T) {
 		items := gjson.GetBytes(body, "data").Array()
 		if recorder.Code != http.StatusOK || gjson.GetBytes(body, "object").String() != "list" || len(items) != 1 || items[0].Get("id").String() != model {
 			t.Fatalf("key %d: unexpected list %s", key, body)
+		}
+		if want == nil {
+			for _, field := range []string{"context_window", "max_context_window", "max_output_tokens"} {
+				if items[0].Get(field).Exists() {
+					t.Fatalf("unknown route leaked %s", field)
+				}
+			}
+		} else {
+			expected := int64(200000)
+			if key == 2 {
+				expected = 120000
+			}
+			if items[0].Get("context_window").Int() != expected || items[0].Get("max_context_window").Int() != 300000 || items[0].Get("max_output_tokens").Int() != 4096 {
+				t.Fatal("incorrect scoped limits", items[0])
+			}
 		}
 		menu := items[0].Get("supported_reasoning_levels")
 		var efforts []string

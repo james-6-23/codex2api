@@ -16,6 +16,7 @@ type upstreamTraceContextKey struct{}
 type upstreamTraceAttempt struct {
 	codexSubscription bool
 	reasoningEffort   string
+	effortResolved    bool
 	accountID         int64
 	requestID         string
 	imagegenRequestID string
@@ -29,6 +30,7 @@ type upstreamTraceAttempt struct {
 type upstreamTraceSnapshot struct {
 	codexSubscription bool
 	reasoningEffort   string
+	effortResolved    bool
 	RequestID         string
 	accountID         int64
 	UpstreamRequestID string
@@ -56,6 +58,7 @@ func snapshotUpstreamTrace(ctx context.Context) upstreamTraceSnapshot {
 		result.UpstreamTurnState = a.current.upstreamTurnState
 		result.Phases = a.current.phases
 		result.reasoningEffort = a.current.reasoningEffort
+		result.effortResolved = a.current.effortResolved
 	}
 	return result
 }
@@ -71,7 +74,10 @@ func (s upstreamTraceSnapshot) apply(input *database.UsageLogInput) {
 		input.InjectedTurnState = s.InjectedTurnState
 		input.UpstreamTurnState = s.UpstreamTurnState
 		s.Phases.apply(input)
-		if s.reasoningEffort != "" {
+		if s.effortResolved || s.reasoningEffort != "" {
+			if input.RequestedReasoningEffort == "" {
+				input.RequestedReasoningEffort = input.ReasoningEffort
+			}
 			input.ReasoningEffort = s.reasoningEffort
 		}
 	}
@@ -140,7 +146,9 @@ func beginUpstreamTrace(ctx context.Context, account *auth.Account, proxyURL str
 	}
 	label.Name = security.MaskSensitiveData(label.Name)
 	attempt := &upstreamTraceAttempt{accountID: account.ID(), proxy: label, codexSubscription: !account.IsRelayStyle() && !account.IsCodexAgentIdentity()}
-	attempt.reasoningEffort = responsesTurnFromContext(ctx).effort
+	turn := responsesTurnFromContext(ctx)
+	attempt.reasoningEffort = turn.effort
+	attempt.effortResolved = turn.resolved
 	a.mu.Lock()
 	a.current = attempt
 	a.mu.Unlock()
@@ -190,7 +198,7 @@ func noteUpstreamTurnState(ctx context.Context, state string) {
 func doTracedUpstreamRequest(client *http.Client, req *http.Request, account *auth.Account, proxyURL string) (*http.Response, error) {
 	record := beginUpstreamTrace(req.Context(), account, proxyURL, false)
 	req = withUpstreamPhaseTrace(req)
-	resp, err := client.Do(req)
+	resp, err := doWithStreamIdleTimeout(client, req)
 	record(resp)
 	return resp, err
 }
@@ -217,7 +225,10 @@ func populateUpstreamTrace(c *gin.Context, input *database.UsageLogInput) {
 		input.UpstreamProxyName = current.proxy.Name
 		input.UpstreamTurnState = current.upstreamTurnState
 		current.phases.apply(input)
-		if current.reasoningEffort != "" {
+		if current.effortResolved || current.reasoningEffort != "" {
+			if input.RequestedReasoningEffort == "" {
+				input.RequestedReasoningEffort = input.ReasoningEffort
+			}
 			input.ReasoningEffort = current.reasoningEffort
 		}
 	}

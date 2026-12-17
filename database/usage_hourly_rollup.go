@@ -464,6 +464,9 @@ func (db *DB) startUsageHourlyMaintainer(backfill bool) {
 				return
 			case <-db.usageHourlyRepairNotify:
 				db.repairUsageHourly(ctx)
+				// A filtered cleanup invalidates old buckets atomically. Until backfill
+				// completes reads use the raw table, just as on first startup.
+				db.runUsageHourlyBackfill(ctx)
 			case <-ticker.C:
 				db.verifyRecentUsageHourly(ctx)
 			}

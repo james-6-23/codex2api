@@ -94,6 +94,12 @@ func prepareOpenAIModelControls(ctx context.Context, body []byte) (context.Conte
 		mode := ""
 		if publicPersistentResponsesRequest(body) {
 			mode = "persistent"
+		} else if upstreamTraceFromContext(ctx) != nil {
+			// Capture the serialized controls after route selection and payload rules.
+			// A literal "persistent" must never grant the long-turn timing exemption.
+			if effort := extractReasoningEffort(body); effort != "persistent" && len(effort) <= 100 {
+				mode = effort
+			}
 		}
 		return withResponsesTurnMode(ctx, mode), body, nil
 	}

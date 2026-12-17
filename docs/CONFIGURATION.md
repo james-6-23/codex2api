@@ -72,6 +72,9 @@ Codex2API 采用三层配置架构：
 
 | 变量 | 必填 | 默认值 | 说明 |
 |------|------|--------|------|
+| `SSE_IDLE_TIMEOUT_SECONDS` | 否 | `180` | 上游 HTTP SSE 单次阻塞读取的最长等待秒数。设置为 0 关闭。 |
+| `IMAGE_SSE_IDLE_TIMEOUT_SECONDS` | 否 | `900` | 明确的 Codex 生图请求使用独立的 SSE 等待时间，0 关闭。 |
+| `NON_STREAM_DISCONNECT_TIMEOUT_SECONDS` | 否 | `30` | 下游非流式请求断开后，等待当前上游请求返回用量的最长秒数。0 表示随客户端断开立即取消。 |
 | `CODEX_UPSTREAM_TRANSPORT` | 否 | `http` | Codex 上游协议：`http` / `auto` / `ws`。HTTP 入站在 `auto` 下仍走 HTTP 上游 |
 | `CODEX_PROXY_URL` | 否 | - | 全局代理 URL，适用于需要为所有 Codex 上游请求统一配置代理的场景 |
 | `USE_WEBSOCKET` | 否 | `false` | 旧版开关；未设置 `CODEX_UPSTREAM_TRANSPORT` 时，`true` 等价于 `CODEX_UPSTREAM_TRANSPORT=ws` |
@@ -96,6 +99,10 @@ Codex2API 采用三层配置架构：
 > `CODEX_UPSTREAM_TRANSPORT` 只控制 HTTP 入站请求转发到 Codex 上游时使用 `http` 还是 `ws`。客户端侧 WebSocket 入口独立可用：使用 `GET ws://<host>/v1/responses` 建连，首帧发送 `response.create` JSON，服务端会通过 Codex 上游 WS 返回 Responses 事件帧。
 >
 > WS 传输下，服务端会消费上游每轮下发的 `codex.rate_limits` 帧，以及响应终态后 1–2 秒补发的连接级用量帧，实时更新账号的 5h/7d 用量快照；自动暂停阈值不再需要等待 WHAM 探针周期即可生效。这些帧随对话本身下发，不产生额外上游请求。
+
+这三项超时在进程启动时读取，有效范围为 0–3600 秒。SSE 超时从阻塞读取响应体开始计时，不计入处理数据或写入下游的时间。上游仍发送心跳字节时会重新计时。长推理沿用 Persistent 静默豁免设置。首字超时及请求总期限仍然有效。
+
+Responses、Chat Completions 和 Messages 非流式请求在补读期间继续占用当前账号并发槽位，拿到终态后按实际用量结算。流式请求仍使用 5 秒补读窗口。请求期限到达或会话被抢占时停止等待。若上游在窗口内未返回用量，网关无法保证取得完整计费数据。
 
 ### Antigravity 调度开关
 

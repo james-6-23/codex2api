@@ -638,12 +638,17 @@ curl 'https://your-host/v1/images/jobs/42/result' \
 
 **端点:** `GET /v1/models`
 
-**说明:** 获取当前 API Key 可见的模型。第三方客户端可读取每个 `data[]` 条目上的两个可选字段来生成推理强度菜单，无需额外参数。
+**说明:** 获取当前 API Key 可见的模型。第三方客户端可读取每个 `data[]` 条目上的可选字段，生成推理强度菜单并显示上下文限制，无需额外参数。
 
 | 字段 | 含义 |
 | --- | --- |
+| `context_window` | 默认上下文窗口，单位为 Token。 |
+| `max_context_window` | 可配置的最大上下文窗口。 |
+| `max_output_tokens` | 单次最大输出 Token 数。 |
 | `supported_reasoning_levels` | 可选档位，例如 `[{"effort":"low","description":"Low reasoning"},{"effort":"high","description":"High reasoning"}]`。客户端将选中的 `effort` 用于 Chat Completions 的 `reasoning_effort` 或 Responses 的 `reasoning.effort`。 |
 | `default_reasoning_level` | 已公布档位中的默认项。字段缺失时，客户端可保留“上游默认”，并在调用时省略 Effort。 |
+
+Codex 上述三个数值分别取当前 API Key 对应的候选账号已声明值的最小值。候选账号缺少有效记录、凭据版本已变化或混合路由无法确认能力时，省略对应字段。管理员可以在模型列表中查看账号清单的汇总信息（`GET /api/admin/models/observations`）。后台只统计有记录的 Codex 账号，统计范围与单个 API Key 的可用范围可能不同。
 
 对 Codex 和 Grok，同一模型能路由到多个账号时，只公布各账号共同声明、且网关可按所选值转发的档位。默认值也须一致。若有可路由账号缺少档位记录、凭据已更换或没有共同档位，条目仍然可见，两个字段省略。省略表示网关无法为这个 Key 给出可选菜单。`none` 只有被明确列出时才是可选档位。
 
@@ -2176,9 +2181,17 @@ HTTP `/v1/*` 响应的 `X-Codex2API-Request-ID` 对应下方可检索的 `reques
 }
 ```
 
+当网关能够确认最终推理强度时，日志的 `reasoning_effort` 记录实际转发值。请求明确指定强度时，`requested_reasoning_effort` 可用来对照规则改写前的值。旧记录缺失该字段。
+
+#### 按筛选条件清理请求记录
+
+1. 调用 `GET /api/admin/usage/logs/cleanup-preview`，传入 RFC3339 格式的 `start`、`end` 和请求日志筛选项。支持账号、API Key、模型、渠道、端点、状态、请求类型、重试、传输及搜索等条件。范围与列表查询一致，覆盖所有匹配页，不接受分页参数。
+2. 核对返回的 `count`。确认后向 `POST /api/admin/usage/logs/cleanup` 发送相同的查询参数和 JSON 请求体 `{"fingerprint":"<预览返回的指纹>"}`。成功返回 `deleted` 条数。范围或记录变化时返回 409，需要重新预览。
+3. 匹配明细永久删除，区间统计按剩余记录重算。保留全局累计以及最近 30 天内限额计算所需的最少计量数据，过期计量记录在后续清理时回收。
+
 #### DELETE /api/admin/usage/logs
 
-清空使用日志。
+清空所有使用日志，不接受筛选参数。该兼容接口同时清理窗口用量数据，保留全局累计。请勿用于按条件清理。
 
 **响应:**
 

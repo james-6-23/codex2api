@@ -2157,6 +2157,25 @@ function ModelChipPreview({ labels }: { labels: string[] }) {
   )
 }
 
+function ModelObservation({ info }: { info?: Awaited<ReturnType<typeof api.getModelObservations>>[string] }) {
+  const { t } = useTranslation()
+  if (!info) return null
+  const details = [
+    info.context_window && t('settings.modelContext', { value: info.context_window.toLocaleString() }),
+    info.max_context_window && t('settings.modelMaxContext', { value: info.max_context_window.toLocaleString() }),
+    info.max_output_tokens && t('settings.modelOutput', { value: info.max_output_tokens.toLocaleString() }),
+    info.image_input && t('settings.modelImageInput'),
+    info.supported_reasoning_levels?.map(({ effort }) => effort).join(' / '),
+  ].filter(Boolean)
+  if (!details.length) return null
+  return (
+    <div className="mt-1 break-words text-[11px] leading-relaxed text-muted-foreground">
+      {details.join(' · ')}
+      <div>{t('settings.modelObserved', { count: info.accounts })} · {formatBeijingTime(info.observed_at)}</div>
+    </div>
+  )
+}
+
 function ModelRegistryPanel({
   items,
   lastSyncedLabel,
@@ -2171,6 +2190,16 @@ function ModelRegistryPanel({
   const { t } = useTranslation()
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState<'all' | 'text' | 'image'>('all')
+  const [observations, setObservations] = useState<Awaited<ReturnType<typeof api.getModelObservations>>>({})
+  useEffect(() => {
+    let active = true
+    if (!syncing) {
+      api.getModelObservations()
+        .then((data) => { if (active) setObservations(data) })
+        .catch(() => { if (active) setObservations({}) })
+    }
+    return () => { active = false }
+  }, [syncing])
   const imageCount = items.filter((model) => model.category === 'image').length
   const needle = query.trim().toLowerCase()
   const filtered = items.filter((model) => {
@@ -2224,9 +2253,11 @@ function ModelRegistryPanel({
                 !model.enabled && 'opacity-60',
               )}
             >
-              <span className="min-w-0 truncate font-mono text-xs font-semibold text-foreground" title={model.id}>
-                {model.id}
-              </span>
+              <div className="min-w-0">
+                <div className="truncate font-mono text-xs font-semibold text-foreground" title={model.id}>{model.id}</div>
+                <ModelObservation info={observations[model.id.toLowerCase()]} />
+                {model.last_seen_at && <div className="mt-1 text-[11px] text-muted-foreground">{t('settings.modelsLastSynced')} {formatBeijingTime(model.last_seen_at)}</div>}
+              </div>
               <div className="flex shrink-0 items-center gap-1">
                 {!model.enabled ? <Badge variant="outline" className="text-[10px]">{t('settings.modelDisabled')}</Badge> : null}
                 {model.pro_only ? <Badge variant="outline" className="text-[10px]">{t('settings.modelProOnly')}</Badge> : null}

@@ -50,6 +50,7 @@ func isPersistentResponsesRequest(body []byte) bool {
 type responsesTurnModeKey struct{}
 
 type responsesTurnMode struct {
+	resolved      bool
 	effort        string
 	headerWait    time.Duration
 	silenceExempt bool
@@ -67,7 +68,7 @@ func withResponsesTurnMode(ctx context.Context, mode string) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	turn := responsesTurnMode{}
+	turn := responsesTurnMode{resolved: true}
 	if mode == "persistent" {
 		settings := CurrentRuntimeSettings()
 		guard, _ := ctx.Value(firstTokenGuardKey{}).(*firstTokenTimeoutGuard)
@@ -75,7 +76,7 @@ func withResponsesTurnMode(ctx context.Context, mode string) context.Context {
 		guard.extendTo(wait)
 		turn.headerWait = max(wait, guard.duration())
 		turn.silenceExempt = settings.PersistentSilenceExempt
-	} else if ctx.Value(responsesTurnModeKey{}) == nil && (mode == "" || upstreamTraceFromContext(ctx) == nil) {
+	} else if ctx.Value(responsesTurnModeKey{}) == nil && upstreamTraceFromContext(ctx) == nil {
 		return ctx
 	}
 	// Mode can alias a large request buffer. Store only the short value on

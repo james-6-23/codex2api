@@ -4788,7 +4788,7 @@ func (h *Handler) Responses(c *gin.Context) {
 			if lastUpstreamCancel != nil {
 				lastUpstreamCancel()
 			}
-			upstreamCtx, upstreamCancel := newDrainableUpstreamContext(c.Request.Context(), upstreamDrainTimeout)
+			upstreamCtx, upstreamCancel := requestUpstreamContext(c.Request.Context(), isStream)
 			readCtx := upstreamResponseReadContext(c.Request.Context(), upstreamCtx, continuousRetryPolicy)
 			lastUpstreamCancel = upstreamCancel
 			ttftGuard := (*firstTokenTimeoutGuard)(nil)
@@ -5723,7 +5723,7 @@ func (h *Handler) Responses(c *gin.Context) {
 		if lastUpstreamCancel != nil {
 			lastUpstreamCancel()
 		}
-		upstreamCtx, upstreamCancel := newDrainableUpstreamContext(c.Request.Context(), upstreamDrainTimeout)
+		upstreamCtx, upstreamCancel := requestUpstreamContext(c.Request.Context(), isStream)
 		readCtx := upstreamResponseReadContext(c.Request.Context(), upstreamCtx, continuousRetryPolicy)
 		upstreamCtx = context.WithValue(upstreamCtx, encryptedContentSessionKey{}, sessionIdentity.affinityID)
 		// 身份按 attempt 附加实际选中账号维度：account_* 门随重试换号重新匹配（issue #410）。
@@ -7968,7 +7968,7 @@ func (h *Handler) ChatCompletions(c *gin.Context) {
 		if lastUpstreamCancel != nil {
 			lastUpstreamCancel()
 		}
-		upstreamCtx, upstreamCancel := newDrainableUpstreamContext(c.Request.Context(), upstreamDrainTimeout)
+		upstreamCtx, upstreamCancel := requestUpstreamContext(c.Request.Context(), isStream)
 		readCtx := upstreamResponseReadContext(c.Request.Context(), upstreamCtx, continuousRetryPolicy)
 		upstreamCtx = context.WithValue(upstreamCtx, encryptedContentSessionKey{}, sessionIdentity.affinityID)
 		upstreamCtx = WithPayloadRuleIdentity(upstreamCtx, attemptIdentity)

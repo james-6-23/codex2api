@@ -132,12 +132,13 @@ func (h *Handler) scopedModelChoices(c *gin.Context, ctx context.Context, row *d
 			}
 			choice := accountModelReasoning(account, effective, target, routes.snapshots)
 			choices = append(choices, choice)
-			if len(choice.levels) == 0 {
+			if len(choice.levels) == 0 && choice.limits == (api.ModelTokenLimits{}) {
 				// Every candidate must declare the ladder. Looking at additional
 				// accounts cannot restore one once a route is unknown.
 				break
 			}
 		}
+		model.ModelTokenLimits = commonTokenLimits(choices)
 		model.SupportedReasoningLevels, model.DefaultReasoningLevel = commonModelReasoning(choices)
 	}
 	return collapseScopedAntigravityModelChoices(models, records)

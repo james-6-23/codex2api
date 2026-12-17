@@ -160,7 +160,7 @@ func TestUsageLogInsertColumnCountIncludesCompactionHistory(t *testing.T) {
 	// + 3 image model roles and the nested ImageGen request ID.
 	// + 4 upstream HTTP phase timings (issue #969).
 	// + 1 Codex subscription marker for long-context billing.
-	const want = 81
+	const want = 82
 	if usageLogInsertColumnCount != want {
 		t.Fatalf("usageLogInsertColumnCount = %d, want %d", usageLogInsertColumnCount, want)
 	}

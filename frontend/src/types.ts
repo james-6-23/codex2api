@@ -3870,6 +3870,7 @@ export interface UsageLog {
   upstream_sent_ms?: number
   upstream_header_ms?: number
   upstream_first_token_ms?: number
+  requested_reasoning_effort?: string
   reasoning_effort: string
   inbound_endpoint: string
   upstream_endpoint: string

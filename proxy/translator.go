@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/codex2api/proxy/internal/jsonbody"
+	"github.com/google/uuid"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
@@ -1327,6 +1328,48 @@ func isResponsesMessageInputItem(item map[string]any) bool {
 	}
 }
 
+// Tool declarations and references can span turns. Preserve only Codex's
+// typed tool IDs until the actual upstream transport is selected.
+func codexAdditionalToolsID(kind, id string) bool {
+	if (kind != "additional_tools" && kind != "item_reference") || !strings.HasPrefix(id, "at_") || (len(id) != 39 && len(id) != 35) {
+		return false
+	}
+	return uuid.Validate(id[3:]) == nil
+}
+
+func compactHTTPToolIDs(body []byte) []byte {
+	if !bytes.Contains(body, []byte("at_")) || PreserveCodexOfficialRequestFields(body) {
+		return body
+	}
+	input := gjson.GetBytes(body, "input")
+	if !input.IsArray() {
+		return body
+	}
+	var items []json.RawMessage
+	for i, item := range input.Array() {
+		id := item.Get("id").String()
+		if len(id) != 39 || !codexAdditionalToolsID(item.Get("type").String(), id) {
+			continue
+		}
+		if items == nil {
+			if err := json.Unmarshal([]byte(input.Raw), &items); err != nil {
+				return body
+			}
+		}
+		updated, err := sjson.SetBytes(items[i], "id", strings.ReplaceAll(id, "-", ""))
+		if err != nil {
+			return body
+		}
+		items[i] = updated
+	}
+	if items != nil {
+		if out, err := sjson.SetBytes(body, "input", items); err == nil {
+			return out
+		}
+	}
+	return body
+}
+
 func normalizeResponsesInputItemIDs(body map[string]any) bool {
 	if preserveCodexOfficialInputFields(body) {
 		return false
@@ -1342,7 +1385,12 @@ func normalizeResponsesInputItemIDs(body map[string]any) bool {
 		if !ok {
 			continue
 		}
-		if _, exists := itemMap["id"]; exists {
+		if id, exists := itemMap["id"]; exists {
+			kind, _ := itemMap["type"].(string)
+			value, _ := id.(string)
+			if codexAdditionalToolsID(kind, value) {
+				continue
+			}
 			delete(itemMap, "id")
 			modified = true
 		}

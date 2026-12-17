@@ -31,6 +31,11 @@ func (db *DB) ensureAPIKeyWeeklyResetSchema(ctx context.Context) error {
 		timestampType = "TIMESTAMP"
 	}
 	statements := []string{
+		`CREATE TABLE IF NOT EXISTS usage_cleanup_quota (
+   id BIGINT PRIMARY KEY, api_key_id BIGINT NOT NULL, account_id BIGINT,
+   created_at ` + timestampType + ` NOT NULL, total_tokens BIGINT, user_billed DOUBLE PRECISION, status_code INTEGER
+  )`,
+		`CREATE INDEX IF NOT EXISTS idx_cleanup_quota_time ON usage_cleanup_quota(api_key_id,created_at)`,
 		`CREATE TABLE IF NOT EXISTS api_key_weekly_resets (
 			api_key_id BIGINT NOT NULL,
 			request_id TEXT NOT NULL,
@@ -147,7 +152,7 @@ func (db *DB) ResetAPIKeyWeeklyQuota(ctx context.Context, id int64, requestID st
 					CASE WHEN u.user_billed > 0 THEN u.user_billed ELSE 0 END AS positive_cost,
 					SUM(CASE WHEN u.user_billed > 0 THEN u.user_billed ELSE 0 END)
 						OVER (ORDER BY u.created_at, u.id ROWS UNBOUNDED PRECEDING) AS running_cost
-				FROM usage_logs u JOIN api_keys k ON k.id = u.api_key_id
+				FROM `+quotaUsageRows+` u JOIN api_keys k ON k.id = u.api_key_id
 				WHERE u.api_key_id = $1 AND u.created_at >= $4 AND u.created_at <= $5
 					AND u.status_code <> 499
 					AND (k.last_reset_at IS NULL OR u.created_at >= k.last_reset_at)
@@ -212,7 +217,7 @@ func (db *DB) applyAPIKeyWeeklyResetToReport(ctx context.Context, report *APIKey
 	report.Windows.Last7d.DecayAt = nil
 	var credit float64
 	err = db.conn.QueryRowContext(ctx, `SELECT COALESCE(SUM(`+apiKeyCostExemptionExpr+`), 0)
-		FROM api_key_weekly_reset_usage e JOIN usage_logs u
+		FROM api_key_weekly_reset_usage e JOIN `+quotaUsageRows+` u
 			ON u.api_key_id = e.api_key_id AND u.id = e.usage_log_id
 		WHERE e.api_key_id = $1 AND u.created_at >= $2 AND u.status_code <> 499`,
 		apiKeyID, db.timeArg(now.Add(-30*24*time.Hour))).Scan(&credit)

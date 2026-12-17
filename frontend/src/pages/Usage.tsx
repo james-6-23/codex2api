@@ -4,7 +4,7 @@ import { mediaBillingUnit, type MediaBillingUnit } from '../lib/imageBilling'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip as RechartsTooltip } from 'recharts'
-import { api } from '../api'
+import { api, buildUsageLogSearchParams } from '../api'
 import { getTimeRangeISO, getBucketConfig, type TimeRangeKey } from '../lib/timeRange'
 import UsageInsightsDeck from '../components/usage/UsageInsightsDeck'
 import UsageDateRangePopover, { formatCustomRangeChipLabel } from '../components/usage/UsageDateRangePopover'
@@ -206,6 +206,20 @@ function getTodayRangeISO(): { start: string; end: string } {
   const start = new Date(now)
   start.setHours(0, 0, 0, 0)
   return { start: dateToLocalRFC3339(start), end: dateToLocalRFC3339(now) }
+}
+
+function UsageEffort({ log }: { log: UsageLog }) {
+  const requested = log.requested_reasoning_effort
+  if (!requested || requested === log.reasoning_effort) {
+    return log.reasoning_effort ? <ReasoningEffortBadge effort={log.reasoning_effort} /> : null
+  }
+  return (
+    <span className="inline-flex items-center gap-1 whitespace-nowrap">
+      <ReasoningEffortBadge effort={requested} />
+      <span aria-hidden="true">→</span>
+      {log.reasoning_effort ? <ReasoningEffortBadge effort={log.reasoning_effort} /> : '—'}
+    </span>
+  )
 }
 
 function resolveRangeISO(
@@ -2105,7 +2119,7 @@ export default function Usage() {
                   />
                 )}
               </div>
-              <div className="flex shrink-0 items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <Button
                   variant="outline"
                   size="sm"
@@ -2120,6 +2134,55 @@ export default function Usage() {
                 >
                   <RefreshCw className={cn('size-3.5', logsLoading && 'animate-spin')} />
                   {t('common.refresh')}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={clearing || logsLoading || logsTotal === 0}
+                  onClick={async () => {
+                    const scope = buildLogFilterParams()
+                    setClearing(true)
+                    try {
+                      const preview = await api.previewUsageCleanup(scope)
+                      if (!preview.count) {
+                        showToast(t('usage.emptyCleanup'))
+                        return
+                      }
+                      const filters = Array.from(buildUsageLogSearchParams(scope))
+                        .filter(([key]) => key !== 'start' && key !== 'end')
+                      const confirmed = await confirm({
+                        title: t('usage.cleanupCount', { count: preview.count }),
+                        description: (
+                          <span className="grid gap-2 text-left">
+                            <span>{formatBeijingTime(scope.start)} – {formatBeijingTime(scope.end)}</span>
+                            {filters.length > 0 && (
+                              <span className="flex max-h-40 flex-wrap gap-1 overflow-auto">
+                                {filters.map(([key, value]) => (
+                                  <span key={key} className="break-all rounded bg-muted px-1.5 py-1 font-mono text-xs">{key} = {value}</span>
+                                ))}
+                              </span>
+                            )}
+                            <span>{t('usage.cleanupImpact')}</span>
+                          </span>
+                        ),
+                        confirmText: t('usage.cleanupSelected'),
+                        tone: 'destructive',
+                        confirmVariant: 'destructive',
+                      })
+                      if (!confirmed) return
+                      const result = await api.cleanupUsageLogs(scope, preview.fingerprint)
+                      showToast(t('usage.cleanupDone', { count: result.deleted }))
+                      setPage(1)
+                      void reload()
+                      void loadLogs()
+                    } catch {
+                      showToast(t('usage.cleanupFailed'), 'error')
+                    } finally {
+                      setClearing(false)
+                    }
+                  }}
+                >
+                  {t('usage.cleanupSelected')}
                 </Button>
                 <Button
                   variant="outline"
@@ -2149,7 +2212,7 @@ export default function Usage() {
                     }
                   }}
                 >
-                  {clearing ? t('usage.clearingLogs') : t('usage.clearLogs')}
+                  {clearing ? t('usage.clearingLogs') : t('usage.clearAllLogs')}
                 </Button>
               </div>
             </div>
@@ -2510,9 +2573,7 @@ export default function Usage() {
                               <span className="min-w-0 truncate">{log.model || '-'}</span>
                             </button>
                           )}
-                          {log.reasoning_effort ? (
-                            <ReasoningEffortBadge effort={log.reasoning_effort} />
-                          ) : null}
+                          <UsageEffort log={log} />
                           {visibleColumns.type && isFastTier(log.billing_service_tier || log.service_tier) ? (
                             <Badge
                               variant="outline"
@@ -2760,9 +2821,7 @@ export default function Usage() {
                                 )}
                                 <span className="max-w-[220px] truncate">{log.model || '-'}</span>
                               </button>
-                              {log.reasoning_effort ? (
-                                <ReasoningEffortBadge effort={log.reasoning_effort} />
-                              ) : null}
+                              <UsageEffort log={log} />
                               {isImageUsageLog(log) && (
                                 <ImageUsageBadge log={log} />
                               )}

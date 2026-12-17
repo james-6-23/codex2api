@@ -803,11 +803,16 @@ type chatToResponsesReader struct {
 	toolBatch    []*chatResponseTool
 	toolNames    []string
 	// Messages clients can consume only one open Anthropic tool_use block.
-	serializeTools bool
-	reasoningID    string
-	messageID      string
-	text           strings.Builder
-	reasoning      strings.Builder
+	serializeTools   bool
+	reasoningID      string
+	messageID        string
+	jsonResponse     bool
+	refusalID        string
+	refusalIndex     int
+	refusal          strings.Builder
+	incompleteReason string
+	text             strings.Builder
+	reasoning        strings.Builder
 	// pendingStatus 记录已收到 finish_reason 但尚未发出的终态:include_usage 流
 	// 会在 finish chunk 之后、[DONE] 之前追加一个 choices 为空的 usage-only chunk,
 	// 终态必须等到拿到 usage(或流结束)再发,否则用量统计恒为 0。
@@ -820,6 +825,7 @@ type chatResponseOutputKind uint8
 const (
 	chatResponseOutputReasoning chatResponseOutputKind = iota + 1
 	chatResponseOutputMessage
+	chatResponseOutputRefusal
 	chatResponseOutputTool
 )
 
@@ -977,10 +983,8 @@ func (r *chatToResponsesReader) enqueueCreated() {
 
 func chatFinishReasonStatus(reason string) string {
 	switch strings.ToLower(reason) {
-	case "length":
+	case "length", "content_filter":
 		return "incomplete"
-	case "content_filter":
-		return "failed"
 	default:
 		return "completed"
 	}
@@ -1024,17 +1028,24 @@ func (r *chatToResponsesReader) translate(data []byte) {
 		return
 	}
 	choice := choices.Get("0")
-	if reasoning := choice.Get("delta.reasoning_content").String(); reasoning != "" {
+	delta := choice.Get("delta")
+	if !delta.IsObject() {
+		delta = choice.Get("message")
+	}
+	if refusal := delta.Get("refusal").String(); refusal != "" {
+		r.enqueueRefusal(refusal)
+	}
+	if reasoning := delta.Get("reasoning_content").String(); reasoning != "" {
 		r.ensureReasoningOutput()
 		r.reasoning.WriteString(reasoning)
 		r.queue.Write(responseEvent("response.reasoning_summary_text.delta", map[string]any{"delta": reasoning, "response_id": r.responseID}))
 	}
-	if text := choice.Get("delta.content").String(); text != "" {
+	if text := delta.Get("content").String(); text != "" {
 		r.ensureMessageOutput()
 		r.text.WriteString(text)
 		r.queue.Write(responseEvent("response.output_text.delta", map[string]any{"delta": text, "response_id": r.responseID}))
 	}
-	calls := choice.Get("delta.tool_calls").Array()
+	calls := delta.Get("tool_calls").Array()
 	if len(calls) > 1 && len(r.toolBatch) == 0 {
 		// The upstream may announce each call separately and send its first
 		// parallel batch later, with only positional argument fragments.
@@ -1087,9 +1098,12 @@ func (r *chatToResponsesReader) translate(data []byte) {
 		return
 	}
 	status := chatFinishReasonStatus(finish)
-	// finish chunk 自带 usage(或属失败终态)时立即发出;否则挂起,等 usage-only
+	if strings.EqualFold(finish, "content_filter") {
+		r.incompleteReason = "content_filter"
+	}
+	// finish chunk 自带 usage 时立即发出；否则挂起，等 usage-only
 	// chunk([DONE]/EOF 时兜底)再发,避免把 include_usage 的用量丢成 0。
-	if status == "failed" || chunkUsage != nil {
+	if chunkUsage != nil {
 		r.emitChatTerminal(status)
 		return
 	}
@@ -1117,6 +1131,37 @@ func chatUsagePayload(chunk gjson.Result) map[string]any {
 	return payload
 }
 
+func (r *chatToResponsesReader) refusalEvent(kind string, fields map[string]any) {
+	fields["response_id"] = r.responseID
+	fields["output_index"] = r.refusalIndex
+	if kind != "output_item.added" && kind != "output_item.done" {
+		fields["item_id"] = r.refusalID
+		fields["content_index"] = 0
+	}
+	r.queue.Write(responseEvent("response."+kind, fields))
+}
+
+func (r *chatToResponsesReader) enqueueRefusal(delta string) {
+	if r.refusalID == "" {
+		r.refusalID = "msg_" + uuid.NewString()
+		r.refusalIndex = len(r.output)
+		r.output = append(r.output, chatResponseOutputRef{kind: chatResponseOutputRefusal})
+		r.refusalEvent("output_item.added", map[string]any{"item": map[string]any{"id": r.refusalID, "type": "message", "role": "assistant", "status": "in_progress", "content": []any{}}})
+		r.refusalEvent("content_part.added", map[string]any{"part": map[string]any{"type": "refusal", "refusal": ""}})
+	}
+	r.refusal.WriteString(delta)
+	r.refusalEvent("refusal.delta", map[string]any{"delta": delta})
+}
+
+func (r *chatToResponsesReader) finishRefusal() map[string]any {
+	part := map[string]any{"type": "refusal", "refusal": r.refusal.String()}
+	item := map[string]any{"id": r.refusalID, "type": "message", "role": "assistant", "status": "completed", "content": []any{part}}
+	r.refusalEvent("refusal.done", map[string]any{"refusal": r.refusal.String()})
+	r.refusalEvent("content_part.done", map[string]any{"part": part})
+	r.refusalEvent("output_item.done", map[string]any{"item": item})
+	return item
+}
+
 func (r *chatToResponsesReader) emitChatTerminal(status string) {
 	usage := r.usage
 	if usage == nil {
@@ -1133,6 +1178,8 @@ func (r *chatToResponsesReader) emitChatTerminal(status string) {
 			if r.text.Len() > 0 {
 				output = append(output, map[string]any{"id": r.messageID, "type": "message", "role": "assistant", "status": "completed", "content": []any{map[string]any{"type": "output_text", "text": r.text.String(), "annotations": []any{}}}})
 			}
+		case chatResponseOutputRefusal:
+			output = append(output, r.finishRefusal())
 		case chatResponseOutputTool:
 			tool := item.tool
 			if status == "completed" {
@@ -1151,11 +1198,12 @@ func (r *chatToResponsesReader) emitChatTerminal(status string) {
 	response := r.response(status)
 	response["output"] = output
 	response["usage"] = usage
-	switch status {
-	case "incomplete":
-		response["incomplete_details"] = map[string]any{"reason": "max_output_tokens"}
-	case "failed":
-		response["error"] = map[string]any{"code": "content_filter", "message": "upstream content filter stopped the response"}
+	if status == "incomplete" {
+		reason := r.incompleteReason
+		if reason == "" {
+			reason = "max_output_tokens"
+		}
+		response["incomplete_details"] = map[string]any{"reason": reason}
 	}
 	r.queue.Write(responseEvent("response."+status, map[string]any{"response": response}))
 	r.terminal = true
@@ -1202,6 +1250,23 @@ func (r *chatToResponsesReader) Read(p []byte) (int, error) {
 	for r.queue.Len() == 0 {
 		if r.terminal {
 			return 0, io.EOF
+		}
+		if r.jsonResponse {
+			// Some Chat providers return one JSON object even when the bridge
+			// requests a stream. Use the same item ordering and terminal handling.
+			r.jsonResponse = false
+			data, err := io.ReadAll(io.LimitReader(r.reader, maxUpstreamResponseBodyBytes+1))
+			if err != nil {
+				return 0, err
+			}
+			if len(data) > maxUpstreamResponseBodyBytes || !gjson.ValidBytes(data) {
+				return 0, fmt.Errorf("invalid or oversized upstream Chat response")
+			}
+			r.translate(data)
+			if !r.terminal && r.pendingStatus != "" {
+				r.emitChatTerminal(r.pendingStatus)
+			}
+			continue
 		}
 		data, err := readSSEDataLine(r.reader)
 		if err != nil {
@@ -1843,6 +1908,7 @@ func adaptGrokProtocolResponse(resp *http.Response, inbound, protocol GrokProtoc
 	switch protocol {
 	case GrokProtocolChatCompletions:
 		reader := newChatToResponsesReader(resp.Body, model)
+		reader.jsonResponse = strings.EqualFold(strings.TrimSpace(strings.SplitN(resp.Header.Get("Content-Type"), ";", 2)[0]), "application/json")
 		reader.toolNames = chatBridgeToolNames(upstreamBody)
 		reader.serializeTools = auth.NormalizeGrokProtocol(string(inbound)) == GrokProtocolMessages
 		resp.Body = reader

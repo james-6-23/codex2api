@@ -1339,6 +1339,8 @@ func (h *Handler) RegisterRoutes(r *gin.Engine) {
 	api.GET("/usage/logs", h.GetUsageLogs)
 	api.GET("/usage/logs/error-summary", h.GetUsageLogsErrorSummary)
 	api.GET("/usage/chart-data", h.GetChartData)
+	api.GET("/usage/logs/cleanup-preview", h.PreviewUsageCleanup)
+	api.POST("/usage/logs/cleanup", h.CleanupUsageLogs)
 	api.DELETE("/usage/logs", h.ClearUsageLogs)
 	api.GET("/setup-hints", h.GetSetupHints)
 	api.GET("/keys", h.ListAPIKeys)
@@ -1443,6 +1445,7 @@ func (h *Handler) RegisterRoutes(r *gin.Engine) {
 	api.POST("/prompt-filter/intelligence/candidates/:id/publish", h.PublishPromptIntelligenceCandidate)
 	api.POST("/prompt-filter/intelligence/candidates/:id/dismiss", h.DismissPromptIntelligenceCandidate)
 	api.GET("/models", h.ListModels)
+	api.GET("/models/observations", h.ModelCatalogObservations)
 	api.POST("/models/sync", h.SyncModels)
 	api.POST("/models/refresh-all", h.RefreshAllModels)
 	api.POST("/codex-cli-version/sync", h.SyncCodexCLIVersion)
@@ -8763,6 +8766,10 @@ func (h *Handler) GetUsageLogs(c *gin.Context) {
 
 // ClearUsageLogs 清空所有使用日志
 func (h *Handler) ClearUsageLogs(c *gin.Context) {
+	if c.Request.URL.RawQuery != "" {
+		writeError(c, 400, "按条件清理请使用 /usage/logs/cleanup")
+		return
+	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
 	defer cancel()
 
@@ -8770,11 +8777,15 @@ func (h *Handler) ClearUsageLogs(c *gin.Context) {
 		writeInternalError(c, err)
 		return
 	}
+	h.invalidateClearedUsage(ctx)
+	writeMessage(c, http.StatusOK, "日志已清空")
+}
+
+func (h *Handler) invalidateClearedUsage(ctx context.Context) {
 	h.deleteRuntimeCache(ctx, adminUsageStatsCacheNamespace, "global")
 	h.chartCacheMu.Lock()
 	h.chartCacheData = make(map[string]*chartCacheEntry)
 	h.chartCacheMu.Unlock()
-	writeMessage(c, http.StatusOK, "日志已清空")
 }
 
 // ==================== API Keys ====================

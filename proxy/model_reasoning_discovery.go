@@ -14,6 +14,7 @@ import (
 // An empty choice supplies no selectable level. It must still participate in
 // the intersection if the key can route this model to that account.
 type modelReasoningChoice struct {
+	limits       api.ModelTokenLimits
 	levels       []api.ModelReasoningLevel
 	defaultLevel string
 }
@@ -52,7 +53,40 @@ func accountModelReasoning(account *auth.Account, effectiveModel, target string,
 		return modelReasoningChoice{}
 	}
 	levels, defaultLevel := snapshot.ReasoningDeclaration(target)
-	return codexModelReasoning(effectiveModel, levels, defaultLevel)
+	choice := codexModelReasoning(effectiveModel, levels, defaultLevel)
+	choice.limits = codexTokenLimits(snapshot.Models[strings.ToLower(strings.TrimSpace(target))])
+	return choice
+}
+
+func codexTokenLimits(fields map[string]json.RawMessage) api.ModelTokenLimits {
+	number := func(key string) int64 {
+		var n int64
+		if json.Unmarshal(fields[key], &n) != nil || n <= 0 || n > 100_000_000 {
+			return 0
+		}
+		return n
+	}
+	limits := api.ModelTokenLimits{ContextWindow: number("context_window"), MaxContextWindow: number("max_context_window"), MaxOutputTokens: number("max_output_tokens")}
+	if limits.MaxContextWindow > 0 && limits.ContextWindow > limits.MaxContextWindow {
+		limits.ContextWindow = 0
+		limits.MaxContextWindow = 0
+	}
+	return limits
+}
+
+// Unknown limits are zero. Taking the minimum suppresses a field unless
+// every eligible route has a validated value for it.
+func commonTokenLimits(choices []modelReasoningChoice) api.ModelTokenLimits {
+	if len(choices) == 0 {
+		return api.ModelTokenLimits{}
+	}
+	out := choices[0].limits
+	for _, c := range choices[1:] {
+		out.ContextWindow = min(out.ContextWindow, c.limits.ContextWindow)
+		out.MaxContextWindow = min(out.MaxContextWindow, c.limits.MaxContextWindow)
+		out.MaxOutputTokens = min(out.MaxOutputTokens, c.limits.MaxOutputTokens)
+	}
+	return out
 }
 
 func codexModelReasoning(model string, levels, defaultLevel json.RawMessage) modelReasoningChoice {

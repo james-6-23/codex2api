@@ -593,6 +593,7 @@ func (db *DB) migrateSQLite(ctx context.Context) error {
 		{"usage_logs", "upstream_sent_ms", "INTEGER DEFAULT 0"},
 		{"usage_logs", "upstream_header_ms", "INTEGER DEFAULT 0"},
 		{"usage_logs", "upstream_first_token_ms", "INTEGER DEFAULT 0"},
+		{"usage_logs", "requested_reasoning_effort", "TEXT DEFAULT ''"},
 		{"usage_logs", "reasoning_effort", "TEXT DEFAULT ''"},
 		{"usage_logs", "effective_model", "TEXT DEFAULT ''"},
 		{"usage_logs", "daybreak_program", "TEXT NOT NULL DEFAULT ''"},

@@ -91,8 +91,15 @@ func SendAccepted(c *gin.Context, data interface{}) {
 	c.JSON(http.StatusAccepted, data)
 }
 
+type ModelTokenLimits struct {
+	ContextWindow    int64 `json:"context_window,omitempty"`
+	MaxContextWindow int64 `json:"max_context_window,omitempty"`
+	MaxOutputTokens  int64 `json:"max_output_tokens,omitempty"`
+}
+
 // Model represents an OpenAI-style model object
 type Model struct {
+	ModelTokenLimits
 	ID                       string                `json:"id"`
 	Object                   string                `json:"object"`
 	Created                  int64                 `json:"created"`

@@ -613,7 +613,9 @@ func ExecuteRequest(ctx context.Context, account *auth.Account, requestBody []by
 	// Payload 规则改写：在 WS/HTTP 分叉前统一应用，两条上游路径共享改写结果。
 	// 生图请求跳过——其 instructions/工具由网关自行构造，改写会破坏桥接协议。
 	detectorProbe := isCodexDetectorRequest(ctx)
-	if !responsesBodyRequestsImageGeneration(requestBody) && !detectorProbe {
+	if responsesBodyRequestsImageGeneration(requestBody) {
+		ctx = context.WithValue(ctx, imageStreamKey{}, true)
+	} else if !detectorProbe {
 		RecordObservedInstructions(requestBody, headers)
 		requestBody = ApplyPayloadRulesToBody(requestBody, gjson.GetBytes(requestBody, "model").String(), headers, PayloadRuleIdentityFromContext(ctx))
 		// 规则改写发生在各 handler 的 service_tier 净化之后，规则注入的 flex/auto 等
@@ -725,6 +727,7 @@ func ExecuteRequest(ctx context.Context, account *auth.Account, requestBody []by
 		// 静默落回 HTTP 会让“以为开了 WS 实际走 HTTP”难以排查，这里显式告警。
 		log.Printf("[WS] 警告: 期望走 WebSocket 上游，但 WebsocketExecuteFunc 未注册，已回退到 HTTP (account %d)", account.ID())
 	}
+	requestBody = compactHTTPToolIDs(requestBody)
 	requestBody, headers = prepareCodexResponsesLiteTransport(requestBody, headers, false, responsesLite)
 	if responsesLite {
 		requestBody = normalizeCodexResponsesLiteBody(requestBody, true)

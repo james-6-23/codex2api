@@ -425,6 +425,9 @@ func translateAnthropicToResponses(rawJSON []byte, modelMappingJSON string, supp
 	}
 
 	originalModel := req.Model
+	if err := filterAnthropicHostedTools(&req); err != nil {
+		return nil, originalModel, err
+	}
 	codexModel := resolveAnthropicModelForRoute(req.Model, modelMappingJSON, supportedModels, servedDirectly)
 	if !preserveControls {
 		if err := validateAnthropicCodexContent(req.Messages); err != nil {
@@ -1107,9 +1110,48 @@ func anthropicServerToolUseID(item gjson.Result) string {
 }
 
 // convertAnthropicTools 将 Anthropic 工具格式转为 Codex 格式
+// Unsupported Anthropic hosted tools have no client executor. Match type,
+// never name or a missing input_schema (client-side tools may omit it).
+func unsupportedAnthropicHostedTool(kind string) bool {
+	for _, family := range []string{"code_execution", "web_fetch", "advisor", "tool_search_tool_regex", "tool_search_tool_bm25"} {
+		if kind == family {
+			return true
+		}
+		if date, ok := strings.CutPrefix(kind, family+"_"); ok && len(date) == 8 && strings.Trim(date, "0123456789") == "" {
+			return true
+		}
+	}
+	return false
+}
+
+func filterAnthropicHostedTools(req *anthropicRequest) error {
+	choice := gjson.ParseBytes(req.ToolChoice)
+	kept := req.Tools[:0]
+	for _, tool := range req.Tools {
+		if !unsupportedAnthropicHostedTool(tool.Type) {
+			kept = append(kept, tool)
+			continue
+		}
+		if choice.Get("type").String() == "tool" && choice.Get("name").String() == tool.Name {
+			return fmt.Errorf("unsupported Anthropic server tool in tool_choice: %s", tool.Type)
+		}
+	}
+	if len(kept) == 0 && len(req.Tools) > 0 {
+		if choice.Get("type").String() == "any" || choice.Get("type").String() == "tool" {
+			return fmt.Errorf("tool_choice requires an available client tool")
+		}
+		req.ToolChoice = nil
+	}
+	req.Tools = kept
+	return nil
+}
+
 func convertAnthropicTools(tools []anthropicTool) []any {
 	result := make([]any, 0, len(tools))
 	for _, t := range tools {
+		if unsupportedAnthropicHostedTool(t.Type) {
+			continue
+		}
 		// 服务端工具（联网检索等）转成 hosted tool，保留「上游代跑」语义。
 		if hosted, ok := anthropicHostedToolType(t); ok {
 			result = append(result, anthropicHostedTool(t, hosted))
@@ -1279,7 +1321,7 @@ func (t *anthropicStreamTranslator) translateEvent(eventData []byte) []anthropic
 	case "response.output_item.added":
 		return t.handleOutputItemAdded(eventData)
 
-	case "response.output_text.delta":
+	case "response.output_text.delta", "response.refusal.delta":
 		return t.handleTextDelta(eventData)
 
 	case "response.reasoning_summary_text.delta", "response.reasoning_text.delta":
@@ -2076,8 +2118,11 @@ func buildAnthropicResponseFromCompleted(completedData []byte, model string) *an
 		case "message":
 			// message → text block(s)
 			item.Get("content").ForEach(func(_, part gjson.Result) bool {
-				if part.Get("type").String() == "output_text" {
+				if kind := part.Get("type").String(); kind == "output_text" || kind == "refusal" {
 					text := part.Get("text").String()
+					if kind == "refusal" {
+						text = part.Get("refusal").String()
+					}
 					if text != "" {
 						content = append(content, anthropicContentBlock{
 							Type: "text",

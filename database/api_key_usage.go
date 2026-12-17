@@ -93,7 +93,7 @@ func (db *DB) getAPIKeyUsageSince(ctx context.Context, apiKeyID int64, since tim
 			COALESCE(SUM(u.user_billed), 0),
 			MIN(u.created_at),
 			COALESCE(SUM(` + credit + `), 0)
-		FROM usage_logs u ` + joins + `
+		FROM ` + quotaUsageRows + ` u ` + joins + `
 		WHERE u.api_key_id = $1
 		  AND u.created_at >= $2
 		  AND u.status_code <> 499 ` + filters
@@ -110,10 +110,15 @@ func (db *DB) getAPIKeyUsageSince(ctx context.Context, apiKeyID int64, since tim
 	return usage, nil
 }
 
+// Filtered cleanup keeps just the fields needed for live quota windows.
+// Log IDs are never reused until a full clear, which also clears this table.
+const quotaUsageRows = `(SELECT id,api_key_id,account_id,created_at,total_tokens,user_billed,status_code FROM usage_logs
+ UNION ALL SELECT id,api_key_id,account_id,created_at,total_tokens,user_billed,status_code FROM usage_cleanup_quota)`
+
 // The two sources are disjoint by construction: retained audit rows (including
 // pre-upgrade history) and just the accounting fields for omitted audit rows.
 const scopeWindowEvents = `(SELECT api_key_id, account_id, created_at, total_tokens, user_billed
-	FROM usage_logs WHERE status_code <> 499
+	FROM ` + quotaUsageRows + ` retained WHERE status_code <> 499
 	UNION ALL SELECT api_key_id, account_id, created_at, total_tokens, user_billed
 	FROM api_key_scope_unaudited_usage) AS scope_events`
 
@@ -730,7 +735,7 @@ func (db *DB) getAllAPIKeysCostSince(ctx context.Context, since time.Time, windo
 	}
 	query := `
 		SELECT u.api_key_id, COALESCE(SUM(u.user_billed), 0) - COALESCE(SUM(` + credit + `), 0)
-		FROM usage_logs u ` + joins + `
+		FROM ` + quotaUsageRows + ` u ` + joins + `
 		WHERE u.api_key_id > 0
 		  AND u.created_at >= $1
 		  AND u.status_code <> 499 ` + filters + `
@@ -1043,10 +1048,11 @@ func (db *DB) apiKeySelfUsageWhere(apiKeyID int64, rangeStart, rangeEnd time.Tim
 // 5h 从手动重置时刻起算；7d 按创建/普通重置时间锚定的固定周期计量。
 func (db *DB) fillAPIKeySelfAggregates(ctx context.Context, report *APIKeySelfUsageReport, apiKeyID int64, rangeStart, rangeEnd, now time.Time) error {
 	var createdRaw, lastResetRaw interface{}
-	var hasWeeklyReset bool
+	var hasWeeklyReset, hasCleanedUsage bool
 	err := db.conn.QueryRowContext(ctx, `SELECT created_at, last_reset_at,
-		EXISTS (SELECT 1 FROM api_key_weekly_resets r WHERE r.api_key_id = api_keys.id)
-		FROM api_keys WHERE id = $1`, apiKeyID).Scan(&createdRaw, &lastResetRaw, &hasWeeklyReset)
+		EXISTS (SELECT 1 FROM api_key_weekly_resets r WHERE r.api_key_id = api_keys.id),
+ EXISTS (SELECT 1 FROM usage_cleanup_quota q WHERE q.api_key_id = api_keys.id AND q.created_at >= $2)
+		FROM api_keys WHERE id = $1`, apiKeyID, db.timeArg(now.Add(-30*24*time.Hour))).Scan(&createdRaw, &lastResetRaw, &hasWeeklyReset, &hasCleanedUsage)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
@@ -1281,6 +1287,24 @@ func (db *DB) fillAPIKeySelfAggregates(ctx context.Context, report *APIKeySelfUs
 	}
 
 	for i, w := range windows {
+		// The visible summaries exclude cleaned rows. The quota cards must still
+		// agree with enforcement, including weekly exemptions and manual resets.
+		if hasCleanedUsage {
+			since, length := w.since, w.length
+			if w.target == &report.Windows.Last7d {
+				length = apiKeyWeeklyPeriodLength
+				since = now.Add(-length)
+			}
+			usage, err := db.getAPIKeyUsageSince(ctx, apiKeyID, since, length)
+			if err != nil {
+				return err
+			}
+			w.target.APIKeyWindowUsage = *usage
+			windowOldest[i] = time.Time{}
+			if usage.OldestAt != nil {
+				windowOldest[i] = *usage.OldestAt
+			}
+		}
 		if windowOldest[i].IsZero() {
 			continue
 		}
