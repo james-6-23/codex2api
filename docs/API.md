@@ -107,6 +107,35 @@ Messages→Codex 的服务端 `web_search` 使用官方 Codex `/alpha/search`，
 
 当 Astra 在原生 Codex 路径上使用无状态续接时，网关尽量从原有响应缓存重建完整输入，包括加密推理、助手的 `phase`、工具调用及 `reasoning_deadline`、`current_time_reminder`、`clock_call`、`clock_call_output`。缓存受写入策略、容量、TTL 和原账号凭据约束。客户端应保留完整历史以便缓存缺失时重发。收到 `response.incomplete` 且 `incomplete_details.reason` 为 `reasoning_deadline_exceeded` 表示已到期，即使没有输出也不会自动重试。
 
+### 客户端视频理解
+
+通过 `/v1/responses` 发送 [OpenAI 客户端视频请求](https://developers.openai.com/api/docs/guides/tools-video-understanding)。以下请求适用于 HTTP JSON、SSE 和 Responses WebSocket（在 WebSocket 上补充 `"type": "response.create"`）。
+
+```json
+{
+  "model": "gpt-6.3-astra",
+  "store": false,
+  "include": ["reasoning.encrypted_content"],
+  "parallel_tool_calls": false,
+  "tools": [{"type": "video_read", "execution": "client"}],
+  "input": [{"role": "user", "content": [
+    {"type": "input_text", "text": "描述视频里的动作，标出关键时间点。"},
+    {"type": "input_video_reference", "execution": "client", "video_id": "clip"}
+  ]}]
+}
+```
+
+**Codex OAuth** 通过普通函数调用请求客户端抽帧。原视频留在客户端。网关只向模型发送客户端返回的元数据、时间戳和画面。请将 `video_id` 绑定到已授权的视频，不要将模型输出用作文件路径。客户端可参考 [OpenAI Python 示例](https://github.com/openai/openai-python/tree/main/examples/responses/client_side_video_understanding)。
+
+1. 将每轮完整的 `response.output` 按顺序追加到原 `input`，包括加密推理项。随后追加对应的工具结果，保留同一个 `call_id` 和 `execution: "client"`。
+2. 收到 `video_metadata_call` 时，返回 `video_metadata_call_output`。在 `output` 中提供 `duration_seconds`、`width`、`height`、`source_fps` 和布尔值 `has_audio`。
+3. 收到 `video_read_call` 时，按 `frames.fps` 在左闭右开区间 `[start_seconds, end_seconds)` 采样。用 `video_read_call_output` 回传 `output.frames`，每帧带递增的 `timestamp_seconds` 和内联 JPEG 或 PNG 的 `image_url`。无法读取时，`output` 可填写简短的错误说明。
+4. 使用相同模型、工具和更新后的完整历史再次请求，直到收到回答。每次请求单独计量，历史画面也会计入请求体大小，默认上限为 48 MiB。
+
+OAuth 路径每个请求仅支持一个视频和一个 `video_read` 工具，每次读取最多 12 帧。请省略 `previous_response_id` 和 `tool_choice`。当前仅支持画面，不提供音轨分析、服务端上传或 `execution: "server"`。
+
+**原生 OpenAI Responses 中转** 直接转发视频工具、引用及调用历史，保留 `file_id`、`call_id`、`compression` 和音频字段。服务端读取需要提前在对应上游上传文件。实际能力取决于上游账号和模型。请为多轮请求选择固定的账号类型，避免混用两种协议。
+
 ## Responses 后台任务
 
 管理员可在 [持久推理与后台任务](CONFIGURATION.md#持久推理与后台任务) 中开启创建权限。需要数据库中启用的下游 API Key 和支持 [Background mode](https://developers.openai.com/api/docs/guides/background) 的 OpenAI Responses API Key 中转。持久推理可单独使用，不会自动转入后台。以下示例在上面的请求体中增添 `background` 和 `stream`。

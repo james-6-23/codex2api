@@ -793,6 +793,13 @@ func shouldAutoInjectResponsesImageGenerationTool(body map[string]any) bool {
 	if len(body) == 0 || hasResponsesImageGenerationTool(body) {
 		return false
 	}
+	// A client video request uses the declared tool set exclusively. Never
+	// inject a hosted image tool or image-generation instructions into it.
+	if tools, ok := body["tools"].([]any); ok && len(tools) == 1 {
+		if t, ok := tools[0].(map[string]any); ok && t["type"] == "video_read" {
+			return false
+		}
+	}
 	// 客户端自带 namespace 生图声明时不叠加注入(见 hasResponsesImageGenNamespaceTool)。
 	if hasResponsesImageGenNamespaceTool(body) {
 		return false
@@ -2533,6 +2540,10 @@ func ensureCodexReasoningInclude(body map[string]any) {
 	if _, ok := body["reasoning"]; !ok {
 		return
 	}
+	ensureEncryptedReasoningInclude(body)
+}
+
+func ensureEncryptedReasoningInclude(body map[string]any) {
 	if _, ok := body["include"]; !ok {
 		body["include"] = []string{codexReasoningEncryptedContentInclude}
 		return

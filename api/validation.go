@@ -721,6 +721,12 @@ func ValidateInput() ValidationRule {
 			"summary_text":            true,
 			"file":                    true,
 			"image":                   true,
+
+			// Stateless video clients replay both model calls and client results.
+			"video_metadata_call":        true,
+			"video_metadata_call_output": true,
+			"video_read_call":            true,
+			"video_read_call_output":     true,
 		}
 
 		// 单次 ForEach 遍历，避免按下标 value.Get("i.type") 随机访问——gjson 数组按

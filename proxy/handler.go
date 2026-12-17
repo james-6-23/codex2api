@@ -4717,6 +4717,12 @@ func (h *Handler) Responses(c *gin.Context) {
 			sendResponsesCompatibilityError(c, compatibilityErr)
 			return
 		}
+		attemptBody, video, videoErr := prepareCodexClientVideo(account, rawBody, codexBody)
+		if videoErr != nil {
+			h.store.Release(account)
+			sendResponsesCompatibilityError(c, videoErr)
+			return
+		}
 		if parent != nil && !parent.matches(nativeWSAccountProvenance(account)) {
 			h.store.Release(account)
 			sendResponseContextUnavailable(c, http.StatusConflict, "incompatible_persistent_context", bodyPreparation)
@@ -5728,13 +5734,13 @@ func (h *Handler) Responses(c *gin.Context) {
 		upstreamCtx = withFirstTokenTimeoutGuard(upstreamCtx, ttftGuard)
 		// WebSocket 上游下剥离自动注入的图片工具，防止模型自主生图产生大体积
 		// 数据卡死 WS 流（issue #220）。显式生图请求已在上面强制走 HTTP。
-		upstreamBody := codexBody
+		upstreamBody := attemptBody
 		var persistentProvenance *nativeWSReplayProvenance
 		if persistentOwner != "" {
 			persistentProvenance = nativeWSAccountProvenance(account)
 		}
 		if useWebsocket {
-			upstreamBody = stripResponsesImageGenerationTool(codexBody)
+			upstreamBody = stripResponsesImageGenerationTool(attemptBody)
 		}
 		// service_tier 记账按 payload 规则改写后的值归因（覆写 service_tier 的规则才生效）。
 		// 按尝试重算：不同尝试的生效模型/账号可能不同，规则按模型或账号门匹配则结果随之变化。
@@ -6068,6 +6074,9 @@ func (h *Handler) Responses(c *gin.Context) {
 					_ = SendDownstreamGuardTerminalHTTP(c, &downstreamMu, &clientGone, "responses", reqGuard.TrippedReason())
 					return false
 				}
+				if data = video.project(sseEvent, data); data == nil {
+					return true
+				}
 				if continuousRetryBuffersAttempts(continuousRetryPolicy) {
 					compactionProvenancePayloads = append(compactionProvenancePayloads, bytes.Clone(data))
 				} else {
@@ -6341,6 +6350,9 @@ func (h *Handler) Responses(c *gin.Context) {
 						completedResponseData = nil
 					})
 					return false
+				}
+				if data = video.project(sseEvent, data); data == nil {
+					return true
 				}
 				if continuousRetryBuffersAttempts(continuousRetryPolicy) {
 					compactionProvenancePayloads = append(compactionProvenancePayloads, bytes.Clone(data))
