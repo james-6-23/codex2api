@@ -1,5 +1,16 @@
 # Changelog
 
+## v3.3.1-ip-allowlist - 2026-12-18
+
+### Features
+
+- **Restrict individual API keys by client IP.** In the API Keys editor, enter up to 128 IPv4 or IPv6 addresses or CIDR ranges. The gateway checks the resolved client address on HTTP requests, Responses WebSocket handshakes and subsequent create and steer events, public usage queries, and Image Studio requests. Leave the list empty to keep the key unrestricted.
+
+### Fixes
+
+- **Preserve unrelated settings when editing API keys.** An IP-only edit no longer overwrites a concurrent quota or rate-limit change. Editing other fields preserves an untouched expiration time down to the second. Invalid IP rules are rejected with a localized message identifying the rule number, and the saved list remains in effect.
+- **Reject malformed API key updates and creation requests.** Unknown fields, duplicate `limits` or `ip_allow` fields, and trailing JSON now return HTTP 400. A request with an empty body can still create a key with default settings.
+
 ## v3.3.1 - 2026-12-18
 
 ### Features
