@@ -401,6 +401,35 @@ func (db *DB) intelligenceRetainTx(ctx context.Context, tx *sql.Tx, accountID in
 	return err
 }
 
+// intelligenceResultAccountTx checks whether a terminal result still owns the
+// account state. An automatic run has already consumed its scheduled slot, even
+// if a concurrent edit prevents grading it. Advance only an overdue deadline,
+// using the current policy, without applying the stale result or its actions.
+func (db *DB) intelligenceResultAccountTx(ctx context.Context, tx *sql.Tx, s ic.Settings, r *IntelligenceCheckRun, now time.Time) (IntelligenceCheckAccount, bool, error) {
+	a, err := db.intelligenceAccountTx(ctx, tx, r.AccountID)
+	if errors.Is(err, ErrIntelligenceCheckUnsupportedAccount) {
+		return a, false, nil
+	}
+	if err != nil {
+		return a, false, err
+	}
+	if r.ConfigRevision == s.Revision && r.ManualRevision == a.ManualRevision && r.CredentialGeneration == a.CredentialGeneration {
+		return a, true, nil
+	}
+	if r.Source != "automatic" || !s.Enabled || !a.Enabled || !a.ManualEnabled || !s.ChannelEnabled(a.Channel) {
+		return a, false, nil
+	}
+	// A previous quota recheck can be as short as one second. It is not
+	// the interval for the next probe once the account is available.
+	delay := s.IntervalSeconds
+	if s.AdaptiveEnabled && a.NextIntervalSeconds > 0 && a.ProbePhase != ic.PhaseQuotaWait {
+		delay = a.NextIntervalSeconds
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE intelligence_check_accounts SET next_due_ms=$1 WHERE account_id=$2 AND next_due_ms<=$3`,
+		intelligenceNextDue(s, now, delay), r.AccountID, now.UnixMilli())
+	return a, false, err
+}
+
 // FinishIntelligenceCheck commits a fenced result and its scheduling or credential-block state.
 func (db *DB) FinishIntelligenceCheck(ctx context.Context, id int64, owner string, o ic.Observation, now time.Time) (bool, error) {
 	committed := false
@@ -421,11 +450,11 @@ func (db *DB) FinishIntelligenceCheck(ctx context.Context, id int64, owner strin
 		r.AnswerPassed = grade.AnswerPassed
 		r.LatencyPassed = grade.LatencyPassed
 		r.Error = grade.Error
-		a, err := db.intelligenceAccountTx(ctx, tx, r.AccountID)
-		if err != nil && !errors.Is(err, ErrIntelligenceCheckUnsupportedAccount) {
+		a, current, err := db.intelligenceResultAccountTx(ctx, tx, s, &r, now)
+		if err != nil {
 			return err
 		}
-		if err == nil && r.ConfigRevision == s.Revision && r.ManualRevision == a.ManualRevision && r.CredentialGeneration == a.CredentialGeneration {
+		if current {
 			next, action := ic.Transition(s, a.State, grade.Status)
 			if grade.Status != "interrupted" {
 				next.LastQuestionID = r.Question.ID
@@ -583,18 +612,19 @@ func (db *DB) ExpireIntelligenceCheckLeases(ctx context.Context, now time.Time) 
 			if err = db.intelligenceTerminalTx(ctx, tx, &r, now, "interrupted"); err != nil {
 				return err
 			}
-			if r.ConfigRevision == s.Revision {
-				a, e := db.intelligenceAccountTx(ctx, tx, r.AccountID)
-				if e != nil && !errors.Is(e, ErrIntelligenceCheckUnsupportedAccount) {
-					return e
+			a, current, err := db.intelligenceResultAccountTx(ctx, tx, s, &r, now)
+			if err != nil {
+				return err
+			}
+			if current {
+				next, _ := ic.Transition(s, a.State, "interrupted")
+				next, delay := ic.Schedule(s, a.State, next, "interrupted")
+				raw, err := json.Marshal(next)
+				if err != nil {
+					return err
 				}
-				if e == nil && a.ManualRevision == r.ManualRevision && a.CredentialGeneration == r.CredentialGeneration {
-					next, _ := ic.Transition(s, a.State, "interrupted")
-					next, delay := ic.Schedule(s, a.State, next, "interrupted")
-					raw, _ := json.Marshal(next)
-					if _, err = tx.ExecContext(ctx, `UPDATE intelligence_check_accounts SET next_due_ms=$1,status='interrupted',state_json=$2 WHERE account_id=$3`, intelligenceNextDue(s, now, delay), string(raw), r.AccountID); err != nil {
-						return err
-					}
+				if _, err = tx.ExecContext(ctx, `UPDATE intelligence_check_accounts SET next_due_ms=$1,status='interrupted',state_json=$2 WHERE account_id=$3`, intelligenceNextDue(s, now, delay), string(raw), r.AccountID); err != nil {
+					return err
 				}
 			}
 			if err = db.intelligenceRetainTx(ctx, tx, r.AccountID, s.Retention); err != nil {

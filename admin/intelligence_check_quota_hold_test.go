@@ -67,17 +67,37 @@ func newIntelligenceHoldFixture(t *testing.T) *intelligenceHoldFixture {
 	return f
 }
 
-// tick makes the automatic check due, then runs one scheduler pass to completion.
+// Force a fresh deadline for quota tests without waiting for the real clock.
+// Writing true to an already enabled account now preserves its deadline.
 func (f *intelligenceHoldFixture) tick() {
 	f.t.Helper()
 	ctx := context.Background()
-	if err := f.db.SetIntelligenceCheckEnabled(ctx, []int64{f.id}, true); err != nil {
-		f.t.Fatal(err)
+	for _, enabled := range []bool{false, true} {
+		if err := f.db.SetIntelligenceCheckEnabled(ctx, []int64{f.id}, enabled); err != nil {
+			f.t.Fatal(err)
+		}
 	}
 	if err := f.h.intelligenceTick(ctx); err != nil {
 		f.t.Fatal(err)
 	}
 	f.h.WaitIntelligenceChecks()
+}
+
+func TestIntelligenceRunnerRepeatedEnableDoesNotProbe(t *testing.T) {
+	f := newIntelligenceHoldFixture(t)
+	f.tick()
+	for range 3 {
+		if err := f.db.SetIntelligenceCheckEnabled(t.Context(), []int64{f.id}, true); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.h.intelligenceTick(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		f.h.WaitIntelligenceChecks()
+	}
+	if runs := f.runs(); len(runs) != 1 || runs[0].Status != "normal" || f.requests.Load() != 1 {
+		t.Fatalf("expected one probe, got %d runs and %d requests", len(runs), f.requests.Load())
+	}
 }
 
 func (f *intelligenceHoldFixture) runs() []database.IntelligenceCheckRun {

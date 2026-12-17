@@ -497,6 +497,11 @@ func (db *DB) SetIntelligenceCheckEnabled(ctx context.Context, ids []int64, enab
 					return err
 				}
 			}
+			// Only an actual toggle resets the schedule. Replaying the same
+			// selection must not bypass a normal, backoff or quota deadline.
+			if a.Enabled == enabled {
+				continue
+			}
 			if _, err := tx.ExecContext(ctx, `UPDATE intelligence_check_accounts SET enabled=$1,next_due_ms=0 WHERE account_id=$2`, enabled, id); err != nil {
 				return err
 			}
