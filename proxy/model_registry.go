@@ -550,12 +550,12 @@ func ParseOfficialCodexModelIDs(html string) (models []string, skipped []string)
 // （小写；astro-island props 里的引号是 HTML 实体 &quot;，服务端渲染的 DOM 属性是裸引号）：
 //   - data-model-slug="<id>"          卡片容器属性
 //   - "slug":[0,"<id>"] / "name":[0,"<id>"]   卡片组件 props
-var officialCodexModelCatalogContexts = []string{
-	`data-model-slug="`,
-	`"slug":[0,"`,
-	`&quot;slug&quot;:[0,&quot;`,
-	`"name":[0,"`,
-	`&quot;name&quot;:[0,&quot;`,
+var officialCodexModelCatalogContexts = []struct{ prefix, closingQuote string }{
+	{`data-model-slug="`, `"`},
+	{`"slug":[0,"`, `"`},
+	{`&quot;slug&quot;:[0,&quot;`, `&quot;`},
+	{`"name":[0,"`, `"`},
+	{`&quot;name&quot;:[0,&quot;`, `&quot;`},
 }
 
 // isOfficialCodexModelIDContext 只接受官方模型页里**模型目录卡片**承载 ID 的位置
@@ -568,19 +568,14 @@ var officialCodexModelCatalogContexts = []string{
 func isOfficialCodexModelIDContext(lowered string, start, end int) bool {
 	before := lowered[:start]
 	after := lowered[end:]
-	if after == "" || isModelIDByte(after[0]) {
-		return false
-	}
-	for _, prefix := range officialCodexModelCatalogContexts {
-		if strings.HasSuffix(before, prefix) {
+	// 旧卡片的 name 可能直接是模型 ID，新卡片则可能是 "GPT-6.3 Astra"。
+	// 要求匹配完整字段值，避免把空格前的版本号当成额外的模型。
+	for _, field := range officialCodexModelCatalogContexts {
+		if strings.HasSuffix(before, field.prefix) && strings.HasPrefix(after, field.closingQuote) {
 			return true
 		}
 	}
 	return false
-}
-
-func isModelIDByte(b byte) bool {
-	return b == '-' || b == '.' || b == '_' || b == '/' || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9')
 }
 
 func modelSortRank(id string) int {

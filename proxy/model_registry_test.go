@@ -404,6 +404,28 @@ func TestIsAllowedUpstreamCodexModelAcceptsMajorOnlyVersions(t *testing.T) {
 	}
 }
 
+const officialModelCardsWithDisplayNames = `
+	<astro-island props="{&quot;name&quot;:[0,&quot;GPT-6.3 Astra&quot;],&quot;slug&quot;:[0,&quot;gpt-6.3-astra&quot;]}"></astro-island>
+	<astro-island props='{"name":[0,"GPT-6.2 Sol"],"slug":[0,"gpt-6.2-sol"]}'></astro-island>
+	<div data-model-slug="gpt-6.3-astra"></div>
+`
+
+func TestParseOfficialCodexModelIDsRequiresCompleteValues(t *testing.T) {
+	html := officialModelCardsWithDisplayNames + `
+		<div data-model-slug="gpt-7 Preview"></div>
+		"slug":[0,"gpt-7.1 (preview)"]
+		&quot;name&quot;:[0,&quot;GPT-5.4&nbsp;Mini&quot;]
+		"name":[0,"gpt-5.5"]
+		<div data-model-slug="gpt-7.2"></div>
+	`
+	models, skipped := ParseOfficialCodexModelIDs(html)
+	slices.Sort(models)
+	want := []string{"gpt-5.5", "gpt-6.2-sol", "gpt-6.3-astra", "gpt-7.2"}
+	if !slices.Equal(models, want) || len(skipped) != 0 {
+		t.Fatalf("models = %v, skipped = %v, want only %v", models, skipped, want)
+	}
+}
+
 func TestParseOfficialCodexModelIDsIgnoresNonModelContexts(t *testing.T) {
 	// 真实官方页里"长得像模型 ID"的噪声：导航文案、锚点、图片文件名，以及用法示例
 	// 代码里的家族占位名（codex --model gpt-5.6 / model = "gpt-5.6"）——官方并没有
@@ -484,6 +506,8 @@ func TestApplyOfficialCodexModelSyncPrunesStaleOfficialRows(t *testing.T) {
 	ctx := context.Background()
 	seed := []database.ModelRegistryRow{
 		{ID: "gpt-5.6", Enabled: true, Category: ModelCategoryCodex, Source: ModelSourceOfficialCodexDocs, APIKeyAuthAvailable: true},
+		{ID: "gpt-6.2", Enabled: true, Category: ModelCategoryCodex, Source: ModelSourceOfficialCodexDocs, APIKeyAuthAvailable: true},
+		{ID: "gpt-6.3", Enabled: true, Category: ModelCategoryCodex, Source: ModelSourceOfficialCodexDocs, APIKeyAuthAvailable: true},
 		{ID: "gpt-daybreak-blue-latest", Enabled: true, Category: ModelCategoryCodex, Source: ModelSourceUpstreamManifest, APIKeyAuthAvailable: true},
 		{ID: "gpt-7-manual", Enabled: true, Category: ModelCategoryCodex, Source: "manual", APIKeyAuthAvailable: true},
 		// 内置模型即使带 official 来源、页面暂时没列出，也不能删。
@@ -492,13 +516,14 @@ func TestApplyOfficialCodexModelSyncPrunesStaleOfficialRows(t *testing.T) {
 	if err := db.UpsertModelRegistryRows(ctx, seed); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	html := `<div data-model-slug="gpt-6-astra"></div><div data-model-slug="gpt-5.6-sol"></div>`
+	html := officialModelCardsWithDisplayNames + `<div data-model-slug="gpt-6-astra"></div><div data-model-slug="gpt-5.6-sol"></div>`
 	result, err := ApplyOfficialCodexModelSync(ctx, db, html, time.Now())
 	if err != nil {
 		t.Fatalf("ApplyOfficialCodexModelSync: %v", err)
 	}
-	if !slices.Equal(result.Removed, []string{"gpt-5.6"}) {
-		t.Fatalf("Removed = %v, want [gpt-5.6]", result.Removed)
+	stale := []string{"gpt-5.6", "gpt-6.2", "gpt-6.3"}
+	if !slices.Equal(result.Removed, stale) {
+		t.Fatalf("Removed = %v, want %v", result.Removed, stale)
 	}
 	rows, err := db.ListModelRegistry(ctx)
 	if err != nil {
@@ -508,19 +533,18 @@ func TestApplyOfficialCodexModelSyncPrunesStaleOfficialRows(t *testing.T) {
 	for _, row := range rows {
 		got[row.ID] = row
 	}
-	if _, ok := got["gpt-5.6"]; ok {
-		t.Fatal("stale official row gpt-5.6 should be deleted")
+	for _, id := range stale {
+		if _, ok := got[id]; ok || slices.Contains(result.Models, id) {
+			t.Fatalf("stale official model %s survived sync", id)
+		}
 	}
-	for _, keep := range []string{"gpt-daybreak-blue-latest", "gpt-7-manual", "gpt-5.5", "gpt-6-astra", "gpt-5.6-sol"} {
+	for _, keep := range []string{"gpt-daybreak-blue-latest", "gpt-7-manual", "gpt-5.5", "gpt-6-astra", "gpt-5.6-sol", "gpt-6.2-sol", "gpt-6.3-astra"} {
 		if _, ok := got[keep]; !ok {
 			t.Fatalf("row %s should survive the sync", keep)
 		}
 	}
 	if got["gpt-5.5"].Enabled {
 		t.Fatal("admin-disabled builtin row must keep enabled=false")
-	}
-	if slices.Contains(result.Models, "gpt-5.6") {
-		t.Fatalf("catalog still exposes gpt-5.6: %v", result.Models)
 	}
 }
 
