@@ -650,20 +650,35 @@ func (h *Handler) forwardResponsesWebSocketTurn(c *gin.Context, conn *websocket.
 			quotaAffinityReleased := false
 			if preserveContinuationBinding() {
 				if boundID, bound := h.store.SessionAffinityAccountID(affinityKey); bound {
-					if limited := h.quotaBlockedContinuationAccount(boundID); limited != nil {
-						replayRaw, replayBody, contextErr := responsesWSQuotaReplayBody(rawBody, codexBody, turnReplay)
+					if blocked := h.quotaBlockedContinuationAccountState(boundID); blocked.account != nil && !blocked.shouldHoldForTransientRecovery(retryExclusions.ForSelection()) {
+						failoverDomain, allowEncryptedCompaction := quotaFailoverCompactionDomain(blocked.account, compactionAffinity)
+						hadPreviousResponseID := strings.TrimSpace(gjson.GetBytes(rawBody, "previous_response_id").String()) != ""
+						replayRaw, replayBody, contextErr := responsesWSQuotaReplayBodyWithOptions(rawBody, codexBody, turnReplay, quotaFailoverReplayOptions{
+							allowEncryptedCompaction: allowEncryptedCompaction,
+						})
 						if contextErr != nil {
-							logQuotaFailoverRejected(c, "websocket", limited.ID(), attempt+1, rawBody, contextErr)
-							return writeResponsesWSRecoveryErrorForContext(c, conn, nativeResponsesWSContextError(contextErr))
+							logQuotaFailoverRejected(c, "websocket", blocked, attempt+1, rawBody, contextErr)
+							return writeQuotaFailoverWSRejection(c, conn, rawBody, blocked, contextErr)
+						}
+						compactionCount := quotaFailoverEncryptedCompaction(replayRaw)
+						if compactionCount > 0 && !compactionAffinity.Known && failoverDomain != "" {
+							// Provenance 过期或未命中时仍须将替换账号限定在同兼容域内。
+							accountFilter = compactionDomainFilter(failoverDomain, accountFilter)
 						}
 						rawBody, codexBody = replayRaw, replayBody
-						turnReplay = newResponsesWSReplaySourceFromRecovery(responsesInputRaw(replayBody), turnReplay)
+						if hadPreviousResponseID {
+							turnReplay = newResponsesWSReplaySourceFromRecovery(responsesInputRaw(replayBody), turnReplay)
+						} else {
+							// 客户端本身提供了全量输入且已通过同域可移植校验，避免旧 attempt 的账号来源粘连导致新号误报 incompatible_encrypted_context。
+							turnReplay = newResponsesWSReplaySourceFromInput(responsesInputRaw(replayBody))
+						}
 						continuationPinned = false
 						continuationDegraded = true
 						quotaFailover = true
 						quotaAffinityReleased = true
-						h.store.UnbindSessionAffinity(affinityKey, limited.ID())
-						log.Printf("[quota-failover] complete WebSocket context admitted; releasing exhausted account affinity (account=%d, attempt=%d, encrypted_reasoning=%d)", limited.ID(), attempt+1, quotaFailoverEncryptedReasoning(rawBody))
+						h.store.UnbindSessionAffinity(affinityKey, blocked.account.ID())
+						log.Printf("[quota-failover] complete WebSocket context admitted; releasing blocked account affinity (account=%d, attempt=%d, transient=%t, encrypted_reasoning=%d, encrypted_compaction=%d)",
+							blocked.account.ID(), attempt+1, blocked.transientOnly, quotaFailoverEncryptedReasoning(rawBody), compactionCount)
 					}
 				}
 			}
@@ -698,8 +713,6 @@ func (h *Handler) forwardResponsesWebSocketTurn(c *gin.Context, conn *websocket.
 			}
 			if selectionAPIError := schedulerSelectionAPIError(selectionErr); selectionAPIError != nil {
 				apiErr = selectionAPIError
-			} else if compactionAffinity.Known {
-				apiErr = compactionUpstreamUnavailableAPIError()
 			} else if lastRetryableUpstreamErr != nil {
 				apiErr = responsesWSClientUpstreamAPIError(lastRetryableUpstreamErr, hideUpstreamErrors)
 			} else if (lastStatusCode == http.StatusTooManyRequests && len(lastBody) > 0) || lastFailureModelUnsupported(lastStatusCode, lastBody) {
@@ -708,8 +721,10 @@ func (h *Handler) forwardResponsesWebSocketTurn(c *gin.Context, conn *websocket.
 				// 候选被 scope 预算剔空（issue #439）：按限流语义回帧，而不是「无可用账号」。
 				apiErr = api.NewAPIError(api.ErrCodeRateLimitReached, msg, api.ErrorTypeRateLimit)
 			} else if limited := h.store.UsageLimitedCandidateSummary(apiKeyID, retryExclusions.ForSelection(), accountFilter, dispatchPolicy); limited.Found {
-				// WS 帧没有 Retry-After 头，瞬时 throttle 的等待秒数写进文案。
+				// WS 帧没有 Retry-After 头，瞬时 throttle 的等待秒数写进文案；同兼容域账号全部限流时优先给出 429。
 				apiErr = api.NewAPIError(api.ErrCodeRateLimitReached, usageLimitedPoolMessages(limited).Chinese, api.ErrorTypeRateLimit)
+			} else if compactionAffinity.Known {
+				apiErr = compactionUpstreamUnavailableAPIError()
 			} else if h.accountPoolConcurrencySaturated(apiKeyID, retryExclusions.ForSelection(), accountFilter, dispatchPolicy) {
 				apiErr = api.NewAPIError(api.ErrorCode(ErrorCodeAccountPoolConcurrencySaturated), concurrencySaturatedMessageZH, api.ErrorTypeServer)
 			} else if msg, ok := h.unsupportedModelPoolMessage(apiKeyID, retryExclusions.ForSelection(), effectiveModel, dispatchPolicy); ok {
