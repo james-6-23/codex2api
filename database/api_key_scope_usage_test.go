@@ -200,7 +200,7 @@ func TestDeleteAccountGroupPrunesScopeLimits(t *testing.T) {
 		Name:            "scoped",
 		Key:             "sk-scope-prune-1234567890",
 		AllowedGroupIDs: []int64{keptID, doomedID},
-		Limits: APIKeyLimits{ScopeLimits: []APIKeyScopeLimit{
+		Limits: APIKeyLimits{IPAllow: []string{"192.0.2.1"}, ScopeLimits: []APIKeyScopeLimit{
 			{ScopeType: APIKeyScopeTypeGroup, ScopeID: keptID, Cost1d: 5},
 			{ScopeType: APIKeyScopeTypeGroup, ScopeID: doomedID, Cost1d: 3},
 			{ScopeType: APIKeyScopeTypeAccount, ScopeID: doomedID, Cost1d: 1},
@@ -220,6 +220,9 @@ func TestDeleteAccountGroupPrunesScopeLimits(t *testing.T) {
 	}
 	if len(row.Limits.ScopeLimits) != 2 {
 		t.Fatalf("scope limits = %+v, want the deleted group entry pruned", row.Limits.ScopeLimits)
+	}
+	if !row.Limits.AllowsIP("192.0.2.1") || row.Limits.AllowsIP("192.0.2.2") {
+		t.Fatal("deleting a scope changed the key's IP policy")
 	}
 	for _, scope := range row.Limits.ScopeLimits {
 		if scope.ResolveScopeType() == APIKeyScopeTypeGroup && scope.ScopeID == doomedID {

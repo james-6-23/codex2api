@@ -239,6 +239,8 @@ func newPublicAPIKeyUsageKey(row *database.APIKeyRow) publicAPIKeyUsageKey {
 	} else if row.IsQuotaExhausted() {
 		status = "quota_exhausted"
 	}
+	limits := row.Limits
+	limits.IPAllow = nil // 管理员配置的网络范围不向 Key 持有人公开。
 	return publicAPIKeyUsageKey{
 		Name:        row.Name,
 		Key:         security.MaskAPIKey(row.Key),
@@ -248,7 +250,7 @@ func newPublicAPIKeyUsageKey(row *database.APIKeyRow) publicAPIKeyUsageKey {
 		ResetCount:  row.ResetCount,
 		LastResetAt: lastResetAt,
 		ExpiresAt:   expiresAt,
-		Limits:      row.Limits,
+		Limits:      limits,
 		Status:      status,
 		CreatedAt:   row.CreatedAt.Format(time.RFC3339),
 	}

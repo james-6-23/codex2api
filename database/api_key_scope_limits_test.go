@@ -101,8 +101,8 @@ func TestAPIKeyLimitsIsZeroCoversScopeLimits(t *testing.T) {
 	if limits.IsZero() {
 		t.Fatal("limits with scope entries must not be treated as empty, otherwise enforcement short-circuits")
 	}
-	if encoded := encodeAPIKeyLimits(limits); encoded == "{}" {
-		t.Fatalf("encoded limits = %q, want scope limits persisted", encoded)
+	if encoded, err := encodeAPIKeyLimits(limits); err != nil || encoded == "{}" {
+		t.Fatalf("encoded limits = %q, want scope limits persisted: %v", encoded, err)
 	}
 }
 
@@ -111,8 +111,8 @@ func TestAPIKeyLimitsIsZeroCoversAllowLive(t *testing.T) {
 	if limits.IsZero() {
 		t.Fatal("allow_live must keep API key limits out of the empty-limits short circuit")
 	}
-	if encoded := encodeAPIKeyLimits(limits); encoded == "{}" {
-		t.Fatalf("encoded limits = %q, want allow_live persisted", encoded)
+	if encoded, err := encodeAPIKeyLimits(limits); err != nil || encoded == "{}" {
+		t.Fatalf("encoded limits = %q, want allow_live persisted: %v", encoded, err)
 	}
 }
 
@@ -121,8 +121,8 @@ func TestAPIKeyLimitsIsZeroCoversNoAffinityGroups(t *testing.T) {
 	if limits.IsZero() {
 		t.Fatal("no-affinity routing must keep the full API key metadata out of the slim auth cache")
 	}
-	if encoded := encodeAPIKeyLimits(limits); encoded == "{}" {
-		t.Fatalf("encoded limits = %q, want no-affinity groups persisted", encoded)
+	if encoded, err := encodeAPIKeyLimits(limits); err != nil || encoded == "{}" {
+		t.Fatalf("encoded limits = %q, want no-affinity groups persisted: %v", encoded, err)
 	}
 }
 
@@ -133,8 +133,8 @@ func TestAPIKeyLimitsIsZeroCoversExternalScheduler(t *testing.T) {
 	if limits.IsZero() {
 		t.Fatal("external_scheduler must keep API key limits out of the empty-limits short circuit")
 	}
-	if encoded := encodeAPIKeyLimits(limits); encoded == "{}" {
-		t.Fatalf("encoded limits = %q, want external_scheduler persisted", encoded)
+	if encoded, err := encodeAPIKeyLimits(limits); err != nil || encoded == "{}" {
+		t.Fatalf("encoded limits = %q, want external_scheduler persisted: %v", encoded, err)
 	}
 	if row := (&APIKeyRow{Enabled: true, Limits: limits}); !row.HasAccessConstraints() {
 		t.Fatal("external scheduler keys must not use the slim runtime auth cache, which drops limits")

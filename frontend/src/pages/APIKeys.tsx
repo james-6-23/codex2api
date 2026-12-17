@@ -24,6 +24,7 @@ import StateShell from "../components/StateShell";
 import { GlideMenu, ValuePill } from "@/components/ui/beautiful";
 import APIKeyPortalsTab from "./api-keys/APIKeyPortalsTab";
 import {
+  APIKeyIPAllowChip,
   APIKeyPromptPolicyChip,
   KeyScopeBudgetChip,
   WindowCostPills,
@@ -45,11 +46,18 @@ import type {
   APIKeyRow,
   PromptFilterNewAPIBinding,
   SystemSettings,
+  UpdateAPIKeyRequest,
 } from "../types";
 import { canStartAPIKeyBulkReset } from "../lib/apiKeyOperationState";
 import { canResetAPIKeyWeeklyQuota } from "../lib/apiKeyQuota";
 import { createUUID } from "../lib/uuid";
 import { supportsChatGPTLive } from "../lib/apiKeyLive";
+import {
+  ipAllowChanged,
+  ipAllowFromAPIKey,
+  ipAllowToPayload,
+  MAX_IP_ALLOW_RULES,
+} from "../lib/apiKeyIPAllow";
 import {
   modelRequestLimitsFromAPIKey,
   modelRequestLimitsToPayload,
@@ -95,6 +103,7 @@ import {
   KeyRound,
   Loader2,
   LockKeyhole,
+  Network,
   Pencil,
   Plus,
   Power,
@@ -139,6 +148,7 @@ interface EditKeyFormState {
 }
 
 interface LimitsFormState {
+  ipAllow: string;
   modelAllow: string[];
   modelDeny: string[];
   planAllow: string[];
@@ -264,6 +274,7 @@ const TOKEN_LIMIT_UNIT_MULTIPLIERS: Record<TokenLimitUnit, number> = {
 const TOKEN_LIMIT_UNIT_ORDER: TokenLimitUnit[] = ["b", "m", "k", "token"];
 
 const emptyLimitsForm: LimitsFormState = {
+  ipAllow: "",
   modelAllow: [],
   modelDeny: [],
   planAllow: [],
@@ -311,6 +322,25 @@ const initialEditForm: EditKeyFormState = {
   limits: emptyLimitsForm,
 };
 
+// 比较打开抽屉时的表单值。列表刷新可能带回其他管理员的新配置，
+// 未改动的字段不能用旧表单覆盖，尤其是仅显示到分钟的过期时间。
+function changedKeyFields(before: EditKeyFormState, after: EditKeyFormState) {
+  const differs = (a: unknown, b: unknown) =>
+    a !== b && (!Array.isArray(a) || JSON.stringify(a) !== JSON.stringify(b));
+  const limitKeys = Object.keys(after.limits) as (keyof LimitsFormState)[];
+  return {
+    name: before.name.trim() !== after.name.trim(),
+    quota: before.quotaLimit !== after.quotaLimit.trim(),
+    expiration: before.expireMode !== after.expireMode ||
+      (after.expireMode === "custom" && before.expiresAt !== after.expiresAt),
+    groups: differs(before.allowedGroupIds, after.allowedGroupIds),
+    ip: ipAllowChanged(after.limits.ipAllow, before.limits.ipAllow),
+    otherLimits: limitKeys.some(
+      (key) => key !== "ipAllow" && differs(before.limits[key], after.limits[key]),
+    ),
+  };
+}
+
 export default function APIKeys() {
   const { t } = useTranslation();
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
@@ -345,8 +375,10 @@ export default function APIKeys() {
     Record<string, APIKeyScopeSummaryItem[]>
   >({});
   const [editForm, setEditForm] = useState<EditKeyFormState>(initialEditForm);
+  const [editBaseline, setEditBaseline] = useState<EditKeyFormState>(initialEditForm);
   const [editTab, setEditTab] = useState<"basic" | "limits" | "permissions">("basic");
-  const [editDirty, setEditDirty] = useState(false);
+  const editChanges = useMemo(() => changedKeyFields(editBaseline, editForm), [editBaseline, editForm]);
+  const editDirty = Object.values(editChanges).some(Boolean);
   const [saving, setSaving] = useState(false);
   const [resettingAll, setResettingAll] = useState(false);
   const weeklyResetRequestIds = useRef(new Map<number, string>());
@@ -866,7 +898,10 @@ export default function APIKeys() {
         ...(createForm.key.trim() ? { key: createForm.key.trim() } : {}),
         ...(quotaLimit && quotaLimit > 0 ? { quota_limit: quotaLimit } : {}),
         allowed_group_ids: createForm.allowedGroupIds,
-        limits: limitsFormToPayload(createForm.limits, t),
+        limits: {
+          ...limitsFormToPayload(createForm.limits, t),
+          ip_allow: ipAllowToPayload(createForm.limits.ipAllow, undefined, t),
+        },
         ...expirationPayload,
       };
 
@@ -1212,7 +1247,7 @@ export default function APIKeys() {
         .then((res) => setScopeUsage(res.items ?? []))
         .catch(() => setScopeUsage([]));
     }
-    setEditForm({
+    const form: EditKeyFormState = {
       name: keyRow.name,
       quotaLimit: keyRow.quota_limit > 0 ? String(keyRow.quota_limit) : "",
       expireMode: keyRow.expires_at ? "custom" : "never",
@@ -1230,8 +1265,9 @@ export default function APIKeys() {
           limits.upstreamChannel,
         ),
       },
-    });
-    setEditDirty(false);
+    };
+    setEditBaseline(form);
+    setEditForm(form);
     setEditTab("basic");
   };
 
@@ -1274,14 +1310,13 @@ export default function APIKeys() {
     }
     setEditingKey(null);
     setEditForm(initialEditForm);
+    setEditBaseline(initialEditForm);
     setEditTab("basic");
-    setEditDirty(false);
     setScopeUsage([]);
   };
 
   const updateEditForm = (patch: Partial<EditKeyFormState>) => {
     setEditForm((current) => ({ ...current, ...patch }));
-    setEditDirty(true);
   };
 
   const updateEditUpstreamChannel = (upstreamChannel: UpstreamChannel) => {
@@ -1301,12 +1336,11 @@ export default function APIKeys() {
         ),
       },
     }));
-    setEditDirty(true);
   };
 
   const handleSaveEdit = async (event?: FormEvent<HTMLFormElement>) => {
     event?.preventDefault();
-    if (!editingKey) return;
+    if (!editingKey || !editDirty || saving) return;
     const trimmed = editForm.name.trim();
     if (!trimmed) {
       showToast(t("apiKeys.nameRequired"), "error");
@@ -1314,48 +1348,42 @@ export default function APIKeys() {
     }
     setSaving(true);
     try {
-      const quotaLimit = parseQuotaLimit(editForm.quotaLimit, t);
-      const expirationPayload = buildExpirationPayload(editForm, t, {
-        clearNever: true,
-      });
-      const limitsPayload = {
-        ...editingKey.limits,
-        ...limitsFormToPayload(editForm.limits, t),
-      };
-      const saved = await api.updateAPIKey(editingKey.id, {
-        name: trimmed,
-        quota_limit: quotaLimit,
-        allowed_group_ids: editForm.allowedGroupIds,
-        limits: limitsPayload,
-        ...expirationPayload,
-      });
+      const patch: UpdateAPIKeyRequest = {};
+      if (editChanges.name) patch.name = trimmed;
+      if (editChanges.quota) patch.quota_limit = parseQuotaLimit(editForm.quotaLimit, t);
+      if (editChanges.groups) patch.allowed_group_ids = editForm.allowedGroupIds;
+      if (editChanges.expiration) {
+        Object.assign(patch, buildExpirationPayload(editForm, t, { clearNever: true }));
+      }
+
+      // 只有 ip_allow 支持独立更新。其他限额仍按整组提交，省略未改动的白名单。
+      const ipAllow = ipAllowToPayload(editForm.limits.ipAllow, editBaseline.limits.ipAllow, t);
+      if (editChanges.otherLimits) {
+        patch.limits = {
+          ...editingKey.limits,
+          ...limitsFormToPayload(editForm.limits, t),
+          ip_allow: ipAllow,
+        };
+      } else if (ipAllow !== undefined) {
+        patch.limits = { ip_allow: ipAllow };
+      }
+      const saved = await api.updateAPIKey(editingKey.id, patch);
 
       // 乐观更新列表行，再静默同步
       setData((current) => ({
         ...current,
         keys: current.keys.map((item) => {
           if (item.id !== editingKey.id) return item;
-          const nextExpires =
-            "expires_at" in expirationPayload
-              ? (expirationPayload.expires_at as string | null | undefined)
-              : "expires_in_days" in expirationPayload &&
-                  expirationPayload.expires_in_days
-                ? new Date(
-                    Date.now() +
-                      Number(expirationPayload.expires_in_days) *
-                        24 *
-                        60 *
-                        60 *
-                        1000,
-                  ).toISOString()
-                : item.expires_at;
+          const nextExpires = patch.expires_in_days
+            ? new Date(Date.now() + patch.expires_in_days * 86_400_000).toISOString()
+            : patch.expires_at !== undefined ? patch.expires_at : item.expires_at;
           return {
             ...item,
-            name: trimmed,
-            quota_limit: quotaLimit,
-            allowed_group_ids: editForm.allowedGroupIds,
-            limits: saved.limits ?? limitsPayload,
-            expires_at: nextExpires ?? null,
+            name: patch.name ?? item.name,
+            quota_limit: patch.quota_limit ?? item.quota_limit,
+            allowed_group_ids: patch.allowed_group_ids ?? item.allowed_group_ids,
+            limits: saved.limits ?? item.limits,
+            expires_at: nextExpires,
           };
         }),
       }));
@@ -1363,8 +1391,8 @@ export default function APIKeys() {
       showToast(t("apiKeys.keyUpdated"));
       setEditingKey(null);
       setEditForm(initialEditForm);
+      setEditBaseline(initialEditForm);
       setEditTab("basic");
-      setEditDirty(false);
       void reloadSilently();
     } catch (error) {
       showToast(
@@ -1913,6 +1941,7 @@ export default function APIKeys() {
                                   <APIKeyPromptPolicyChip
                                     binding={promptBindingsByKey.get(keyRow.id)}
                                   />
+                                  <APIKeyIPAllowChip count={keyRow.limits?.ip_allow?.length} />
                                   <KeyScopeBudgetChip
                                     items={scopeSummary[String(keyRow.id)]}
                                     t={t}
@@ -2182,6 +2211,7 @@ export default function APIKeys() {
                                           keyRow.id,
                                         )}
                                       />
+                                      <APIKeyIPAllowChip count={keyRow.limits?.ip_allow?.length} />
                                       <KeyScopeBudgetChip
                                         items={scopeSummary[String(keyRow.id)]}
                                         t={t}
@@ -2889,7 +2919,7 @@ export default function APIKeys() {
                             </FormField>
                           ) : editForm.expireMode === "never" ? (
                             <div className="flex items-center rounded-lg border border-border bg-muted/20 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
-                              {t("apiKeys.clearExpirationHint")}
+                              {t(editChanges.expiration ? "apiKeys.clearExpirationHint" : "apiKeys.expireNever")}
                             </div>
                           ) : (
                             <div className="flex items-center rounded-lg border border-border bg-muted/20 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
@@ -3142,6 +3172,7 @@ function limitsFromAPIKey(limits: APIKeyLimits | undefined): LimitsFormState {
   const token30d = formatTokenLimitForForm(limits.token_limit_30d);
   const tokenDaily = formatTokenLimitForForm(limits.token_limit_daily);
   return {
+    ipAllow: ipAllowFromAPIKey(limits.ip_allow),
     modelAllow: Array.isArray(limits.model_allow) ? limits.model_allow : [],
     modelDeny: Array.isArray(limits.model_deny) ? limits.model_deny : [],
     planAllow: Array.isArray(limits.plan_allow) ? limits.plan_allow : [],
@@ -3779,6 +3810,7 @@ function LimitsEditor({
 }) {
   const { t } = useTranslation();
   const hasAny =
+    value.ipAllow.trim() !== "" ||
     value.modelAllow.length > 0 ||
     value.modelDeny.length > 0 ||
     value.planAllow.length > 0 ||
@@ -3821,6 +3853,27 @@ function LimitsEditor({
       <p className="text-[11px] leading-relaxed text-muted-foreground">
         {t("apiKeys.limits.desc")}
       </p>
+
+      <LimitSection
+        icon={<Network className="size-3.5" />}
+        title={t("apiKeys.limits.ipAllow")}
+        description={t("apiKeys.limits.ipAllowHint", { max: MAX_IP_ALLOW_RULES })}
+      >
+        <textarea
+          aria-label={t("apiKeys.limits.ipAllow")}
+          value={value.ipAllow}
+          onChange={(event) => patch({ ipAllow: event.target.value })}
+          rows={3}
+          spellCheck={false}
+          autoCapitalize="none"
+          autoComplete="off"
+          placeholder={"192.0.2.10\n198.51.100.0/24\n2001:db8::/48"}
+          className="block w-full resize-y rounded-md border border-input bg-background px-3 py-2 font-mono text-xs leading-relaxed text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30"
+        />
+        <p className="text-[11px] leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+          {t("apiKeys.limits.ipAllowProxyHint")}
+        </p>
+      </LimitSection>
 
       <LimitSection
         icon={<SlidersHorizontal className="size-3.5" />}
@@ -4811,6 +4864,7 @@ function LimitNumberField({
       </label>
       <div className="relative">
         <Input
+          aria-label={label}
           type="number"
           min="0"
           step={step || "1"}

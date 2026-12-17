@@ -199,6 +199,9 @@ func (h *Handler) handleWSSteer(c *gin.Context, conn *websocket.Conn, registry *
 		if keyErr != nil || key == nil || original == nil || key.Key != original.Key || !key.Enabled || key.IsExpired(time.Now()) || key.Limits.ExternalScheduler {
 			return reject(api.NewAPIError(api.ErrCodeInvalidAuth, "WebSocket authorization changed", api.ErrorTypeAuthentication))
 		}
+		if denied := checkAPIKeyIP(frame, key); denied != nil {
+			return reject(denied)
+		}
 		if key.IsQuotaExhausted() {
 			return reject(api.NewAPIError(api.ErrCodeRateLimitReached, "API key quota exhausted", api.ErrorTypeRateLimit))
 		}

@@ -314,12 +314,8 @@ func (db *DB) lockAPIKeyLimits(ctx context.Context, tx *sql.Tx, keyID int64) (AP
 	return decodeAPIKeyLimits(raw), nil
 }
 
-func (db *DB) validateAPIKeyModelRequestRuleUpdate(ctx context.Context, tx *sql.Tx, keyID int64, rules []APIKeyModelRequestLimit) error {
-	previous, err := db.lockAPIKeyLimits(ctx, tx, keyID)
-	if err != nil {
-		return err
-	}
-	oldRules, err := NormalizeAPIKeyModelRequestLimits(previous.ModelRequestLimits)
+func validateAPIKeyModelRequestRuleUpdate(previous, rules []APIKeyModelRequestLimit) error {
+	oldRules, err := NormalizeAPIKeyModelRequestLimits(previous)
 	if err != nil {
 		return err
 	}

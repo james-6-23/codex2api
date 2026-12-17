@@ -271,7 +271,7 @@ Visit `/admin/` for the built-in management dashboard, plus standalone API-key-s
 | --- | --- | --- |
 | **Dashboard** | `/admin/` | Overview KPIs, request & latency trends, token breakdown, model rankings |
 | **Accounts (Multi-Channel)** | `/admin/accounts` *(+ `/claude`, `/grok`, `/antigravity`, `/kiro`, `/opencode`)* | Import, OAuth sign-in, testing, batch operations, credit flags, scheduler state |
-| **API Keys** | `/admin/api-keys` | Key lifecycle, channel/model/group scoping, USD quotas, weekly model request budgets |
+| **API Keys** | `/admin/api-keys` | Key lifecycle, [client IP allowlists](docs/CONFIGURATION.md#api-key-来源-ip-白名单), channel/model/group scoping, USD quotas, weekly model request budgets |
 | **Proxies** | `/admin/proxies` | Managed proxy pool, sticky bindings, Resin egress status, connectivity checks |
 | **Image Studio** | `/admin/images/studio` | Text-to-image, image-to-image, prompt templates, async job history, server gallery |
 | **Intelligence & Quality Checks** | `/admin/intelligence-check` · `/admin/quality-test` | Automated degradation checks with auto-actions; side-by-side HTML/SVG pelican quality tests |

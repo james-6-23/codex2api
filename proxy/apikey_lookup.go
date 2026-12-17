@@ -49,6 +49,7 @@ func (h *Handler) resolveAPIKeyContext(ctx context.Context, key string) (*databa
 func cloneAPIKeyLookupRow(row *database.APIKeyRow) *database.APIKeyRow {
 	copy := *row
 	copy.AllowedGroupIDs = slices.Clone(row.AllowedGroupIDs)
+	copy.Limits.IPAllow = slices.Clone(row.Limits.IPAllow)
 	copy.Limits.ModelRequestLimits = slices.Clone(row.Limits.ModelRequestLimits)
 	copy.Limits.ModelAllow = slices.Clone(row.Limits.ModelAllow)
 	copy.Limits.ModelDeny = slices.Clone(row.Limits.ModelDeny)

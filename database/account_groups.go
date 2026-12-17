@@ -307,7 +307,13 @@ func pruneDeletedScopeFromAPIKeyLimits(ctx context.Context, tx *sql.Tx, sqlite b
 	if scopeID <= 0 {
 		return nil
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id, COALESCE(limits, '{}') FROM api_keys`)
+	selectLimits := `SELECT id, COALESCE(limits, '{}') FROM api_keys`
+	if !sqlite {
+		// Pruning rewrites the entire JSON. Lock affected keys so a concurrent
+		// limits edit cannot be overwritten with an older IP policy.
+		selectLimits += ` WHERE limits->'scope_limits' IS NOT NULL ORDER BY id FOR UPDATE`
+	}
+	rows, err := tx.QueryContext(ctx, selectLimits)
 	if err != nil {
 		return err
 	}
@@ -344,7 +350,11 @@ func pruneDeletedScopeFromAPIKeyLimits(ctx context.Context, tx *sql.Tx, sqlite b
 		query = `UPDATE api_keys SET limits = ? WHERE id = ?`
 	}
 	for _, item := range updates {
-		if _, err := tx.ExecContext(ctx, query, encodeAPIKeyLimits(item.limits), item.id); err != nil {
+		payload, err := encodeAPIKeyLimits(item.limits)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, query, payload, item.id); err != nil {
 			return err
 		}
 	}

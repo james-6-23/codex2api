@@ -20,6 +20,7 @@ const (
 	ErrCodeInvalidAPIKey     ErrorCode = "invalid_api_key"
 	ErrCodeInsufficientScope ErrorCode = "insufficient_scope"
 	ErrCodeInvalidAuth       ErrorCode = "invalid_auth"
+	ErrCodeIPNotAllowed      ErrorCode = "ip_not_allowed"
 
 	// Request errors
 	ErrCodeInvalidRequest             ErrorCode = "invalid_request"
@@ -108,6 +109,7 @@ var (
 	// Authentication errors
 	ErrMissingAPIKey = NewAPIError(ErrCodeMissingAPIKey, "Missing Authorization header", ErrorTypeAuthentication)
 	ErrInvalidAPIKey = NewAPIError(ErrCodeInvalidAPIKey, "Invalid API key provided", ErrorTypeAuthentication)
+	ErrIPNotAllowed  = NewAPIError(ErrCodeIPNotAllowed, "Client IP is not allowed for this API key", ErrorTypePermission)
 
 	// Request validation errors
 	ErrInvalidRequest = NewAPIError(ErrCodeInvalidRequest, "Invalid request", ErrorTypeInvalidRequest)
@@ -125,6 +127,8 @@ func HTTPStatusCode(code ErrorCode) int {
 	switch code {
 	case ErrCodeMissingAPIKey, ErrCodeInvalidAPIKey, ErrCodeInvalidAuth, ErrCodeInsufficientScope:
 		return http.StatusUnauthorized
+	case ErrCodeIPNotAllowed:
+		return http.StatusForbidden
 	case ErrCodeRateLimitReached:
 		return http.StatusTooManyRequests
 	case ErrCodeResourceNotFound:

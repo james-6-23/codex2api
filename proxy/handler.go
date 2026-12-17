@@ -3544,6 +3544,20 @@ func (h *Handler) authMiddleware() gin.HandlerFunc {
 	return h.authMiddlewareWithQuotaRead(false)
 }
 
+// Cache the key policy, never the decision. Gin resolves the client through
+// the same trusted proxy chain used for usage logs and connection limits.
+func checkAPIKeyIP(c *gin.Context, row *database.APIKeyRow) *api.APIError {
+	if len(row.Limits.IPAllow) == 0 {
+		return nil
+	}
+	ip := c.ClientIP()
+	if row.Limits.AllowsIP(ip) {
+		return nil
+	}
+	security.SecurityAuditLog("AUTH_FAILED_IP_NOT_ALLOWED", fmt.Sprintf("key_id=%d ip=%s", row.ID, security.SanitizeLog(ip)))
+	return api.ErrIPNotAllowed
+}
+
 func (h *Handler) authMiddlewareWithQuotaRead(allowQuotaRead bool) gin.HandlerFunc {
 	allowAnonymous := h.cfg != nil && h.cfg.AllowAnonymousV1
 	return func(c *gin.Context) {
@@ -3614,6 +3628,11 @@ func (h *Handler) authMiddlewareWithQuotaRead(allowQuotaRead bool) gin.HandlerFu
 			maskedKey := security.MaskAPIKey(key)
 			security.SecurityAuditLog("AUTH_FAILED_EXPIRED_KEY", fmt.Sprintf("path=%s ip=%s key=%s", c.Request.URL.Path, c.ClientIP(), maskedKey))
 			api.SendError(c, api.NewAPIError(api.ErrCodeInvalidAuth, "API key has expired", api.ErrorTypeAuthentication))
+			c.Abort()
+			return
+		}
+		if err := checkAPIKeyIP(c, apiKeyRow); err != nil {
+			api.SendError(c, err)
 			c.Abort()
 			return
 		}

@@ -184,7 +184,7 @@ X-Codex2API-Affinity-Key: tenant-user-or-conversation-id
 
 **配置方式:**
 
-1. 通过管理后台 `/admin/settings` 页面配置
+1. 在管理后台 `/admin/api-keys` 创建或编辑密钥。可为每把密钥单独设置[来源 IP 白名单](CONFIGURATION.md#api-key-来源-ip-白名单)。启用后，未匹配或无法识别的客户端 IP 会收到 HTTP 403，错误类型为 `permission_error`，错误码为 `ip_not_allowed`。
 2. 普通公共接口仅在没有配置任何 API Key 且显式开启 `CODEX_ALLOW_ANONYMOUS=true` 时允许匿名访问；默认禁止。异步图片任务要求后台创建的 API Key。
 
 ### Admin Secret 认证
@@ -2265,10 +2265,12 @@ HTTP `/v1/*` 响应的 `X-Codex2API-Request-ID` 对应下方可检索的 `reques
 ```json
 {
   "name": "production",
-  "key": "sk-custom-key",
   "quota_limit": 10,
   "expires_in_days": 30,
-  "allowed_group_ids": [1]
+  "allowed_group_ids": [1],
+  "limits": {
+    "ip_allow": ["192.0.2.10", "198.51.100.0/24", "2001:db8:42::/48"]
+  }
 }
 ```
 
@@ -2280,6 +2282,7 @@ HTTP `/v1/*` 响应的 `X-Codex2API-Request-ID` 对应下方可检索的 `reques
 | expires_at          | string    | 否   | RFC3339 或本地日期时间                 |
 | expires_in_days     | number    | 否   | N 天后过期；0 表示不过期               |
 | allowed_group_ids   | integer[] | 否   | 允许调度的账号分组；空数组表示全部分组 |
+| limits.ip_allow     | string[]  | 否   | 最多 128 个 IPv4、IPv6 地址或 CIDR 网段，任意一项匹配即可。省略或传 `[]` 表示不限来源 |
 
 **响应:**
 
@@ -2291,13 +2294,21 @@ HTTP `/v1/*` 响应的 `X-Codex2API-Request-ID` 对应下方可检索的 `reques
   "quota_limit": 10,
   "quota_used": 0,
   "expires_at": "2026-06-12T00:00:00Z",
-  "allowed_group_ids": [1]
+  "allowed_group_ids": [1],
+  "limits": {
+    "allow_live": true,
+    "ip_allow": ["192.0.2.10", "198.51.100.0/24", "2001:db8:42::/48"]
+  }
 }
 ```
 
 #### PATCH /api/admin/keys/:id
 
 编辑 API 密钥名称、额度、过期时间和允许账号分组。字段省略时保持原值。
+
+只更新来源 IP 白名单时，发送 `{"limits":{"ip_allow":["192.0.2.10","2001:db8:42::/48"]}}` 即可保留其他限额和权限。发送 `{"limits":{"ip_allow":[]}}` 可解除 IP 限制。提交其他 `limits` 字段时请沿用原有的整组替换方式，其中省略的 `ip_allow` 会保留。
+
+创建和更新均会去重并将 CIDR 规范为网络地址。非法地址、空字符串、`null`、重复的 `ip_allow` 字段或超出条数上限会使整个请求返回 400。请在管理接口中查看保存后的规则，公共用量页不会展示这些地址。
 
 **请求:**
 
@@ -2317,6 +2328,7 @@ HTTP `/v1/*` 响应的 `X-Codex2API-Request-ID` 对应下方可检索的 `reques
 | expires_at          | string/null | 新过期时间；null 清除过期时间          |
 | expires_in_days     | number      | N 天后过期；0 清除过期时间             |
 | allowed_group_ids   | integer[]   | 允许调度的账号分组；空数组表示全部分组 |
+| limits.ip_allow     | string[]    | 省略保留当前白名单，`[]` 清空 |
 
 **响应:**
 

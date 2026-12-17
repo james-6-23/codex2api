@@ -332,6 +332,11 @@ func (h *Handler) forwardResponsesWebSocketTurn(c *gin.Context, conn *websocket.
 	resetPromptRequestSecurityFrame(c)
 	resetPromptPolicyRequestCorrelationID(c)
 	resetUpstreamRequestTrace(c)
+	quotaParentRequest := c.Request
+	if apiErr := h.refreshResponsesWSKeyPolicy(c); apiErr != nil {
+		return writeResponsesWSErrorForContext(c, conn, apiErr)
+	}
+	defer func() { c.Request = quotaParentRequest }()
 	if h.promptRequestRecordingEnabled() {
 		finish := h.beginPromptRequest(c, rawPayload, "application/json", "websocket")
 		defer func() {
@@ -341,11 +346,6 @@ func (h *Handler) forwardResponsesWebSocketTurn(c *gin.Context, conn *websocket.
 			finish(0)
 		}()
 	}
-	quotaParentRequest := c.Request
-	if err := h.refreshAPIKeyModelRequestQuotaTurn(c); err != nil {
-		return writeResponsesWSErrorForContext(c, conn, apiKeyModelRequestError(err).apiErr)
-	}
-	defer func() { c.Request = quotaParentRequest }()
 	multiAgentV2State := &codexMultiAgentV2State{}
 	if codexMultiAgentV2CompatEnabled() {
 		c.Request = c.Request.WithContext(withCodexMultiAgentV2State(c.Request.Context(), multiAgentV2State))

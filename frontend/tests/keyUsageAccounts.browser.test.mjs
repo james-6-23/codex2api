@@ -121,6 +121,99 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
   })
 }
 
+test('key editor isolates IP changes from concurrent quota edits and untouched expiry seconds', async t => {
+  const page = await browser.newPage()
+  t.after(() => page.close())
+  page.setDefaultTimeout(5000)
+  const writes = []
+  const key = {
+    id: 10, name: 'ip-test', key: 'sk-fixture', status: 'active',
+    quota_limit: 0, quota_used: 0, total_used: 0, allowed_group_ids: [],
+    expires_at: '2099-01-01T12:00:55Z', created_at: '2026-01-01T00:00:00Z',
+    limits: { ip_allow: ['192.0.2.1'], rpm: 0, allow_live: true },
+  }
+  await page.route('http://portal.test/**', async route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (path === '/') return route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' })
+    if (path === '/api/admin/keys') return route.fulfill({ json: { keys: [key] } })
+    if (path === '/api/admin/keys/10' && request.method() === 'PATCH') {
+      const patch = request.postDataJSON()
+      writes.push(patch)
+      const { limits, ...fields } = patch
+      Object.assign(key, fields)
+      if (limits) key.limits = { ...key.limits, ...limits }
+      return route.fulfill({ json: { limits: key.limits } })
+    }
+    return route.fulfill({ json: { groups: [], models: [], channels: ['codex'], bindings: [], concurrency: {} } })
+  })
+  await page.goto('http://portal.test/')
+  await page.evaluate(() => {
+    localStorage.setItem('lang', 'zh')
+    window.__keyEditor = true
+  })
+  await page.addStyleTag({ content: css })
+  await page.addScriptTag({ content: script })
+  const dialog = page.getByRole('dialog')
+  const ip = dialog.getByRole('textbox', { name: '来源 IP 白名单' })
+  const save = dialog.getByRole('button', { name: '保存', exact: true })
+  const open = async () => {
+    await page.getByRole('button', { name: '编辑', exact: true }).click()
+    await dialog.getByRole('tab', { name: '高级限额' }).click()
+    await ip.waitFor()
+  }
+  const submit = async () => {
+    const loaded = page.waitForResponse(response => response.url() === 'http://portal.test/api/admin/keys')
+    await save.click()
+    await loaded
+    await dialog.waitFor({ state: 'hidden' })
+  }
+  await open()
+  assert.equal(await ip.inputValue(), '192.0.2.1')
+  key.quota_limit = 18
+  key.limits.rpm = 60
+  await ip.fill('192.0.2.5, 2001:db8::/64')
+  await submit()
+  assert.deepEqual(writes[0], { limits: { ip_allow: ['192.0.2.5', '2001:db8::/64'] } })
+  assert.equal(key.quota_limit, 18)
+  assert.equal(key.limits.rpm, 60)
+  assert.equal(key.expires_at, '2099-01-01T12:00:55Z')
+
+  await open()
+  assert.equal(await ip.inputValue(), '192.0.2.5\n2001:db8::/64')
+  await ip.fill('192.0.2.5， 2001:db8::/64')
+  assert.equal(await save.isDisabled(), true)
+  await ip.fill('')
+  await submit()
+  assert.deepEqual(writes[1], { limits: { ip_allow: [] } })
+
+  await open()
+  key.limits.ip_allow = ['198.51.100.8']
+  const rpm = dialog.getByRole('spinbutton', { name: '每分钟请求', exact: true })
+  await rpm.fill('15')
+  await submit()
+  assert.equal(writes[2].limits.rpm, 15)
+  assert.equal(writes[2].limits.allow_live, true)
+  assert.equal('ip_allow' in writes[2].limits, false)
+  assert.deepEqual(key.limits.ip_allow, ['198.51.100.8'])
+  assert.equal(key.expires_at, '2099-01-01T12:00:55Z')
+
+  await open()
+  await ip.fill('203.0.113.1')
+  await rpm.fill('30')
+  await submit()
+  assert.equal(writes[3].limits.rpm, 30)
+  assert.deepEqual(writes[3].limits.ip_allow, ['203.0.113.1'])
+  assert.equal('expires_at' in writes[3], false)
+
+  await open()
+  await ip.fill('203.0.113.2')
+  await dialog.getByRole('tab', { name: '基本设置' }).click()
+  await dialog.getByRole('textbox', { name: '名称', exact: true }).fill('renamed')
+  await submit()
+  assert.deepEqual(writes[4], { name: 'renamed', limits: { ip_allow: ['203.0.113.2'] } })
+})
+
 test('key permissions retain an in-flight save across edit tabs', async t => {
   const page = await browser.newPage()
   page.setDefaultTimeout(5000)

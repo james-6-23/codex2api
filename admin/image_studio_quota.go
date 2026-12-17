@@ -67,6 +67,9 @@ func (h *Handler) GetPortalImageQuota(c *gin.Context) {
 		writeError(c, http.StatusUnauthorized, "API Key 已停用")
 		return
 	}
+	if !allowPublicAPIKeyIP(c, row) {
+		return
+	}
 	result := imageStudioQuotaResponse{
 		QuotaLimit: row.QuotaLimit,
 		QuotaUsed:  row.QuotaUsed,

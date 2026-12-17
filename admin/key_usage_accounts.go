@@ -490,6 +490,9 @@ func (h *Handler) ResetPublicKeyUsageAccountCredits(c *gin.Context) {
 		writeError(c, http.StatusForbidden, "账号授权已变更")
 		return
 	}
+	if !allowPublicAPIKeyIP(c, row) {
+		return
+	}
 	accountRow, err := h.db.GetAccountByID(ctx, id)
 	if err != nil {
 		writeError(c, http.StatusNotFound, "账号不存在或无权访问")

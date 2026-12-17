@@ -19,8 +19,8 @@ import (
 
 const (
 	// Bump when the cached authentication schema or its semantics change.
-	apiKeyAuthSnapshotVersion = 1
-	apiKeyAuthNamespace       = "api-key-auth-v1"
+	apiKeyAuthSnapshotVersion = 2
+	apiKeyAuthNamespace       = "api-key-auth-v2"
 	apiKeyAuthL1TTL           = 15 * time.Second
 	apiKeyAuthL2TTL           = 5 * time.Minute
 	apiKeyAuthRevisionTTL     = 250 * time.Millisecond

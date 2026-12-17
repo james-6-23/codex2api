@@ -82,6 +82,9 @@ func (h *Handler) portalAPIKeyAuthFallback() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
+		if !allowPublicAPIKeyIP(c, row) {
+			return
+		}
 		if row.IsExpired(time.Now()) {
 			writeError(c, http.StatusUnauthorized, "API Key 已过期")
 			c.Abort()

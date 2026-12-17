@@ -123,6 +123,7 @@ func expireAuthRevision(a *apiKeyAuthCache) {
 
 func TestAPIKeyAuthCacheLayersAndQuota(t *testing.T) {
 	db := newAuthCacheTestDB()
+	db.row.Limits.IPAllow = []string{"192.0.2.0/24"}
 	db.row.QuotaLimit = 10
 	db.row.QuotaUsed = 1
 	backend := &authCacheTestBackend{TokenCache: cache.NewMemory(1)}
@@ -135,6 +136,7 @@ func TestAPIKeyAuthCacheLayersAndQuota(t *testing.T) {
 		t.Fatalf("cold auth: %v %v", ok, err)
 	}
 	row.Limits.ModelAllow[0] = "tampered"
+	row.Limits.IPAllow[0] = "tampered"
 	row.AllowedGroupIDs[0] = 99
 	db.mu.Lock()
 	db.row.QuotaUsed = 10
@@ -143,6 +145,9 @@ func TestAPIKeyAuthCacheLayersAndQuota(t *testing.T) {
 	if err != nil || !ok || !row.IsQuotaExhausted() || row.Limits.ModelAllow[0] != "gpt-5.4" || row.AllowedGroupIDs[0] != 3 {
 		t.Fatalf("L1 clone/usage: %+v %v", row, err)
 	}
+	if !row.Limits.AllowsIP("192.0.2.1") || row.Limits.AllowsIP("198.51.100.1") {
+		t.Fatal("local snapshot lost the IP policy or shared a mutable slice")
+	}
 	if db.loads != 1 || db.quotaReads != 2 || backend.reads.Load() != 1 {
 		t.Fatalf("unexpected I/O: loads=%d quota=%d Redis=%d", db.loads, db.quotaReads, backend.reads.Load())
 	}
@@ -150,6 +155,9 @@ func TestAPIKeyAuthCacheLayersAndQuota(t *testing.T) {
 	row, ok, err = b.resolve(ctx, key)
 	if err != nil || !ok || row.QuotaUsed != 10 || db.loads != 1 || b.remoteHits.Load() != 1 {
 		t.Fatalf("L2 auth failed: %v %v", ok, err)
+	}
+	if !row.Limits.AllowsIP("192.0.2.1") || row.Limits.AllowsIP("198.51.100.1") {
+		t.Fatal("shared snapshot lost the IP policy")
 	}
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
 	raw, _, err := backend.GetRuntime(ctx, apiKeyAuthNamespace, authSnapshotKey(db.state, digest))
@@ -366,14 +374,14 @@ func TestAPIKeyAuthCacheRejectsWrongOwnerAndVersion(t *testing.T) {
 			row := cloneAPIKeyLookupRow(db.row)
 			row.Key = ""
 			row.Enabled = false
-			record := apiKeyAuthRecord{Version: 1, Generation: 1, Scope: db.state.Namespace, KeyDigest: digest, ExpiresAt: time.Now().Add(time.Minute), Row: row}
+			record := apiKeyAuthRecord{Version: apiKeyAuthSnapshotVersion, Generation: 1, Scope: db.state.Namespace, KeyDigest: digest, ExpiresAt: time.Now().Add(time.Minute), Row: row}
 			switch kind {
 			case "owner":
 				record.KeyDigest = "another-key"
 			case "scope":
 				record.Scope = "another-database"
 			case "version":
-				record.Version = 2
+				record.Version = 1 // Predates IP allowlists.
 			case "expired":
 				record.ExpiresAt = time.Now().Add(-time.Second)
 			}

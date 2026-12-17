@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { ShieldAlert, ShieldCheck, ShieldOff } from "lucide-react";
+import { Network, ShieldAlert, ShieldCheck, ShieldOff } from "lucide-react";
 import type {
   APIKeyLimits,
   APIKeyScopeSummaryItem,
@@ -98,6 +98,18 @@ export function APIKeyPromptPolicyChip({
       aria-label={fullTitle}
     >
       <ShieldCheck className="size-3 shrink-0" />
+    </span>
+  );
+}
+
+export function APIKeyIPAllowChip({ count }: { count?: number }) {
+  const { t } = useTranslation();
+  if (!count) return null;
+  const label = t("apiKeys.limits.ipAllowBadge", { count });
+  return (
+    <span className="ak-policy-chip" data-tone="info" title={label}>
+      <Network className="size-3 shrink-0" aria-hidden="true" />
+      <span className="truncate">{label}</span>
     </span>
   );
 }

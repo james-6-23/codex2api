@@ -726,7 +726,8 @@ func scanAPIKeyRow(scanner interface {
 }
 
 // decodeAPIKeyLimits 把 SQL 取出来的 JSONB / TEXT 值解到 APIKeyLimits。
-// 空值 / 非法 JSON 一律返回零值,避免 nil panic。
+// 旧数据可以没有 ip_allow。损坏的策略必须保留非空、拒绝所有来源的限制，
+// 避免鉴权缓存将其当作不受限的 Key。管理员可以显式设置新列表来修复。
 func decodeAPIKeyLimits(raw interface{}) APIKeyLimits {
 	data := bytesFromDBValue(raw)
 	if len(data) == 0 {
@@ -736,20 +737,29 @@ func decodeAPIKeyLimits(raw interface{}) APIKeyLimits {
 	if trimmed == "" || trimmed == "{}" || trimmed == "null" {
 		return APIKeyLimits{}
 	}
-	var out APIKeyLimits
-	if err := json.Unmarshal(data, &out); err != nil {
-		return APIKeyLimits{}
+	var stored struct {
+		APIKeyLimits
+		IPAllow APIKeyIPAllowInput `json:"ip_allow"`
 	}
-	return out
+	if err := json.Unmarshal(data, &stored); err != nil {
+		stored.IPAllow = []string{"invalid"}
+	}
+	stored.APIKeyLimits.IPAllow = stored.IPAllow
+	return stored.APIKeyLimits
 }
 
-func encodeAPIKeyLimits(l APIKeyLimits) string {
+func encodeAPIKeyLimits(l APIKeyLimits) (string, error) {
 	if l.IsZero() {
-		return "{}"
+		return "{}", nil
 	}
+	ipAllow, err := NormalizeAPIKeyIPAllow(l.IPAllow)
+	if err != nil {
+		return "", err
+	}
+	l.IPAllow = ipAllow
 	b, err := json.Marshal(l)
 	if err != nil {
-		return "{}"
+		return "", fmt.Errorf("encode API key limits: %w", err)
 	}
-	return string(b)
+	return string(b), nil
 }

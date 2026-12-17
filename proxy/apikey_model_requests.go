@@ -63,15 +63,17 @@ func (h *Handler) attachAPIKeyModelRequestQuota(c *gin.Context, newTurn bool) {
 	c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), apiKeyModelRequestContextKey{}, state))
 }
 
-func (h *Handler) refreshAPIKeyModelRequestQuotaTurn(c *gin.Context) error {
+func (h *Handler) refreshResponsesWSKeyPolicy(c *gin.Context) *api.APIError {
 	row := apiKeyRowFromContext(c)
 	if row != nil && row.ID > 0 && h.db != nil {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
 		defer cancel()
 		fresh, err := h.db.GetAPIKeyByID(ctx, row.ID)
-		if err != nil {
-			return &apiKeyModelRequestQuotaError{http.StatusServiceUnavailable,
-				api.NewAPIError(api.ErrCodeServiceUnavailable, "Model request quota configuration is unavailable", api.ErrorTypeServer)}
+		if err != nil || fresh == nil {
+			return api.NewAPIError(api.ErrCodeServiceUnavailable, "Model request quota configuration is unavailable", api.ErrorTypeServer)
+		}
+		if denied := checkAPIKeyIP(c, fresh); denied != nil {
+			return denied
 		}
 		// A long-lived socket must observe newly added budgets as well as limit
 		// changes. Keep other existing connection admission behavior unchanged.

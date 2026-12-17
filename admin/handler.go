@@ -8879,14 +8879,14 @@ func (h *Handler) ListAPIKeys(c *gin.Context) {
 }
 
 type createKeyReq struct {
-	Name            string              `json:"name"`
-	Key             string              `json:"key"`
-	QuotaLimit      *float64            `json:"quota_limit"`
-	Quota           *float64            `json:"quota"`
-	ExpiresAt       string              `json:"expires_at"`
-	ExpiresInDays   *int                `json:"expires_in_days"`
-	AllowedGroupIDs json.RawMessage     `json:"allowed_group_ids"`
-	Limits          *createAPIKeyLimits `json:"limits"`
+	Name            string            `json:"name"`
+	Key             string            `json:"key"`
+	QuotaLimit      *float64          `json:"quota_limit"`
+	Quota           *float64          `json:"quota"`
+	ExpiresAt       string            `json:"expires_at"`
+	ExpiresInDays   *int              `json:"expires_in_days"`
+	AllowedGroupIDs json.RawMessage   `json:"allowed_group_ids"`
+	Limits          apiKeyLimitsInput `json:"limits"`
 }
 
 // generateKey 生成随机 API Key
@@ -8900,9 +8900,10 @@ func generateKey() (string, error) {
 
 // CreateAPIKey 创建新 API 密钥（增强版，带输入验证）
 func (h *Handler) CreateAPIKey(c *gin.Context) {
-	var req createKeyReq
-	if err := c.ShouldBindJSON(&req); err != nil {
-		req.Name = ""
+	req, err := decodeAPIKeyMutation[createKeyReq](c.Request)
+	if err != nil {
+		writeError(c, http.StatusBadRequest, err.Error())
+		return
 	}
 
 	// 输入验证和清理
@@ -8986,7 +8987,12 @@ func (h *Handler) CreateAPIKey(c *gin.Context) {
 	}
 
 	limits := sanitizeAPIKeyLimits(req.Limits.withDefaults())
-	if req.Limits != nil {
+	if req.Limits.set {
+		limits.IPAllow, err = database.NormalizeAPIKeyIPAllow(limits.IPAllow)
+		if err != nil {
+			writeError(c, http.StatusBadRequest, err.Error())
+			return
+		}
 		limits.ModelRequestLimits, err = normalizeAdminAPIKeyModelRequestLimits(req.Limits.ModelRequestLimits, nil)
 		if err != nil {
 			writeError(c, http.StatusBadRequest, err.Error())
@@ -9044,19 +9050,20 @@ func (h *Handler) CreateAPIKey(c *gin.Context) {
 		QuotaUsed:       0,
 		ExpiresAt:       expiresAtResponse,
 		AllowedGroupIDs: dedupeInt64(allowedGroupIDs.Values),
+		Limits:          limits,
 	})
 }
 
 type updateAPIKeyReq struct {
-	Name            *string                `json:"name"`
-	QuotaLimit      json.RawMessage        `json:"quota_limit"`
-	Quota           json.RawMessage        `json:"quota"`
-	ResetQuota      *bool                  `json:"reset_quota"`
-	ExpiresAt       json.RawMessage        `json:"expires_at"`
-	ExpiresInDays   *int                   `json:"expires_in_days"`
-	AllowedGroupIDs json.RawMessage        `json:"allowed_group_ids"`
-	Limits          *database.APIKeyLimits `json:"limits"`
-	Enabled         *bool                  `json:"enabled"`
+	Name            *string           `json:"name"`
+	QuotaLimit      json.RawMessage   `json:"quota_limit"`
+	Quota           json.RawMessage   `json:"quota"`
+	ResetQuota      *bool             `json:"reset_quota"`
+	ExpiresAt       json.RawMessage   `json:"expires_at"`
+	ExpiresInDays   *int              `json:"expires_in_days"`
+	AllowedGroupIDs json.RawMessage   `json:"allowed_group_ids"`
+	Limits          apiKeyLimitsInput `json:"limits"`
+	Enabled         *bool             `json:"enabled"`
 }
 
 func (h *Handler) UpdateAPIKey(c *gin.Context) {
@@ -9065,11 +9072,9 @@ func (h *Handler) UpdateAPIKey(c *gin.Context) {
 		writeError(c, http.StatusBadRequest, "无效 ID")
 		return
 	}
-	var req updateAPIKeyReq
-	decoder := json.NewDecoder(c.Request.Body)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&req); err != nil {
-		writeError(c, http.StatusBadRequest, "请求格式错误")
+	req, err := decodeAPIKeyMutation[updateAPIKeyReq](c.Request)
+	if err != nil {
+		writeError(c, http.StatusBadRequest, err.Error())
 		return
 	}
 	allowedGroupIDs, err := parseOptionalIntegerSliceField(req.AllowedGroupIDs, "allowed_group_ids")
@@ -9154,8 +9159,14 @@ func (h *Handler) UpdateAPIKey(c *gin.Context) {
 		update.Enabled = *req.Enabled
 		update.EnabledSet = true
 	}
-	if req.Limits != nil {
-		update.Limits = sanitizeAPIKeyLimits(*req.Limits)
+	if req.Limits.set {
+		update.IPAllowOnly = req.Limits.ipAllowOnly
+		update.Limits = sanitizeAPIKeyLimits(req.Limits.APIKeyLimits)
+		update.Limits.IPAllow, err = database.NormalizeAPIKeyIPAllow(update.Limits.IPAllow)
+		if err != nil {
+			writeError(c, http.StatusBadRequest, err.Error())
+			return
+		}
 		update.Limits.ModelRequestLimits, err = normalizeAdminAPIKeyModelRequestLimits(req.Limits.ModelRequestLimits, row.Limits.ModelRequestLimits)
 		if err != nil {
 			writeError(c, http.StatusBadRequest, err.Error())
@@ -9178,7 +9189,7 @@ func (h *Handler) UpdateAPIKey(c *gin.Context) {
 	if allowedGroupIDs.Set && h.store != nil {
 		h.store.SetAPIKeyAllowedGroups(id, allowedGroupValues)
 	}
-	if update.LimitsSet && h.store != nil {
+	if update.LimitsSet && !update.IPAllowOnly && h.store != nil {
 		h.store.SetAPIKeyNoAffinityGroups(id, update.Limits.NoAffinityGroupIDs)
 		h.store.SetAPIKeyAllowedPlans(id, update.Limits.PlanAllow)
 	}
@@ -9189,6 +9200,15 @@ func (h *Handler) UpdateAPIKey(c *gin.Context) {
 	savedLimits := row.Limits
 	if update.LimitsSet {
 		savedLimits = update.Limits
+		// 这两种更新由数据库持锁合并，返回实际保存的规则，避免带回旧快照。
+		if update.IPAllowOnly || update.Limits.IPAllow == nil {
+			current, err := h.db.GetAPIKeyByID(ctx, id)
+			if err != nil {
+				writeInternalError(c, err)
+				return
+			}
+			savedLimits = current.Limits
+		}
 	}
 	c.JSON(http.StatusOK, gin.H{"message": i18n.ForRequest(c.Request, "API Key 已更新"), "limits": savedLimits})
 }
@@ -9217,6 +9237,7 @@ func sanitizeAPIKeyLimits(in database.APIKeyLimits) database.APIKeyLimits {
 		return out
 	}
 	out := database.APIKeyLimits{
+		IPAllow:                in.IPAllow,
 		ModelAllow:             clean(in.ModelAllow),
 		ModelDeny:              clean(in.ModelDeny),
 		PlanAllow:              cleanPlanAllow(in.PlanAllow),

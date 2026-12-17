@@ -52,5 +52,18 @@ func (h *Handler) publicAPIKeyUsageRow(c *gin.Context, ctx context.Context) *dat
 		writeError(c, http.StatusUnauthorized, "API Key 已停用")
 		return nil
 	}
+	if !allowPublicAPIKeyIP(c, row) {
+		return nil
+	}
 	return row
+}
+
+// 公共用量页和生图门户的独立鉴权也必须遵循代理相同的可信代理策略。
+func allowPublicAPIKeyIP(c *gin.Context, row *database.APIKeyRow) bool {
+	if row.Limits.AllowsIP(c.ClientIP()) {
+		return true
+	}
+	writeError(c, http.StatusForbidden, "当前 IP 无权使用此 API Key")
+	c.Abort()
+	return false
 }

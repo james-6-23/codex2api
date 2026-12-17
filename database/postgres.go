@@ -1921,6 +1921,7 @@ type APIKeyLimits struct {
 	ModelAllow         []string                  `json:"model_allow,omitempty"`
 	ModelDeny          []string                  `json:"model_deny,omitempty"`
 	PlanAllow          []string                  `json:"plan_allow,omitempty"`
+	IPAllow            []string                  `json:"ip_allow,omitempty"` // Client IPs and CIDRs. Empty means unrestricted.
 	// NoAffinityGroupIDs 指定未携带 Codex 引擎指纹或 X-Codex2API-Affinity-Key 的请求使用的账号分组。
 	// 空表示不启用分流，继续沿用 AllowedGroupIDs 的现有行为。
 	NoAffinityGroupIDs []int64 `json:"no_affinity_group_ids,omitempty"`
@@ -2082,7 +2083,7 @@ func (l APIKeyLimits) ResolveChatCompletionsPolicy() string {
 
 // IsZero 判断是否为空 limits(全部字段都未配置)
 func (l APIKeyLimits) IsZero() bool {
-	return len(l.ModelAllow) == 0 && len(l.ModelDeny) == 0 && len(l.PlanAllow) == 0 &&
+	return len(l.ModelAllow) == 0 && len(l.ModelDeny) == 0 && len(l.PlanAllow) == 0 && len(l.IPAllow) == 0 &&
 		len(l.NoAffinityGroupIDs) == 0 &&
 		l.RPM == 0 && l.RPD == 0 && l.MaxConcurrency == 0 &&
 		l.CostLimit5h == 0 && l.CostLimit7d == 0 && l.CostLimit30d == 0 && l.CostLimitDaily == 0 &&
@@ -2119,6 +2120,7 @@ type APIKeyUpdate struct {
 	AllowedGroupIDsSet bool
 	Limits             APIKeyLimits
 	LimitsSet          bool
+	IPAllowOnly        bool // With LimitsSet, patch only IPAllow on the locked row.
 	Enabled            bool
 	EnabledSet         bool
 }
@@ -2177,6 +2179,10 @@ func (db *DB) InsertAPIKeyWithOptions(ctx context.Context, input APIKeyInput) (i
 		return 0, err
 	}
 	input.Limits.ModelRequestLimits = rules
+	payload, err := encodeAPIKeyLimits(input.Limits)
+	if err != nil {
+		return 0, err
+	}
 	if input.QuotaLimit < 0 {
 		input.QuotaLimit = 0
 	}
@@ -2186,7 +2192,7 @@ func (db *DB) InsertAPIKeyWithOptions(ctx context.Context, input APIKeyInput) (i
 	return db.insertRowID(ctx,
 		`INSERT INTO api_keys (name, key, quota_limit, quota_used, expires_at, allowed_group_ids, limits) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb) RETURNING id`,
 		`INSERT INTO api_keys (name, key, quota_limit, quota_used, expires_at, allowed_group_ids, limits) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-		input.Name, input.Key, input.QuotaLimit, input.QuotaUsed, nullableTimeArg(input.ExpiresAt), encodeInt64SliceJSON(input.AllowedGroupIDs), encodeAPIKeyLimits(input.Limits),
+		input.Name, input.Key, input.QuotaLimit, input.QuotaUsed, nullableTimeArg(input.ExpiresAt), encodeInt64SliceJSON(input.AllowedGroupIDs), payload,
 	)
 }
 
@@ -2291,30 +2297,15 @@ func (db *DB) UpdateAPIKeyAllowedGroupIDs(ctx context.Context, id int64, groupID
 }
 
 // UpdateAPIKeyLimits persists the per-key rate / quota / model limit configuration.
-// 空 APIKeyLimits 等价于"清除所有限制",对应数据库列为 '{}'。
+// An omitted IPAllow preserves the current list. Pass []string{} to clear it.
 func (db *DB) UpdateAPIKeyLimits(ctx context.Context, id int64, limits APIKeyLimits) error {
-	rules, err := NormalizeAPIKeyModelRequestLimits(limits.ModelRequestLimits)
-	if err != nil {
-		return err
-	}
-	limits.ModelRequestLimits = rules
-	return db.withWriteTx(ctx, func(tx *sql.Tx) error {
-		if err := db.validateAPIKeyModelRequestRuleUpdate(ctx, tx, id, rules); err != nil {
-			return err
-		}
-		query := `UPDATE api_keys SET limits = $1::jsonb WHERE id = $2`
-		if db.isSQLite() {
-			query = `UPDATE api_keys SET limits = $1 WHERE id = $2`
-		}
-		_, err := tx.ExecContext(ctx, query, encodeAPIKeyLimits(limits), id)
-		return err
-	})
+	return db.UpdateAPIKey(ctx, id, APIKeyUpdate{LimitsSet: true, Limits: limits})
 }
 
 // UpdateAPIKey applies multiple editable fields in one transaction.
 // Omitted fields keep their existing values.
 func (db *DB) UpdateAPIKey(ctx context.Context, id int64, update APIKeyUpdate) error {
-	if update.LimitsSet {
+	if update.LimitsSet && !update.IPAllowOnly {
 		rules, err := NormalizeAPIKeyModelRequestLimits(update.Limits.ModelRequestLimits)
 		if err != nil {
 			return err
@@ -2366,29 +2357,40 @@ func (db *DB) UpdateAPIKey(ctx context.Context, id int64, update APIKeyUpdate) e
 			sets = append(sets, "allowed_group_ids = "+ph+"::jsonb")
 		}
 	}
-	if update.LimitsSet {
-		payload := encodeAPIKeyLimits(update.Limits)
-		ph := setArg(payload)
-		if db.isSQLite() {
-			sets = append(sets, "limits = "+ph)
-		} else {
-			sets = append(sets, "limits = "+ph+"::jsonb")
-		}
-	}
 	if update.EnabledSet {
 		sets = append(sets, "enabled = "+setArg(update.Enabled))
 	}
-	if len(sets) == 0 {
+	if len(sets) == 0 && !update.LimitsSet {
 		return nil
 	}
-	idPlaceholder := placeholder()
-	args[len(args)-1] = id
 	return db.withWriteTx(ctx, func(tx *sql.Tx) error {
 		if update.LimitsSet {
-			if err := db.validateAPIKeyModelRequestRuleUpdate(ctx, tx, id, update.Limits.ModelRequestLimits); err != nil {
+			previous, err := db.lockAPIKeyLimits(ctx, tx, id)
+			if err != nil {
 				return err
 			}
+			// Older clients replace limits without knowing about IP restrictions.
+			// Merge under the same row lock used to validate model request rules.
+			if update.Limits.IPAllow == nil {
+				update.Limits.IPAllow = previous.IPAllow
+			}
+			if update.IPAllowOnly {
+				previous.IPAllow = update.Limits.IPAllow
+				update.Limits = previous
+			} else if err := validateAPIKeyModelRequestRuleUpdate(previous.ModelRequestLimits, update.Limits.ModelRequestLimits); err != nil {
+				return err
+			}
+			payload, err := encodeAPIKeyLimits(update.Limits)
+			if err != nil {
+				return err
+			}
+			ph := setArg(payload)
+			if !db.isSQLite() {
+				ph += "::jsonb"
+			}
+			sets = append(sets, "limits = "+ph)
 		}
+		idPlaceholder := setArg(id)
 		res, err := tx.ExecContext(ctx, "UPDATE api_keys SET "+strings.Join(sets, ", ")+" WHERE id = "+idPlaceholder, args...)
 		if err != nil {
 			return err

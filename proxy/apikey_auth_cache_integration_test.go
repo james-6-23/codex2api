@@ -43,7 +43,9 @@ func TestAPIKeyAuthCacheRedisAcrossInstances(t *testing.T) {
 	t.Cleanup(func() { _ = otherDB.Close() })
 	ctx := context.Background()
 	key := "sk-real-redis-auth-cache"
-	id, err := db.InsertAPIKeyWithOptions(ctx, database.APIKeyInput{Name: "shared", Key: key, Limits: database.APIKeyLimits{ModelAllow: []string{"gpt-5.4"}}})
+	id, err := db.InsertAPIKeyWithOptions(ctx, database.APIKeyInput{Name: "shared", Key: key, Limits: database.APIKeyLimits{
+		ModelAllow: []string{"gpt-5.4"}, IPAllow: []string{"192.0.2.0/24"},
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,8 +61,12 @@ func TestAPIKeyAuthCacheRedisAcrossInstances(t *testing.T) {
 	if _, ok, err := a.resolve(ctx, key); err != nil || !ok {
 		t.Fatal(err)
 	}
-	if _, ok, err := b.resolve(ctx, key); err != nil || !ok || b.dbLoads.Load() != 0 || b.remoteHits.Load() != 1 {
+	shared, ok, err := b.resolve(ctx, key)
+	if err != nil || !ok || b.dbLoads.Load() != 0 || b.remoteHits.Load() != 1 {
 		t.Fatal("second instance did not hit Redis")
+	}
+	if !shared.Limits.AllowsIP("192.0.2.7") || shared.Limits.AllowsIP("198.51.100.7") {
+		t.Fatal("Redis did not preserve the IP allowlist")
 	}
 	before := b.invalidations.Load()
 	if err := db.UpdateAPIKey(ctx, id, database.APIKeyUpdate{EnabledSet: true, Enabled: false}); err != nil {
