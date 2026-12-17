@@ -27,14 +27,15 @@ type responsesWSLineageEntry struct {
 // lane without relaxing the normal cache's API-key, group or transport scopes.
 // It retains identifiers only; snapshots remain subject to their own limits.
 type responsesWSLineage struct {
-	mu      sync.Mutex
-	entries map[string]*list.Element
-	order   list.List
-	pending map[string]chan struct{}
+	transportID string
+	mu          sync.Mutex
+	entries     map[string]*list.Element
+	order       list.List
+	pending     map[string]chan struct{}
 }
 
 func newResponsesWSLineage() *responsesWSLineage {
-	return &responsesWSLineage{entries: make(map[string]*list.Element), pending: make(map[string]chan struct{})}
+	return &responsesWSLineage{transportID: NewUpstreamSessionUUID(), entries: make(map[string]*list.Element), pending: make(map[string]chan struct{})}
 }
 
 // Reuse the authorization and database scope dimensions used by the existing

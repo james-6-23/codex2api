@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"sync"
@@ -9,8 +10,8 @@ import (
 
 // websocketSizeRouter 从实际发生的上游 close 1009 (message too big) 中学习
 // 触发体积,让后续同量级请求直接首发 HTTP 上游,省去"先等 WS 必败、再串行
-// 降级 HTTP"叠加出的首字长尾(issue #404 的核心痛点)。上游帧上限未公开,
-// 这里不做静态猜测,只记录本进程观测到的最小失败体积。
+// 降级 HTTP"叠加出的首字长尾(issue #404)。只记录本进程观测到的最小失败体积，
+// 单条连接的握手上限不参与全局学习。
 type websocketSizeRouter struct {
 	mu        sync.Mutex
 	minTooBig int
@@ -38,6 +39,26 @@ func wsSizeRouterDisabled() bool {
 		return true
 	}
 	return strings.EqualFold(strings.TrimSpace(os.Getenv("CODEX_WS_SIZE_ROUTER")), "off")
+}
+
+// WebsocketMessageTooLargeError means the final response.create exceeded
+// the socket's advertised limit before any business message was written.
+type WebsocketMessageTooLargeError struct {
+	ActualBytes int
+	LimitBytes  int
+}
+
+func (e *WebsocketMessageTooLargeError) Error() string {
+	return fmt.Sprintf("WebSocket request exceeds advertised limit (actual_bytes=%d, limit_bytes=%d)", e.ActualBytes, e.LimitBytes)
+}
+
+// CheckWebsocketMessageSize uses the exact uncompressed UTF-8 length, without
+// the safety margin used for historical 1009 samples.
+func CheckWebsocketMessageSize(actual, limit int) error {
+	if limit <= 0 || actual <= limit || wsSizeRouterDisabled() {
+		return nil
+	}
+	return &WebsocketMessageTooLargeError{ActualBytes: actual, LimitBytes: limit}
 }
 
 // RecordMessageTooBig 记录一次 close 1009 发生时的请求体大小。

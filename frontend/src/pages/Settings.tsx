@@ -2917,6 +2917,10 @@ export default function Settings() {
       codex_model_auto_sync_mode: cacheNormalized.codex_model_auto_sync_mode ?? 'off',
       codex_images_main_model: cacheNormalized.codex_images_main_model ?? '',
       codex_images_native_enabled: cacheNormalized.codex_images_native_enabled ?? false,
+      codex_ws_fallback_enabled: cacheNormalized.codex_ws_fallback_enabled ?? true,
+      codex_ws_fallback_respect_retry_after: cacheNormalized.codex_ws_fallback_respect_retry_after ?? true,
+      codex_ws_fallback_session_on_426: cacheNormalized.codex_ws_fallback_session_on_426 ?? true,
+      codex_ws_fallback_cooldown_seconds: cacheNormalized.codex_ws_fallback_cooldown_seconds ?? 300,
       persistent_first_token_timeout_seconds: cacheNormalized.persistent_first_token_timeout_seconds ?? 600,
       persistent_silence_exempt: cacheNormalized.persistent_silence_exempt ?? true,
       background_responses_enabled: cacheNormalized.background_responses_enabled ?? false,
@@ -2990,6 +2994,10 @@ export default function Settings() {
     codex_ws_hide_upstream_errors: true,
     codex_ws_silent_retry_enabled: true,
     codex_ws_silent_max_retries: 2,
+    codex_ws_fallback_enabled: true,
+    codex_ws_fallback_respect_retry_after: true,
+    codex_ws_fallback_session_on_426: true,
+    codex_ws_fallback_cooldown_seconds: 300,
     codex_ws_size_router_enabled: true,
     codex_ws_busy_acquire_max_wait_sec: 30,
     codex_ws_busy_overflow_enabled: false,
@@ -5006,6 +5014,26 @@ export default function Settings() {
                         onCheckedChange={(checked) => autoSaveBooleanField('codex_ws_size_router_enabled', checked)}
                       />
                     </SettingField>
+                    <SettingField label={t('settings.codexWSFallbackEnabled')} description={t('settings.codexWSFallbackEnabledDesc')} layout="switch">
+                      <Switch
+                        checked={settingsForm.codex_ws_fallback_enabled}
+                        onCheckedChange={(checked) => autoSaveBooleanField('codex_ws_fallback_enabled', checked)}
+                      />
+                    </SettingField>
+                    <SettingField label={t('settings.codexWSFallbackRespectRetryAfter')} description={t('settings.codexWSFallbackRespectRetryAfterDesc')} layout="switch">
+                      <Switch
+                        checked={settingsForm.codex_ws_fallback_respect_retry_after}
+                        disabled={!settingsForm.codex_ws_fallback_enabled}
+                        onCheckedChange={(checked) => autoSaveBooleanField('codex_ws_fallback_respect_retry_after', checked)}
+                      />
+                    </SettingField>
+                    <SettingField label={t('settings.codexWSFallbackSessionOn426')} description={t('settings.codexWSFallbackSessionOn426Desc')} layout="switch">
+                      <Switch
+                        checked={settingsForm.codex_ws_fallback_session_on_426}
+                        disabled={!settingsForm.codex_ws_fallback_enabled}
+                        onCheckedChange={(checked) => autoSaveBooleanField('codex_ws_fallback_session_on_426', checked)}
+                      />
+                    </SettingField>
                     <SettingField label={t('settings.codexWSBusyOverflowEnabled')} description={t('settings.codexWSBusyOverflowEnabledDesc')} layout="switch">
                       <Switch
                         checked={settingsForm.codex_ws_busy_overflow_enabled}
@@ -5032,6 +5060,25 @@ export default function Settings() {
                           void autoSaveSettingsPatch({
                             codex_ws_keepalive_interval_sec: value,
                           })
+                        }}
+                      />
+                    </SettingField>
+                    <SettingField
+                      label={t('settings.codexWSFallbackCooldownSeconds')}
+                      description={t('settings.codexWSFallbackCooldownSecondsDesc')}
+                      suffix={t('settings.unit.sec')}
+                      className={cn(!settingsForm.codex_ws_fallback_enabled && 'opacity-60')}
+                    >
+                      <DraftNumberInput
+                        min={1}
+                        max={86400}
+                        disabled={!settingsForm.codex_ws_fallback_enabled}
+                        value={settingsForm.codex_ws_fallback_cooldown_seconds}
+                        onValueChange={(value) => setSettingsForm(f => ({ ...f, codex_ws_fallback_cooldown_seconds: value }))}
+                        onValueCommit={(value) => {
+                          if (settingsForm.codex_ws_fallback_enabled && value !== persistedSettings?.codex_ws_fallback_cooldown_seconds) {
+                            void autoSaveSettingsPatch({ codex_ws_fallback_cooldown_seconds: value })
+                          }
                         }}
                       />
                     </SettingField>

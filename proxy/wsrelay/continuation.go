@@ -10,12 +10,13 @@ import (
 
 // acquireContinuation 只等待原连接；绑定失效后由调用方恢复完整上下文。
 func (e *Executor) acquireContinuation(ctx context.Context, input websocketContinuation) (*WsConnection, *PendingRequest, string, error) {
-	parent := ctx
-	ctx, cancel := context.WithTimeout(ctx, busyAcquireMaxWait())
+	// The backoff and the local deadline can fire together. Preserve the same
+	// busy classification at both exits so a local timeout cannot trigger WS fallback.
+	ctx, cancel := context.WithTimeoutCause(ctx, busyAcquireMaxWait(), &proxy.ResponsesContinuationBusyError{})
 	defer cancel()
 	start, waited := time.Now(), false
 	for {
-		if err := ctx.Err(); err != nil {
+		if err := context.Cause(ctx); err != nil {
 			return nil, nil, "", err
 		}
 		wake := e.manager.accountWaitSignal(input.accountID)
@@ -32,10 +33,7 @@ func (e *Executor) acquireContinuation(ctx context.Context, input websocketConti
 		}
 		waited = true
 		if _, err := waitForAccountChange(ctx, wake, AcquireMaxBackoff); err != nil {
-			if parent.Err() == nil && ctx.Err() == context.DeadlineExceeded {
-				return nil, nil, "", &proxy.ResponsesContinuationBusyError{}
-			}
-			return nil, nil, "", err
+			return nil, nil, "", context.Cause(ctx)
 		}
 	}
 }

@@ -657,6 +657,15 @@ func TestResponsesWebSocket1009FallbackStripsEnvelopeType(t *testing.T) {
 // 的续链缺口：HTTP fallback 前若本地响应缓存命中 previous_response_id，历史应展开进
 // input[] 并剥离续链 id，避免 executor 出站删除该字段时静默丢失上游会话历史。
 func TestResponsesWebSocket1009FallbackExpandsPreviousResponseFromCache(t *testing.T) {
+	testResponsesWebSocketSizeFallbackHistory(t, errors.New("websocket send error: websocket: close 1009 (message too big)"))
+}
+
+func TestResponsesWebSocketAdvertisedLimitExpandsPreviousResponseFromCache(t *testing.T) {
+	testResponsesWebSocketSizeFallbackHistory(t, &WebsocketMessageTooLargeError{ActualBytes: 200, LimitBytes: 100})
+}
+
+func testResponsesWebSocketSizeFallbackHistory(t *testing.T, sizeErr error) {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 
 	previousExec := WebsocketExecuteFunc
@@ -674,7 +683,7 @@ func TestResponsesWebSocket1009FallbackExpandsPreviousResponseFromCache(t *testi
 		[]byte(`{"type":"response.completed","response":{"id":"resp_issue548","output":[{"type":"function_call","call_id":"call_548","name":"lookup","arguments":"{}"}]}}`))
 
 	WebsocketExecuteFunc = func(ctx context.Context, account *auth.Account, requestBody []byte, sessionID string, proxyOverride string, apiKey string, deviceCfg *DeviceProfileConfig, headers http.Header, poolRouteKey string) (*http.Response, error) {
-		return nil, errors.New("websocket send error: websocket: close 1009 (message too big)")
+		return nil, sizeErr
 	}
 
 	httpBodyCh := make(chan []byte, 1)
@@ -1819,6 +1828,12 @@ func TestResponsesHTTPIngressRetainsAccountWhenWebsocketRequestReturnsMessageToo
 }
 
 func TestCompatibilityEndpointsRetainAccountForWebsocketMessageTooBigHTTPFallback(t *testing.T) {
+	t.Run("peer close", func(t *testing.T) { testCompatibilitySizeFallback(t, false) })
+	t.Run("advertised limit", func(t *testing.T) { testCompatibilitySizeFallback(t, true) })
+}
+
+func testCompatibilitySizeFallback(t *testing.T, advertised bool) {
+	t.Helper()
 	tests := []struct {
 		name       string
 		path       string
@@ -1863,6 +1878,9 @@ func TestCompatibilityEndpointsRetainAccountForWebsocketMessageTooBigHTTPFallbac
 			WebsocketExecuteFunc = func(ctx context.Context, account *auth.Account, requestBody []byte, sessionID string, proxyOverride string, apiKey string, deviceCfg *DeviceProfileConfig, headers http.Header, poolRouteKey string) (*http.Response, error) {
 				wsCalls.Add(1)
 				wsAccountIDs <- account.ID()
+				if advertised {
+					return nil, &WebsocketMessageTooLargeError{ActualBytes: len(requestBody), LimitBytes: 1}
+				}
 				return &http.Response{
 					StatusCode: http.StatusOK,
 					Header:     make(http.Header),

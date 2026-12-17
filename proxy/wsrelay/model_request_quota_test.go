@@ -2,6 +2,7 @@ package wsrelay
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -99,11 +100,21 @@ func TestExecuteWebsocketModelQuotaRejectionReturnsUnsentLeaseToIdle(t *testing.
 	session.SetConnected(true)
 	wc := NewWsConnection(conn, session, wsURL)
 	wc.PoolKey = poolKey
+	wc.maxMessageBytes = 1024
 	wc.onReadFailure = manager.DiscardConnection
 	wc.installControlHandlers()
 	manager.connections.Store(poolKey, wc)
 	manager.sessions.Store(poolKey, session)
 	wc.StartReadPump()
+
+	// The exhausted quota would reject this model if checked before size.
+	t.Setenv("CODEX_WS_SIZE_ROUTER", "on")
+	oversized := []byte(`{"model":"gpt-6","input":"` + strings.Repeat("a", 1024) + `"}`)
+	_, err = executor.ExecuteRequestViaWebsocket(freshContext(), account, oversized, sessionID, "", key, nil, http.Header{}, "")
+	var limitErr *proxy.WebsocketMessageTooLargeError
+	if !errors.As(err, &limitErr) || !canReuseConnection(wc) {
+		t.Fatalf("expected size rejection before quota with reusable lease, got %v", err)
+	}
 
 	response, err := executor.ExecuteRequestViaWebsocket(freshContext(), account, []byte(`{"model":"gpt-6","input":"rejected"}`), sessionID, "", key, nil, http.Header{}, "")
 	if err == nil || response != nil || !strings.Contains(err.Error(), "weekly model request limit") {

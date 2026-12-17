@@ -1129,13 +1129,14 @@ func TestProvisionalTerminalFrameReleasesLeaseOnlyAfterWriteCommit(t *testing.T)
 	}
 }
 
-func TestProvisionalTerminalSurvivesNormalCloseBeforeSuccessfulCommit(t *testing.T) {
+func TestProvisionalTerminalSurvivesPeerCloseBeforeSuccessfulCommit(t *testing.T) {
 	for _, tt := range []struct {
 		name string
 		code int
 	}{
 		{name: "normal closure", code: websocket.CloseNormalClosure},
 		{name: "going away", code: websocket.CloseGoingAway},
+		{name: "unexpected EOF after terminal", code: websocket.CloseAbnormalClosure},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			wc := &WsConnection{}
@@ -1163,13 +1164,13 @@ func TestProvisionalTerminalSurvivesNormalCloseBeforeSuccessfulCommit(t *testing
 
 			wc.finishReadPump(&websocket.CloseError{Code: tt.code, Text: "response complete"}, true)
 			if err := wc.completeReadLeaseWrite(leaseID, nil); err != nil {
-				t.Fatalf("successful write after complete response and normal close: %v", err)
+				t.Fatalf("successful write after complete response and peer close: %v", err)
 			}
 			if err := wc.awaitCapturedReadLease(captured); err != nil {
 				t.Fatalf("completed response was rejected: %v", err)
 			}
 			if wc.IsConnected() || wc.readPumpReusable() {
-				t.Fatal("normally closed physical connection must remain retired")
+				t.Fatal("closed physical connection must remain retired")
 			}
 		})
 	}

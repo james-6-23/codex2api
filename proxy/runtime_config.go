@@ -67,6 +67,7 @@ const (
 
 type RuntimeSettings struct {
 	database.PersistentSettings
+	WSFallback              database.CodexWSFallbackSettings
 	UpstreamHeaderOverrides UpstreamHeaderOverrides
 
 	ClientCompatMode      string
@@ -187,6 +188,7 @@ func init() {
 func DefaultRuntimeSettings() RuntimeSettings {
 	return RuntimeSettings{
 		PersistentSettings:               database.DefaultPersistentSettings(),
+		WSFallback:                       database.DefaultCodexWSFallbackSettings(),
 		ClientCompatMode:                 defaultClientCompatMode,
 		CodexMinCLIVersion:               defaultCodexMinCLIVersion,
 		CodexUserAgentConfig:             DefaultCodexUserAgentConfigJSON(),
@@ -280,6 +282,9 @@ func NormalizeBillingTierPolicy(policy string) string {
 
 func NormalizeRuntimeSettings(settings RuntimeSettings) RuntimeSettings {
 	defaults := DefaultRuntimeSettings()
+	if !settings.WSFallback.Valid() {
+		settings.WSFallback = defaults.WSFallback
+	}
 	settings.ClientCompatMode = NormalizeClientCompatMode(settings.ClientCompatMode)
 	settings.StreamFlushPolicy = NormalizeStreamFlushPolicy(settings.StreamFlushPolicy)
 	settings.FirstTokenMode = NormalizeFirstTokenMode(settings.FirstTokenMode)
@@ -356,6 +361,7 @@ func ApplyRuntimeSettingsFromSystem(settings *database.SystemSettings) RuntimeSe
 	next := DefaultRuntimeSettings()
 	if settings != nil {
 		next.PersistentSettings = database.ParsePersistentSettings(settings.PersistentSettingsJSON)
+		next.WSFallback = database.ParseCodexWSFallbackSettings(settings.CodexWSFallbackJSON)
 		if overrides, err := NewUpstreamHeaderOverrides(settings.UpstreamHeaderOverrides); err != nil {
 			log.Print("upstream_header_overrides 配置无效，已忽略")
 		} else {

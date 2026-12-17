@@ -38,6 +38,14 @@ func (e *HandshakeHTTPError) UpstreamStatusCode() int {
 	return e.StatusCode
 }
 
+// WebsocketRetryAfter exposes only retry advice across the package boundary.
+func (e *HandshakeHTTPError) WebsocketRetryAfter() string {
+	if e == nil {
+		return ""
+	}
+	return e.Header.Get("Retry-After")
+}
+
 func (e *HandshakeHTTPError) UpstreamErrorBody() []byte {
 	if e == nil || strings.TrimSpace(e.Body) == "" {
 		return nil

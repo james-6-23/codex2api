@@ -424,7 +424,7 @@ func (wc *WsConnection) recordReadPumpFailureLocked(state *wsReadState, readErr 
 	deferTerminalCommit := state.leaseTerminalQueued &&
 		state.leasePhase == readLeaseWriting &&
 		state.leaseWrite != nil &&
-		isNormalPeerClose(readErr)
+		preservesQueuedTerminal(readErr)
 	if leaseID != "" && state.activeLease == leaseID && len(state.queue) < readPumpMaxQueuedItems {
 		state.appendQueueItemLocked(readPumpItem{err: readErr, leaseID: leaseID})
 	}
@@ -449,12 +449,16 @@ func normalizeReadPumpError(readErr error) error {
 	return readErr
 }
 
-func isNormalPeerClose(readErr error) bool {
+// Once the entire terminal frame is queued, an abrupt EOF after it must
+// not turn a successful write into a resend. The socket is still retired.
+// A partial response, a failed write or a size rejection still fails.
+func preservesQueuedTerminal(readErr error) bool {
 	var closeErr *websocket.CloseError
 	if !errors.As(readErr, &closeErr) {
 		return false
 	}
-	return closeErr.Code == websocket.CloseNormalClosure || closeErr.Code == websocket.CloseGoingAway
+	return closeErr.Code == websocket.CloseNormalClosure || closeErr.Code == websocket.CloseGoingAway ||
+		closeErr.Code == websocket.CloseAbnormalClosure
 }
 
 func (wc *WsConnection) finalizeReadPumpFailure(state *wsReadState) {
@@ -624,7 +628,7 @@ func (wc *WsConnection) completeReadLeaseWrite(leaseID string, writeErr error) e
 			state.leasePhase == readLeaseWriting &&
 			state.leaseWrite != nil &&
 			state.leaseTerminalQueued &&
-			isNormalPeerClose(state.readerErr) {
+			preservesQueuedTerminal(state.readerErr) {
 			state.activeLease = ""
 			state.leasePhase = readLeaseIdle
 			state.leaseTerminalQueued = false

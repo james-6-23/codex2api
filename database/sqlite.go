@@ -833,6 +833,7 @@ func (db *DB) migrateSQLite(ctx context.Context) error {
 		{"system_settings", "stream_flush_policy", "TEXT DEFAULT 'immediate'"},
 		{"system_settings", "stream_flush_interval_ms", "INTEGER DEFAULT 20"},
 		{"system_settings", "first_token_mode", "TEXT DEFAULT 'loose'"},
+		{"system_settings", "codex_ws_fallback", "TEXT NOT NULL DEFAULT '{}'"},
 		{"system_settings", "persistent_settings", "TEXT DEFAULT '{}'"},
 		{"system_settings", "first_token_timeout_seconds", "INTEGER DEFAULT 0"},
 		{"system_settings", "billing_tier_policy", "TEXT DEFAULT 'actual'"},

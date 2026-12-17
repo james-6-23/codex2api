@@ -94,8 +94,9 @@ type WsConnection struct {
 	closeErr           error
 	disconnectNotified atomic.Bool
 
-	// HTTP 握手响应
-	httpResp *http.Response
+	// HTTP 握手响应及此连接声明的出站消息上限。建连后只读，0 表示未知。
+	httpResp        *http.Response
+	maxMessageBytes int
 
 	// 连接关闭回调
 	onDisconnected func(accountID int64)

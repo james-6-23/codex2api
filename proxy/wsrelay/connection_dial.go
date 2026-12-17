@@ -3,6 +3,7 @@ package wsrelay
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/codex2api/auth"
@@ -38,6 +39,7 @@ func (m *Manager) createConnection(ctx context.Context, input connectionDialRequ
 	}
 	logCompressionNegotiation(resp, input.account.ID())
 	wc = m.wrapDialedConnection(dialedConnection{conn: conn, response: resp, session: session, poolKey: poolKey, request: input})
+	wc.upstreamClientIdentity = proxy.ScopeRecoveredWSPoolKey(ctx, wc.upstreamClientIdentity)
 	input.capacity.attach(wc)
 	select {
 	case <-m.stopCleanup:
@@ -87,6 +89,23 @@ type dialedConnection struct {
 	request  connectionDialRequest
 }
 
+// A single positive decimal byte count applies only to the socket that
+// negotiated it. Ignore malformed, ambiguous and overflowing headers.
+func advertisedMessageLimit(resp *http.Response) int {
+	if resp == nil {
+		return 0
+	}
+	values := resp.Header.Values("X-Codex-Websocket-Max-Message-Bytes")
+	if len(values) != 1 {
+		return 0
+	}
+	n, err := strconv.ParseUint(strings.TrimSpace(values[0]), 10, strconv.IntSize-1)
+	if err != nil {
+		return 0
+	}
+	return int(n)
+}
+
 func (m *Manager) wrapDialedConnection(input dialedConnection) *WsConnection {
 	wc := NewWsConnection(input.conn, input.session, input.request.url)
 	wc.account = input.request.account
@@ -96,6 +115,7 @@ func (m *Manager) wrapDialedConnection(input dialedConnection) *WsConnection {
 	wc.upstreamClientIdentity = websocketClientIdentity(input.request.headers)
 	wc.upstreamVersion = strings.TrimSpace(input.request.headers.Get("Version"))
 	wc.httpResp = input.response
+	wc.maxMessageBytes = advertisedMessageLimit(input.response)
 	wc.onDisconnected = m.getOnDisconnected()
 	wc.onReadFailure = m.DiscardConnection
 	input.session.SetConnected(true)

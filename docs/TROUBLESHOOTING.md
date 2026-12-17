@@ -15,6 +15,7 @@
   - [调度 outbox 的版本要求与回滚](#调度-outbox-的版本要求与回滚)
 - [网络/代理问题](#网络代理问题)
 - [日志分析](#日志分析)
+  - [WS 降级后何时恢复](#ws-降级后何时恢复)
   - [WS 1009 与首事件延迟](#ws-1009-与首事件延迟)
   - [诊断脚本](#诊断脚本)
 - [常见问题速查](#常见问题速查)
@@ -580,15 +581,28 @@ docker compose logs codex2api | awk '{for(i=1;i<=NF;i++){if($i ~ /@/){gsub(/[\[\
 │                 └── 源码文件和行号
 ```
 
+### WS 降级后何时恢复
+
+在同一实例上查看日志中的 `source` 字段。下游 WebSocket 连接可继续接收事件，即便上游已经切换到 HTTP/SSE。
+
+| 日志 | 含义 |
+|------|------|
+| `source=transport_exhausted` | WS 传输重试耗尽，当前请求在输出前切换到 HTTP |
+| `source=upgrade_required` | 上游握手返回 426，同一会话保持 HTTP |
+| `source=session_cooldown` | 新请求命中会话记录，直接使用 HTTP。`session_only=true` 表示 426 |
+| `source=websocket_recovered` | 冷却结束后，新的 WS 请求成功完成 |
+
+默认等待 5 分钟。若上游握手返回更长的 `Retry-After`，请按该时间判断恢复时点。HTTP 流量不延长截止时间，也不会在请求中途切回 WS。若同一对话反复握手，请核对客户端是否持续发送相同的会话标识，以及账号、出口或服务实例是否发生变化。具体选项见[会话降级与恢复](CONFIGURATION.md#websocket-会话降级与恢复)。
+
 ### WS 1009 与首事件延迟
 
 上游 WebSocket 可能在等待较长时间后才返回 close 1009。若此时尚未向客户端输出内容，Codex2API 会保留同一账号和代理并降级一次 HTTP；已经输出内容后不会降级。
 
-搜索包含 `WebSocket 1009 HTTP 降级尝试结束` 的日志，并按以下字段拆分耗时：
+搜索包含 `HTTP 降级尝试结束` 的日志，按 `fallback_id` 关联同一次降级的请求。
 
 ```text
 fallback_id
-source=peer_close|local_read_limit
+source=advertised_limit|peer_close|local_read_limit
 attempt
 account
 endpoint
@@ -600,7 +614,9 @@ total_first_event_ms
 total_elapsed_ms
 ```
 
-`ws_elapsed_ms` 是降级前不可避免的 WS 等待，`http_first_event_ms` 是 HTTP 真正开始后的首事件时间；同一 `fallback_id` 可关联后续 HTTP 重试。当前没有可靠证据表明 1009 与 token 数或最终请求体字节数存在统一阈值，因此排障时不要据此猜测或提前切换协议。
+`advertised_limit` 表示当前连接在握手时声明了消息上限。网关在上传前发现超限，触发日志中的 `actual_bytes` 和 `limit_bytes` 分别表示最终消息大小和连接上限。`peer_close` 表示对端关闭，`local_read_limit` 表示本地读取超限。`ws_elapsed_ms` 包含取连接和握手耗时，`http_first_event_ms` 从 HTTP 请求开始计算。
+
+若看到 `source=learned_threshold`，说明请求命中了过去 6 小时内从实际 1009 等错误学习的体积阈值，网关在取连接前已选择 HTTP。不同连接的限制可能不同，排查时应按字节数比较，不能用固定 token 数推算。
 
 ### 诊断脚本
 

@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net/http"
 	"strings"
@@ -20,7 +21,7 @@ type retryAccountExclusions struct {
 }
 
 // websocketHTTPFallbackState carries the already-acquired account lease across
-// a one-time WebSocket -> HTTP transport downgrade. A close 1009 is a transport
+// a one-time WebSocket -> HTTP transport downgrade. A size limit is a transport
 // limitation, not a reason to release the account and run the scheduler again.
 type websocketHTTPFallbackState struct {
 	forcedHTTP bool
@@ -47,6 +48,20 @@ func (s *websocketHTTPFallbackState) Retain(account *auth.Account, proxyURL stri
 	if s.fallbackID == "" {
 		s.fallbackID = uuid.NewString()
 	}
+}
+
+// Only an observed size failure can train the process-wide heuristic.
+// A zero sample means the caller does not participate in global learning.
+func (s *websocketHTTPFallbackState) retainSizeError(account *auth.Account, proxyURL string, elapsed time.Duration, err error, sample int) {
+	var advertised *WebsocketMessageTooLargeError
+	if errors.As(err, &advertised) {
+		s.Retain(account, proxyURL, elapsed, "advertised_limit")
+		return
+	}
+	if sample > 0 {
+		globalWSSizeRouter.RecordMessageTooBig(sample)
+	}
+	s.Retain(account, proxyURL, elapsed, websocketMessageTooBigSource(err.Error()))
 }
 
 func (s *websocketHTTPFallbackState) Take() (*auth.Account, string, bool) {
@@ -105,8 +120,13 @@ func (s *websocketHTTPFallbackState) LogHTTPAttemptCompletion(endpoint string, a
 			totalFirstEventMs = 0
 		}
 	}
-	log.Printf("WebSocket 1009 HTTP 降级尝试结束 (fallback_id=%s, source=%s, attempt=%d, account=%d, endpoint=%s, status=%d, ws_elapsed_ms=%d, http_elapsed_ms=%d, http_first_event_ms=%d, total_first_event_ms=%d, total_elapsed_ms=%d)",
-		s.fallbackID, s.Source(), attemptIndex, accountID, endpoint, statusCode, wsElapsedMs, httpElapsedMs, httpFirstEventMs,
+	// Keep the existing log prefix for dashboards that track actual 1009s.
+	reason := "1009"
+	if s.Source() != "peer_close" && s.Source() != "local_read_limit" {
+		reason = s.Source()
+	}
+	log.Printf("WebSocket %s HTTP 降级尝试结束 (fallback_id=%s, source=%s, attempt=%d, account=%d, endpoint=%s, status=%d, ws_elapsed_ms=%d, http_elapsed_ms=%d, http_first_event_ms=%d, total_first_event_ms=%d, total_elapsed_ms=%d)",
+		reason, s.fallbackID, s.Source(), attemptIndex, accountID, endpoint, statusCode, wsElapsedMs, httpElapsedMs, httpFirstEventMs,
 		totalFirstEventMs, totalElapsedMs)
 }
 

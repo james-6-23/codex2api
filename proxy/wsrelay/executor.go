@@ -198,7 +198,7 @@ func (e *Executor) ExecuteRequestViaWebsocket(
 	acquireStart := time.Now()
 	if prevRespID := strings.TrimSpace(gjson.GetBytes(wsBody, "previous_response_id").String()); prevRespID != "" {
 		wc, pr, poolSessionID, err2 = e.acquireContinuation(ctx, websocketContinuation{
-			responseID: prevRespID, accountID: account.ID(), apiKey: apiKey, identity: websocketClientIdentity(headers),
+			responseID: prevRespID, accountID: account.ID(), apiKey: apiKey, identity: proxy.ScopeRecoveredWSPoolKey(ctx, websocketClientIdentity(headers)),
 			model: gjson.GetBytes(wsBody, "model").String(), url: wsURL, proxyURL: requestProxyKey(ctx, account, proxyOverride),
 		})
 		if err2 != nil {
@@ -217,7 +217,8 @@ func (e *Executor) ExecuteRequestViaWebsocket(
 	baseKey = reusablePoolBaseKeyWithModel(baseKey, gjson.GetBytes(wsBody, "model").String())
 	baseKey = overrides.ScopeWebsocketKey(websocketClientPoolKey(baseKey, headers))
 	if wc == nil {
-		poolSessionID = overrides.ScopeWebsocketKey(websocketClientPoolKey(poolSessionID, headers))
+		poolSessionID = proxy.ScopeRecoveredWSPoolKey(ctx, overrides.ScopeWebsocketKey(websocketClientPoolKey(poolSessionID, headers)))
+		baseKey = proxy.ScopeRecoveredWSPoolKey(ctx, baseKey)
 		// A pooled handshake must belong to the same mapped conversation/thread.
 		poolSessionID = proxy.ScopeCodexFingerprintTransportKey(poolSessionID, account, ginHeaders)
 		baseKey = proxy.ScopeCodexFingerprintTransportKey(baseKey, account, ginHeaders)
@@ -241,17 +242,17 @@ func (e *Executor) ExecuteRequestViaWebsocket(
 		proxy.RecordUpstreamUserAgent(ctx, wc.upstreamUserAgent)
 	}
 
-	// 发送请求，失败时最多重试 2 次（重建连接）。
-	// 用 DiscardConnection 按连接指针精确清理：续链亲和取回的连接其 PoolKey
-	// 可能与当前请求的 proxy 组合不同，按参数重算 key 会漏删。
-	if err := proxy.ConsumeAPIKeyModelRequestQuota(ctx, gjson.GetBytes(wsBody, "model").String()); err != nil {
-		if !wc.cancelUnsentReadLease(pr.RequestID) {
-			e.manager.DiscardConnection(wc)
-		}
-		wc.session.RemovePendingRequest(pr.RequestID)
-		e.manager.releaseUnusedChatCapacity(wc)
+	// The envelope and turn metadata are final. Check the acquired socket
+	// before charging quota or treating a continuation as a failed write.
+	if err := proxy.CheckWebsocketMessageSize(len(wsBody), wc.maxMessageBytes); err != nil {
+		e.releaseUnsentRequest(wc, pr)
 		return nil, err
 	}
+	if err := proxy.ConsumeAPIKeyModelRequestQuota(ctx, gjson.GetBytes(wsBody, "model").String()); err != nil {
+		e.releaseUnsentRequest(wc, pr)
+		return nil, err
+	}
+	// 发送请求，失败时最多重试 2 次（重建连接）。
 	sendErr := e.sendRequest(wc, wsBody, pr.RequestID)
 	if sendErr != nil && gjson.GetBytes(wsBody, "previous_response_id").String() != "" {
 		wc.session.RemovePendingRequest(pr.RequestID)
@@ -274,6 +275,11 @@ func (e *Executor) ExecuteRequestViaWebsocket(
 		}
 		if wc.upstreamUserAgentKnown {
 			proxy.RecordUpstreamUserAgent(ctx, wc.upstreamUserAgent)
+		}
+		// A replacement socket can negotiate a different limit.
+		if err := proxy.CheckWebsocketMessageSize(len(wsBody), wc.maxMessageBytes); err != nil {
+			e.releaseUnsentRequest(wc, pr)
+			return nil, err
 		}
 		sendErr = e.sendRequest(wc, wsBody, pr.RequestID)
 	}
@@ -298,6 +304,16 @@ func (e *Executor) ExecuteRequestViaWebsocket(
 		upstreamUserAgent: wc.upstreamUserAgent,
 		upstreamVersion:   wc.upstreamVersion,
 	}, nil
+}
+
+// Roll back only this unsent reservation. Continuations may hold a socket
+// whose actual pool key differs from the request's default lane.
+func (e *Executor) releaseUnsentRequest(wc *WsConnection, pr *PendingRequest) {
+	if !wc.cancelUnsentReadLease(pr.RequestID) {
+		e.manager.DiscardConnection(wc)
+	}
+	wc.session.RemovePendingRequest(pr.RequestID)
+	e.manager.releaseUnusedChatCapacity(wc)
 }
 
 func actualWebsocketPoolSessionID(wc *WsConnection, fallback string) string {
