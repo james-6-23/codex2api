@@ -8794,7 +8794,7 @@ func (h *Handler) invalidateClearedUsage(ctx context.Context) {
 // view=lite 只返回密钥行本身,跳过窗口费用与最近使用时间:这两项要聚合 usage_logs,
 // 而筛选下拉、横幅等场景用不到,慢盘 SQLite 上每次打开页面都白扫一遍。
 func (h *Handler) ListAPIKeys(c *gin.Context) {
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
 	defer cancel()
 
 	keys, err := h.db.ListAPIKeys(ctx)
@@ -8828,23 +8828,55 @@ func (h *Handler) ListAPIKeys(c *gin.Context) {
 		}
 	}
 
-	// 按需批量查询窗口用量
+	// 按需并行查询窗口用量和最近使用时间。
+	// 这些查询互不依赖。串行执行时，较慢的 7d/30d 聚合可能耗尽
+	// 请求上下文，导致最近使用时间被静默丢弃，页面错误显示“从未使用”。
 	var cost5h, cost7d, cost30d, costToday map[int64]float64
+	var lastUsedByID map[int64]time.Time
+	var usageWG sync.WaitGroup
+	startUsageQuery := func(name string, query func() error) {
+		usageWG.Add(1)
+		go func() {
+			defer usageWG.Done()
+			if err := query(); err != nil {
+				log.Printf("获取 API Key %s 失败: %v", name, err)
+			}
+		}()
+	}
 	if need5h {
-		cost5h, _ = h.db.GetAllAPIKeysWindowCost(ctx, 5*time.Hour)
+		startUsageQuery("5h 用量", func() error {
+			var err error
+			cost5h, err = h.db.GetAllAPIKeysWindowCost(ctx, 5*time.Hour)
+			return err
+		})
 	}
 	if need7d {
-		cost7d, _ = h.db.GetAllAPIKeysWindowCost(ctx, 7*24*time.Hour)
+		startUsageQuery("7d 用量", func() error {
+			var err error
+			cost7d, err = h.db.GetAllAPIKeysWindowCost(ctx, 7*24*time.Hour)
+			return err
+		})
 	}
 	if need30d {
-		cost30d, _ = h.db.GetAllAPIKeysWindowCost(ctx, 30*24*time.Hour)
+		startUsageQuery("30d 用量", func() error {
+			var err error
+			cost30d, err = h.db.GetAllAPIKeysWindowCost(ctx, 30*24*time.Hour)
+			return err
+		})
 	}
 	if needDaily {
-		costToday, _ = h.db.GetAllAPIKeysCostSince(ctx, database.StartOfDay(time.Now()))
+		startUsageQuery("今日用量", func() error {
+			var err error
+			costToday, err = h.db.GetAllAPIKeysCostSince(ctx, database.StartOfDay(time.Now()))
+			return err
+		})
 	}
-
-	// 最近使用时间：一次聚合，失败不阻断列表
-	lastUsedByID, _ := h.db.ListAPIKeyLastUsedAt(ctx)
+	startUsageQuery("最近使用时间", func() error {
+		var err error
+		lastUsedByID, err = h.db.ListAPIKeyLastUsedAt(ctx)
+		return err
+	})
+	usageWG.Wait()
 
 	// 转换为脱敏响应
 	maskedKeys := make([]*MaskedAPIKeyRow, 0, len(keys))

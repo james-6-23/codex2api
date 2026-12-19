@@ -664,15 +664,15 @@ func emailFromCredentialsJSON(raw string) string {
 	return ""
 }
 
-// ListAPIKeyLastUsedAt 返回每个 API Key 最近一次请求时间（来自 usage_logs）。
-// 仅包含有调用记录的 key。按 key 逐个沿 idx_usage_logs_api_key_created_at 倒序取第一条
-// 非 499 记录,代价是 O(key 数 × log n);旧写法 GROUP BY api_key_id 要回表读每一行的
-// status_code,等于每次打开密钥列表都把全部历史扫一遍。
+// ListAPIKeyLastUsedAt 返回每个 API Key 最近一次请求时间。
+// 包含仍保留在 usage_logs 中的记录和已转入 usage_cleanup_quota 的计费记录。
+// 仅包含有调用记录的 key。按 key 逐个沿各自的时间索引倒序取第一条
+// 非 499 记录，避免每次打开密钥列表都扫描全部历史。
 func (db *DB) ListAPIKeyLastUsedAt(ctx context.Context) (map[int64]time.Time, error) {
 	query := `
 		SELECT k.id, (
 			SELECT u.created_at
-			FROM usage_logs u
+			FROM ` + quotaUsageRows + ` u
 			WHERE u.api_key_id = k.id
 			  AND u.status_code <> 499
 			ORDER BY u.created_at DESC
