@@ -4482,6 +4482,58 @@ export interface ImagePromptTemplatesResponse {
   templates: ImagePromptTemplate[]
 }
 
+/** A public GitHub repository the image studio pulls prompts from (issue #991). */
+export interface ImagePromptSource {
+  id: number
+  owner: string
+  repo: string
+  ref: string
+  path: string
+  name: string
+  url: string
+  enabled: boolean
+  syncing: boolean
+  last_commit_sha: string
+  last_status: '' | 'ok' | 'unchanged' | 'error'
+  last_error: string
+  last_warnings: string[]
+  last_synced_at?: ISODateString
+  item_count: number
+  files_scanned: number
+  files_matched: number
+  created_at: ISODateString
+  updated_at: ISODateString
+}
+
+export interface ImagePromptSourceItem {
+  id: number
+  source_id: number
+  title: string
+  prompt: string
+  tags: string[]
+  model: string
+  file_path: string
+  line: number
+  source_url: string
+  origin_url: string
+  image_url: string
+  created_at: ISODateString
+}
+
+export interface ImagePromptSourceSyncResult {
+  status: 'ok' | 'unchanged'
+  item_count: number
+  duplicates: number
+  warnings: string[]
+}
+
+export interface ImagePromptSourceItemsResponse {
+  items: ImagePromptSourceItem[]
+  total: number
+  page: number
+  page_size: number
+}
+
 export interface ImageJobResponse {
   job: ImageGenerationJob
 }

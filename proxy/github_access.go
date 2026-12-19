@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // GitHub 访问设置（issue #522）：部署方的代理链路访问 GitHub API 常被共享 IP 的
@@ -58,4 +59,12 @@ func ApplyGithubAuth(req *http.Request) {
 	if token := strings.TrimSpace(CurrentRuntimeSettings().GithubToken); token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
+}
+
+// NewGithubContentClient 返回读取 GitHub API 与 raw.githubusercontent.com 内容的
+// HTTP 客户端：配置了 GitHub 专用代理时走专用代理，否则走调用方传入的默认代理
+// （通常是全局代理）。调用方用完必须调用返回的 close 释放连接。
+func NewGithubContentClient(defaultProxy string, timeout time.Duration) (*http.Client, func()) {
+	endpoint := "https://" + githubAPIHost
+	return newVersionSyncClient(endpoint, GithubProxyOrDefault(endpoint, defaultProxy), timeout)
 }

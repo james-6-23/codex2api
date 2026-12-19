@@ -82,6 +82,9 @@ import type {
   ImageJobsResponse,
   ImagePromptTemplatePayload,
   ImagePromptTemplatesResponse,
+  ImagePromptSource,
+  ImagePromptSourceItemsResponse,
+  ImagePromptSourceSyncResult,
   InviteResponse,
   InviteRecipientsCheckResponse,
   InviteEligibilityResponse,
@@ -1533,6 +1536,31 @@ export const api = {
     request<{ template: ImagePromptTemplate }>(`/image-prompts/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
   deleteImagePromptTemplate: (id: number) =>
     request<MessageResponse>(`/image-prompts/${id}`, { method: 'DELETE' }),
+  getImagePromptSources: () =>
+    request<{ sources: ImagePromptSource[] }>('/image-prompt-sources'),
+  createImagePromptSources: (urls: string) =>
+    request<{ created: ImagePromptSource[]; errors: { url: string; error: string }[] }>('/image-prompt-sources', {
+      method: 'POST',
+      body: JSON.stringify({ urls }),
+    }),
+  updateImagePromptSource: (id: number, data: { ref?: string; path?: string; name?: string; enabled?: boolean }) =>
+    request<{ source: ImagePromptSource }>(`/image-prompt-sources/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  deleteImagePromptSource: (id: number) =>
+    request<MessageResponse>(`/image-prompt-sources/${id}`, { method: 'DELETE' }),
+  syncImagePromptSource: (id: number, force = false) =>
+    request<{ source: ImagePromptSource; result: ImagePromptSourceSyncResult }>(
+      `/image-prompt-sources/${id}/sync${force ? '?force=1' : ''}`,
+      { method: 'POST' },
+    ),
+  getImagePromptSourceItems: (params: { sourceId?: number; q?: string; page?: number; pageSize?: number } = {}) => {
+    const sp = new URLSearchParams()
+    if (params.sourceId) sp.set('source_id', String(params.sourceId))
+    if (params.q) sp.set('q', params.q)
+    if (params.page) sp.set('page', String(params.page))
+    if (params.pageSize) sp.set('page_size', String(params.pageSize))
+    const query = sp.toString()
+    return request<ImagePromptSourceItemsResponse>(`/image-prompt-source-items${query ? `?${query}` : ''}`)
+  },
   createImageJob: (data: CreateImageJobPayload) =>
     request<ImageJobResponse>('/images/jobs', { method: 'POST', body: JSON.stringify(data) }),
   createImageEditJob: (data: CreateImageJobPayload) =>
