@@ -326,7 +326,7 @@ func (db *DB) ListImagePromptSourceItems(ctx context.Context, q ImagePromptSourc
 		return nil, 0, err
 	}
 	defer rows.Close()
-	items := make([]ImagePromptSourceItem, 0, pageSize)
+	items := make([]ImagePromptSourceItem, 0)
 	for rows.Next() {
 		var item ImagePromptSourceItem
 		var tagsRaw string
