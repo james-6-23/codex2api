@@ -7398,7 +7398,7 @@
       "formatMarkdown": "Markdown: code blocks, inline code, quotes or paragraphs after a \"Prompt:\" / \"提示词：\" label under a heading; text code blocks when there is no label; tables with a Prompt column",
       "formatJSON": "JSON / JSONL: prompt, prompts, content or text fields of each record, plus title, tags, example image and source link",
       "formatCSV": "CSV: a header with a prompt column (e.g. act,prompt)",
-      "formatLimits": "Each source reads up to 300 files and 20,000 prompts, duplicates removed; for large repositories set a sub-folder in edit. If frequent updates hit GitHub rate limits, configure a GitHub token in system settings.",
+      "formatLimits": "Each source reads up to 300 files and 20,000 prompts, duplicates removed, and skips prompts longer than 8,000 characters; for large repositories set a sub-folder in edit. If frequent updates hit GitHub rate limits, configure a GitHub token in system settings.",
       "noEnabled": "No enabled sources",
       "sync": "Sync",
       "syncHint": "Sync (Shift-click to force a re-parse)",

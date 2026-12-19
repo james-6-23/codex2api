@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"strconv"
@@ -82,6 +83,20 @@ type ImagePromptSourceSyncState struct {
 	ParserVersion int
 	FilesScanned  int
 	FilesMatched  int
+	// ScopeRef / ScopePath are the ref and path the sync actually read. The
+	// outcome is only written while the source still has that scope: an
+	// edit or delete during the sync makes the result stale.
+	ScopeRef  string
+	ScopePath string
+}
+
+// ImagePromptSourcePatch updates only the non-nil fields, so one admin's
+// rename cannot write back a stale enabled flag another admin just changed.
+type ImagePromptSourcePatch struct {
+	Ref     *string
+	Path    *string
+	Name    *string
+	Enabled *bool
 }
 
 const (
@@ -93,6 +108,10 @@ const (
 // ErrImagePromptSourceExists is returned when the same repo/ref/path is
 // already configured.
 var ErrImagePromptSourceExists = errors.New("image prompt source already exists")
+
+// ErrImagePromptSourceChanged is returned when a sync result is discarded
+// because the source was edited or deleted while the sync ran.
+var ErrImagePromptSourceChanged = errors.New("image prompt source changed during sync")
 
 const imagePromptSourceColumns = `id, owner, repo, ref, path, name, enabled, last_commit_sha, parser_version,
 	last_status, last_error, last_warnings, last_synced_at, item_count, files_scanned, files_matched, created_at, updated_at`
@@ -109,15 +128,16 @@ func (db *DB) InsertImagePromptSource(ctx context.Context, input ImagePromptSour
 	return id, err
 }
 
-// UpdateImagePromptSource changes the admin-editable fields. Changing the
-// ref or path clears the recorded commit so the next sync re-reads the repo.
-func (db *DB) UpdateImagePromptSource(ctx context.Context, id int64, input ImagePromptSourceInput) error {
+// UpdateImagePromptSource applies a partial update. Changing the ref or
+// path clears the recorded commit so the next sync re-reads the repo.
+func (db *DB) UpdateImagePromptSource(ctx context.Context, id int64, patch ImagePromptSourcePatch) error {
 	_, err := db.conn.ExecContext(ctx, `
 		UPDATE image_prompt_sources
-		SET last_commit_sha = CASE WHEN ref = $1 AND path = $2 THEN last_commit_sha ELSE '' END,
-			ref=$1, path=$2, name=$3, enabled=$4, updated_at=CURRENT_TIMESTAMP
+		SET last_commit_sha = CASE WHEN ref = COALESCE($1, ref) AND path = COALESCE($2, path) THEN last_commit_sha ELSE '' END,
+			ref = COALESCE($1, ref), path = COALESCE($2, path), name = COALESCE($3, name),
+			enabled = COALESCE($4, enabled), updated_at = CURRENT_TIMESTAMP
 		WHERE id=$5
-	`, input.Ref, input.Path, input.Name, input.Enabled, id)
+	`, patch.Ref, patch.Path, patch.Name, patch.Enabled, id)
 	if err != nil && isUniqueViolation(err) {
 		return ErrImagePromptSourceExists
 	}
@@ -131,10 +151,13 @@ func (db *DB) DeleteImagePromptSource(ctx context.Context, id int64) error {
 			return err
 		}
 		defer tx.Rollback()
-		if _, err := tx.ExecContext(ctx, `DELETE FROM image_prompt_source_items WHERE source_id=$1`, id); err != nil {
+		// Source row first: on PostgreSQL this takes the row lock that a
+		// concurrent sync's scope-checked UPDATE waits on, so the sync then
+		// matches zero rows and rolls back instead of leaving orphan items.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM image_prompt_sources WHERE id=$1`, id); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM image_prompt_sources WHERE id=$1`, id); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM image_prompt_source_items WHERE source_id=$1`, id); err != nil {
 			return err
 		}
 		return tx.Commit()
@@ -218,20 +241,36 @@ func encodeStringList(values []string) string {
 // RecordImagePromptSourceSync stores the outcome of a sync attempt without
 // touching the items (failed or unchanged syncs keep the previous items).
 func (db *DB) RecordImagePromptSourceSync(ctx context.Context, id int64, state ImagePromptSourceSyncState) error {
+	var res sql.Result
+	var err error
 	if state.Status == ImagePromptSourceStatusError {
-		_, err := db.conn.ExecContext(ctx, `
+		res, err = db.conn.ExecContext(ctx, `
 			UPDATE image_prompt_sources
 			SET last_status=$1, last_error=$2, last_warnings='[]', last_synced_at=CURRENT_TIMESTAMP
-			WHERE id=$3
-		`, state.Status, state.Error, id)
+			WHERE id=$3 AND ref=$4 AND path=$5
+		`, state.Status, state.Error, id, state.ScopeRef, state.ScopePath)
+	} else {
+		res, err = db.conn.ExecContext(ctx, `
+			UPDATE image_prompt_sources
+			SET last_status=$1, last_error='', last_commit_sha=$2, parser_version=$3, last_synced_at=CURRENT_TIMESTAMP
+			WHERE id=$4 AND ref=$5 AND path=$6
+		`, state.Status, state.CommitSHA, state.ParserVersion, id, state.ScopeRef, state.ScopePath)
+	}
+	if err != nil {
 		return err
 	}
-	_, err := db.conn.ExecContext(ctx, `
-		UPDATE image_prompt_sources
-		SET last_status=$1, last_error='', last_commit_sha=$2, parser_version=$3, last_synced_at=CURRENT_TIMESTAMP
-		WHERE id=$4
-	`, state.Status, state.CommitSHA, state.ParserVersion, id)
-	return err
+	return requireOneRow(res)
+}
+
+func requireOneRow(res sql.Result) error {
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return ErrImagePromptSourceChanged
+	}
+	return nil
 }
 
 // ReplaceImagePromptSourceItems swaps a source's items for a fresh set and
@@ -243,6 +282,21 @@ func (db *DB) ReplaceImagePromptSourceItems(ctx context.Context, id int64, items
 			return err
 		}
 		defer tx.Rollback()
+		// Scope-checked source update first: if the source was edited or
+		// deleted while the sync ran, nothing is published.
+		res, err := tx.ExecContext(ctx, `
+			UPDATE image_prompt_sources
+			SET last_status=$1, last_error='', last_warnings=$2, last_commit_sha=$3, parser_version=$4,
+				last_synced_at=CURRENT_TIMESTAMP, item_count=$5, files_scanned=$6, files_matched=$7
+			WHERE id=$8 AND ref=$9 AND path=$10
+		`, state.Status, encodeStringList(state.Warnings), state.CommitSHA, state.ParserVersion, len(items),
+			state.FilesScanned, state.FilesMatched, id, state.ScopeRef, state.ScopePath)
+		if err != nil {
+			return err
+		}
+		if err := requireOneRow(res); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM image_prompt_source_items WHERE source_id=$1`, id); err != nil {
 			return err
 		}
@@ -272,15 +326,6 @@ func (db *DB) ReplaceImagePromptSourceItems(ctx context.Context, id int64, items
 			if _, err := tx.ExecContext(ctx, b.String(), args...); err != nil {
 				return err
 			}
-		}
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE image_prompt_sources
-			SET last_status=$1, last_error='', last_warnings=$2, last_commit_sha=$3, parser_version=$4,
-				last_synced_at=CURRENT_TIMESTAMP, item_count=$5, files_scanned=$6, files_matched=$7
-			WHERE id=$8
-		`, state.Status, encodeStringList(state.Warnings), state.CommitSHA, state.ParserVersion, len(items),
-			state.FilesScanned, state.FilesMatched, id); err != nil {
-			return err
 		}
 		return tx.Commit()
 	})

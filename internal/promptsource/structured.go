@@ -1,7 +1,6 @@
 package promptsource
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/csv"
 	"encoding/json"
@@ -35,25 +34,29 @@ func parseJSON(fc FileContext, data []byte) []Item {
 	if err := dec.Decode(&root); err != nil {
 		return nil
 	}
+	// Trailing content after the value means the file is not valid JSON.
+	if _, err := dec.Token(); err != io.EOF {
+		return nil
+	}
 	records := findRecordList(root, 0)
-	items := make([]Item, 0, len(records))
-	for i, rec := range records {
-		if i >= maxRecordsPerFn {
+	var items []Item
+	for _, rec := range records {
+		items = append(items, recordItems(fc, rec, 0)...)
+		if len(items) >= maxRecordsPerFn {
 			break
 		}
-		items = append(items, recordItems(fc, rec, 0)...)
 	}
 	return items
 }
 
 func parseJSONL(fc FileContext, data []byte) []Item {
+	// The whole file is already in memory (bounded by the download limit),
+	// so lines are split directly: no per-line size cap can end the parse
+	// early and leave the remaining prompts unread.
 	var items []Item
-	sc := bufio.NewScanner(bytes.NewReader(data))
-	sc.Buffer(make([]byte, 0, 64*1024), 4<<20)
-	line := 0
-	for sc.Scan() {
-		line++
-		raw := bytes.TrimSpace(sc.Bytes())
+	for idx, rawLine := range bytes.Split(data, []byte("\n")) {
+		line := idx + 1
+		raw := bytes.TrimSpace(rawLine)
 		if len(raw) == 0 || raw[0] != '{' {
 			continue
 		}
@@ -61,6 +64,9 @@ func parseJSONL(fc FileContext, data []byte) []Item {
 		dec.UseNumber()
 		var rec map[string]any
 		if err := dec.Decode(&rec); err != nil {
+			continue
+		}
+		if _, err := dec.Token(); err != io.EOF {
 			continue
 		}
 		items = append(items, recordItems(fc, rec, line)...)
@@ -90,6 +96,12 @@ func findRecordList(v any, depth int) []map[string]any {
 					return recs
 				}
 			}
+		}
+		// An object with its own explicit prompt field is a record, even
+		// when that prompt is a structured object with a "text" field:
+		// searching its children would lose the record's title and metadata.
+		if hasExplicitPrompt(t) {
+			return []map[string]any{t}
 		}
 		// Otherwise the largest array of prompt records anywhere one level
 		// down, including category maps such as {"portrait": [...], ...}.
@@ -126,7 +138,9 @@ func objectsOf(arr []any) []map[string]any {
 }
 
 func hasPromptField(recs []map[string]any) bool {
-	limit := min(len(recs), 20)
+	// Scan the whole record budget: a dataset may open with metadata or
+	// draft records that carry no prompt.
+	limit := min(len(recs), maxRecordsPerFn)
 	for _, rec := range recs[:limit] {
 		for _, key := range jsonPromptKeys {
 			if v, ok := lookupFold(rec, key); ok && v != nil {
@@ -134,6 +148,20 @@ func hasPromptField(recs []map[string]any) bool {
 					return true
 				}
 			}
+		}
+	}
+	return false
+}
+
+// hasExplicitPrompt reports a non-empty prompt field other than the generic
+// "content"/"text" names.
+func hasExplicitPrompt(m map[string]any) bool {
+	for _, key := range jsonPromptKeys {
+		if key == "content" || key == "text" {
+			continue
+		}
+		if v, ok := lookupFold(m, key); ok && len(promptValues(v)) > 0 {
+			return true
 		}
 	}
 	return false
@@ -370,19 +398,20 @@ func parseCSV(fc FileContext, data []byte) []Item {
 		return nil
 	}
 	var items []Item
-	line := 1
 	for {
 		rec, err := r.Read()
 		if err == io.EOF {
 			break
 		}
-		line++
 		if err != nil {
 			continue
 		}
 		if promptCol >= len(rec) {
 			continue
 		}
+		// Physical line of the prompt field: quoted fields may span lines,
+		// so a record counter would point permalinks at the wrong row.
+		line, _ := r.FieldPos(promptCol)
 		item := Item{Prompt: rec[promptCol], Line: line}
 		if titleCol >= 0 && titleCol < len(rec) {
 			item.Title = rec[titleCol]

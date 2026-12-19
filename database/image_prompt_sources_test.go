@@ -96,19 +96,45 @@ func TestImagePromptSourcesLifecycle(t *testing.T) {
 		t.Fatalf("source after failed sync = %#v", src)
 	}
 
+	// A name-only patch keeps the scope, the commit and the enabled flag.
+	renamed := "Acme prompts"
+	if err := db.UpdateImagePromptSource(ctx, id, ImagePromptSourcePatch{Name: &renamed}); err != nil {
+		t.Fatalf("rename: %v", err)
+	}
+	src, _ = db.GetImagePromptSource(ctx, id)
+	if src.Name != renamed || !src.Enabled || src.LastCommitSHA != "abc" {
+		t.Fatalf("source after rename = %#v", src)
+	}
+
 	// Disabling hides items; changing the ref clears the commit.
-	if err := db.UpdateImagePromptSource(ctx, id, ImagePromptSourceInput{Ref: "dev", Name: "acme", Enabled: false}); err != nil {
+	dev, disabled := "dev", false
+	if err := db.UpdateImagePromptSource(ctx, id, ImagePromptSourcePatch{Ref: &dev, Enabled: &disabled}); err != nil {
 		t.Fatalf("UpdateImagePromptSource: %v", err)
 	}
 	src, _ = db.GetImagePromptSource(ctx, id)
-	if src.Enabled || src.Ref != "dev" || src.LastCommitSHA != "" {
+	if src.Enabled || src.Ref != "dev" || src.LastCommitSHA != "" || src.Name != renamed {
 		t.Fatalf("source after update = %#v", src)
+	}
+
+	// A sync that read the old scope (ref "") must not publish into the
+	// source now pointing at "dev".
+	stale := ImagePromptSourceSyncState{Status: ImagePromptSourceStatusOK, CommitSHA: "old", ParserVersion: 1}
+	if err := db.ReplaceImagePromptSourceItems(ctx, id, items[:1], stale); !errors.Is(err, ErrImagePromptSourceChanged) {
+		t.Fatalf("stale replace err = %v, want ErrImagePromptSourceChanged", err)
+	}
+	if err := db.RecordImagePromptSourceSync(ctx, id, stale); !errors.Is(err, ErrImagePromptSourceChanged) {
+		t.Fatalf("stale record err = %v, want ErrImagePromptSourceChanged", err)
+	}
+	src, _ = db.GetImagePromptSource(ctx, id)
+	if src.ItemCount != 450 || src.LastCommitSHA != "" {
+		t.Fatalf("stale sync leaked into source = %#v", src)
 	}
 	_, total, _ = db.ListImagePromptSourceItems(ctx, ImagePromptSourceItemQuery{})
 	if total != 0 {
 		t.Fatalf("disabled source items visible, total = %d", total)
 	}
-	if err := db.UpdateImagePromptSource(ctx, otherID, ImagePromptSourceInput{Ref: "dev", Path: "", Enabled: true}); !errors.Is(err, ErrImagePromptSourceExists) {
+	emptyPath := ""
+	if err := db.UpdateImagePromptSource(ctx, otherID, ImagePromptSourcePatch{Ref: &dev, Path: &emptyPath}); !errors.Is(err, ErrImagePromptSourceExists) {
 		t.Fatalf("update into duplicate err = %v", err)
 	}
 
@@ -126,5 +152,14 @@ func TestImagePromptSourcesLifecycle(t *testing.T) {
 	n, _ := db.CountImagePromptSources(ctx)
 	if n != 1 {
 		t.Fatalf("source count = %d", n)
+	}
+	// A sync finishing after its source was deleted leaves no orphan items.
+	gone := ImagePromptSourceSyncState{Status: ImagePromptSourceStatusOK, ScopeRef: "dev"}
+	if err := db.ReplaceImagePromptSourceItems(ctx, id, items[:3], gone); !errors.Is(err, ErrImagePromptSourceChanged) {
+		t.Fatalf("replace after delete err = %v", err)
+	}
+	var orphans int
+	if err := db.conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM image_prompt_source_items WHERE source_id=$1`, id).Scan(&orphans); err != nil || orphans != 0 {
+		t.Fatalf("orphan items = %d err %v", orphans, err)
 	}
 }

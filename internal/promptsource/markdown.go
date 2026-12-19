@@ -24,12 +24,15 @@ var (
 	mdFenceRe   = regexp.MustCompile("^(\\s*)(`{3,}|~{3,})\\s*([A-Za-z0-9_+.-]*)")
 	// The label may be wrapped in bold, prefixed by a list marker, qualified
 	// by a language in parentheses, and closed by an ASCII or full-width colon.
-	mdLabelRe   = regexp.MustCompile(`(?i)^\s*(?:[-*+]\s+|\d+[.)]\s+)?(?:>\s*)?(?:\*\*|__)?\s*(?:(?:中文|英文|english|chinese|cn|en|zh)\s*)?(?:正向提示词|提示词|提示語|提示语|咒语|positive\s+prompt|prompt\s*text|prompts?)\s*(?:[（(][^）)\n]{0,24}[）)])?\s*(?:\*\*|__)?\s*[:：]\s*(?:\*\*|__)?\s*(.*)$`)
-	mdImgTagRe  = regexp.MustCompile(`(?i)<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']`)
-	mdImgMdRe   = regexp.MustCompile(`!\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)`)
-	mdLinkRe    = regexp.MustCompile(`\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)`)
-	mdHTMLTagRe = regexp.MustCompile(`<[^>]+>`)
-	mdURLRe     = regexp.MustCompile(`https?://[^\s)<>"'\]]+`)
+	// mdFieldLabelRe matches any emphasised "**Label:**" line (negative
+	// prompt, model, source...): it ends the prompt text above it.
+	mdFieldLabelRe = regexp.MustCompile(`^\s*(?:[-*+]\s+|\d+[.)]\s+)?(?:>\s*)?(?:\*\*|__)[^*_\n]{1,40}?(?:\*\*|__)?\s*[:：]`)
+	mdLabelRe      = regexp.MustCompile(`(?i)^\s*(?:[-*+]\s+|\d+[.)]\s+)?(?:>\s*)?(?:\*\*|__)?\s*(?:(?:中文|英文|english|chinese|cn|en|zh)\s*)?(?:正向提示词|提示词|提示語|提示语|咒语|positive\s+prompt|prompt\s*text|prompts?)\s*(?:[（(][^）)\n]{0,24}[）)])?\s*(?:\*\*|__)?\s*[:：]\s*(?:\*\*|__)?\s*(.*)$`)
+	mdImgTagRe     = regexp.MustCompile(`(?i)<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']`)
+	mdImgMdRe      = regexp.MustCompile(`!\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)`)
+	mdLinkRe       = regexp.MustCompile(`\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)`)
+	mdHTMLTagRe    = regexp.MustCompile(`<[^>]+>`)
+	mdURLRe        = regexp.MustCompile(`https?://[^\s)<>"'\]]+`)
 	// "(来源 @x)", "(Source: ...)" at the end of a heading is attribution,
 	// not part of the title.
 	mdTitleAttributionRe = regexp.MustCompile(`(?i)\s*[（(]\s*(?:来源|來源|出处|source|by|via|credit)[^)）]*[)）]\s*$`)
@@ -206,10 +209,18 @@ func (d *mdDoc) labelledPrompts(start, end int) []foundPrompt {
 				continue
 			}
 			parts := []string{stripInlineMarkdown(rest)}
+			quoted := strings.HasPrefix(strings.TrimSpace(d.lines[i]), ">")
 			j := i + 1
 			for ; j < end && !d.inFence[j]; j++ {
 				t := strings.TrimSpace(d.lines[j])
-				if t == "" || isBlockStart(t) || mdLabelRe.MatchString(d.lines[j]) {
+				if quoted {
+					// Inside a blockquote: continue only on quoted lines.
+					if !strings.HasPrefix(t, ">") {
+						break
+					}
+					t = strings.TrimSpace(strings.TrimPrefix(t, ">"))
+				}
+				if t == "" || isBlockStart(t) || mdLabelRe.MatchString(t) || mdFieldLabelRe.MatchString(t) {
 					break
 				}
 				parts = append(parts, stripInlineMarkdown(t))
@@ -236,6 +247,11 @@ func (d *mdDoc) labelledPrompts(start, end int) []foundPrompt {
 		if strings.HasPrefix(t, ">") {
 			var parts []string
 			for ; j < end && strings.HasPrefix(strings.TrimSpace(d.lines[j]), ">"); j++ {
+				// A second "> **Prompt:**" inside the same quote starts a
+				// new prompt; leave it to the outer loop.
+				if len(parts) > 0 && (mdLabelRe.MatchString(d.lines[j]) || mdFieldLabelRe.MatchString(d.lines[j])) {
+					break
+				}
 				parts = append(parts, strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(d.lines[j]), ">")))
 			}
 			out = append(out, foundPrompt{text: strings.Join(parts, "\n"), line: i})
@@ -248,7 +264,7 @@ func (d *mdDoc) labelledPrompts(start, end int) []foundPrompt {
 		var parts []string
 		for ; j < end && !d.inFence[j]; j++ {
 			t := strings.TrimSpace(d.lines[j])
-			if t == "" || isBlockStart(t) || mdLabelRe.MatchString(d.lines[j]) {
+			if t == "" || isBlockStart(t) || mdLabelRe.MatchString(d.lines[j]) || (len(parts) > 0 && mdFieldLabelRe.MatchString(t)) {
 				break
 			}
 			parts = append(parts, stripInlineMarkdown(t))
@@ -512,6 +528,11 @@ func isBlockStart(t string) bool {
 }
 
 func stripInlineMarkdown(s string) string {
+	// A whole code span is literal: placeholders such as <subject> inside it
+	// are prompt text, not HTML.
+	if code, ok := wholeInlineCode(s); ok {
+		return code
+	}
 	s = mdImgMdRe.ReplaceAllString(s, "")
 	s = mdLinkRe.ReplaceAllString(s, "$1")
 	s = mdHTMLTagRe.ReplaceAllString(s, "")

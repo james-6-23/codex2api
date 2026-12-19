@@ -280,6 +280,10 @@ func TestFetcherSync(t *testing.T) {
 	var authSeen string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/api/repos/o/r":
+			_, _ = w.Write([]byte(`{"private": false, "visibility": "public"}`))
+		case "/api/repos/o/secret":
+			_, _ = w.Write([]byte(`{"private": true, "visibility": "private"}`))
 		case "/api/repos/o/r/commits/dev":
 			authSeen = r.Header.Get("Authorization")
 			if r.Header.Get("Accept") != "application/vnd.github.sha" {
@@ -328,8 +332,23 @@ func TestFetcherSync(t *testing.T) {
 	if res.Items[0].SourceURL != "https://github.com/o/r/blob/"+sha+"/docs/data.json" {
 		t.Fatalf("source url = %s", res.Items[0].SourceURL)
 	}
-	if len(res.Warnings) != 2 {
-		t.Fatalf("warnings = %v", res.Warnings)
+	if len(res.Warnings) != 2 || !res.Incomplete {
+		t.Fatalf("warnings = %v incomplete %v", res.Warnings, res.Incomplete)
+	}
+
+	// Item limit: the warning counts exactly the unique items left out.
+	limited := *f
+	limited.Limits = Limits{MaxItems: 1}
+	res, err = limited.Sync(context.Background(), RepoSpec{Owner: "o", Repo: "r", Ref: "dev", Path: "docs"}, "")
+	if err != nil || len(res.Items) != 1 || !strings.Contains(strings.Join(res.Warnings, "|"), "另有 1 条已忽略") {
+		t.Fatalf("limited = %+v err %v", res, err)
+	}
+
+	// With a token the fetcher could read private repositories; it refuses.
+	_, err = f.Sync(context.Background(), RepoSpec{Owner: "o", Repo: "secret"}, "")
+	var privErr *Error
+	if !errors.As(err, &privErr) || privErr.Status != http.StatusForbidden {
+		t.Fatalf("private repo err = %v", err)
 	}
 
 	again, err := f.Sync(context.Background(), RepoSpec{Owner: "o", Repo: "r", Ref: "dev", Path: "docs"}, strings.ToUpper(sha))
@@ -345,5 +364,58 @@ func TestFetcherSync(t *testing.T) {
 	_, err = f.Sync(context.Background(), RepoSpec{Owner: "o", Repo: "r", Ref: "dev", Path: "nothing"}, "")
 	if !errors.As(err, &perr) || perr.Status != http.StatusUnprocessableEntity {
 		t.Fatalf("empty scope err = %v", err)
+	}
+}
+
+func TestParserReviewFixes(t *testing.T) {
+	// A blockquote prompt stops at the next label instead of swallowing it.
+	md := "## Two\n\n> **Prompt:** A lighthouse on a cliff during a violent storm\n> **Negative prompt:** blurry, low quality, watermark text\n"
+	items := parseMD(t, "README.md", md)
+	if len(items) == 0 || strings.Contains(items[0].Prompt, "Negative") {
+		t.Fatalf("blockquote = %+v", items)
+	}
+
+	// Inline code keeps literal angle brackets.
+	md = "## Tag\n\n**Prompt:** `A neon sign reading <OPEN> in a rainy alley at night`\n"
+	items = parseMD(t, "README.md", md)
+	if len(items) != 1 || !strings.Contains(items[0].Prompt, "<OPEN>") {
+		t.Fatalf("code span = %+v", items)
+	}
+
+	// Trailing content after a JSON document makes it invalid.
+	if got := ParseFile(FileContext{Path: "x.json"}, []byte(`[{"prompt": "A paper boat drifting down a rainy street"}] trailing`)); len(got) != 0 {
+		t.Fatalf("trailing json = %+v", got)
+	}
+
+	// An object that is itself a prompt record, alongside a list-like field.
+	outer := `{"title": "Fox", "prompt": "A red fox curled up asleep in fresh snow", "examples": [{"note": "x"}]}`
+	if got := ParseFile(FileContext{Path: "fox.json"}, []byte(outer)); len(got) != 1 || got[0].Title != "Fox" {
+		t.Fatalf("outer record = %+v", got)
+	}
+
+	// JSONL lines are not capped by a scanner buffer.
+	long := strings.Repeat("glowing jellyfish ", 300)
+	jsonl := "{\"prompt\": \"" + long + "\"}\n{\"prompt\": \"A quiet library lit by candles\"}\n"
+	if got := ParseFile(FileContext{Path: "big.jsonl"}, []byte(jsonl)); len(got) != 2 || got[1].Line != 2 {
+		t.Fatalf("long jsonl = %d items", len(got))
+	}
+
+	// CSV line numbers point at the prompt field even after multi-line rows.
+	csvText := "title,prompt\nA,\"first line\nsecond line of a long prompt\"\nB,A tiny cabin under the northern lights\n"
+	got := ParseFile(FileContext{Path: "p.csv"}, []byte(csvText))
+	if len(got) != 2 || got[0].Line != 2 || got[1].Line != 4 {
+		t.Fatalf("csv lines = %+v", got)
+	}
+
+	// Paths are decoded once: a literal %25 in a file name survives.
+	spec, err := ParseRepoURL("https://github.com/a/b/blob/main/100%2525.md")
+	if err != nil || spec.Path != "100%25.md" {
+		t.Fatalf("percent path = %+v %v", spec, err)
+	}
+	if u := spec.DisplayURL(); u != "https://github.com/a/b/tree/main/100%2525.md" {
+		t.Fatalf("percent display url = %s", u)
+	}
+	if _, err := NormalizeSpec(RepoSpec{Owner: "a", Repo: "b", Path: "x/../y"}); err == nil {
+		t.Fatalf("dot segments must be rejected")
 	}
 }

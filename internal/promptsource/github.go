@@ -66,7 +66,11 @@ type Result struct {
 	FilesSkipped  int
 	DuplicateHits int
 	Truncated     bool
-	Warnings      []string
+	// Incomplete is set when some selected files failed to download. The
+	// items are still usable, but the commit must not be recorded as fully
+	// imported, or the unchanged shortcut would never retry those files.
+	Incomplete bool
+	Warnings   []string
 }
 
 // SourcedItem is an extracted prompt plus a permalink to where it came from.
@@ -89,6 +93,9 @@ var commitSHARe = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 // previousSHA, downloads and parses it. Pass an empty previousSHA to force.
 func (f *Fetcher) Sync(ctx context.Context, spec RepoSpec, previousSHA string) (*Result, error) {
 	limits := f.limits()
+	if err := f.ensurePublic(ctx, spec); err != nil {
+		return nil, err
+	}
 	sha, err := f.resolveCommit(ctx, spec)
 	if err != nil {
 		return nil, err
@@ -149,9 +156,14 @@ func (f *Fetcher) Sync(ctx context.Context, spec RepoSpec, previousSHA string) (
 
 	seen := make(map[string]bool)
 	failed := 0
+	limitSkipped := 0
+	var firstErr error
 	for i, file := range files {
 		if errs[i] != nil {
 			failed++
+			if firstErr == nil {
+				firstErr = errs[i]
+			}
 			continue
 		}
 		res.FilesScanned++
@@ -166,24 +178,68 @@ func (f *Fetcher) Sync(ctx context.Context, spec RepoSpec, previousSHA string) (
 				res.DuplicateHits++
 				continue
 			}
+			seen[h] = true
 			if len(res.Items) >= limits.MaxItems {
-				res.Truncated = true
+				limitSkipped++
 				continue
 			}
-			seen[h] = true
 			res.Items = append(res.Items, SourcedItem{Item: item, SourceURL: permalink(blobRoot, item)})
 		}
 	}
-	if len(res.Items) >= limits.MaxItems {
-		res.Warnings = append(res.Warnings, fmt.Sprintf("条目超过上限 %d，其余已忽略", limits.MaxItems))
+	if limitSkipped > 0 {
+		res.Truncated = true
+		res.Warnings = append(res.Warnings, fmt.Sprintf("条目超过上限 %d，另有 %d 条已忽略", limits.MaxItems, limitSkipped))
 	}
 	if failed > 0 {
-		res.Warnings = append(res.Warnings, fmt.Sprintf("%d 个文件下载失败", failed))
 		if res.FilesScanned == 0 {
-			return nil, &Error{Status: http.StatusBadGateway, Message: "文件下载全部失败: " + errs[0].Error()}
+			return nil, &Error{Status: http.StatusBadGateway, Message: "文件下载全部失败: " + firstErr.Error()}
 		}
+		res.Incomplete = true
+		res.Warnings = append(res.Warnings, fmt.Sprintf("%d 个文件下载失败，下次同步会重试", failed))
 	}
 	return res, nil
+}
+
+// ensurePublic rejects private repositories when requests carry the
+// deployment's GitHub credential. Without a credential GitHub itself hides
+// private repositories, so the extra API call is only made when needed.
+func (f *Fetcher) ensurePublic(ctx context.Context, spec RepoSpec) error {
+	if !f.authenticated() {
+		return nil
+	}
+	body, _, err := f.get(ctx, f.repoAPI(spec), "application/vnd.github+json", 1<<20)
+	if err != nil {
+		var e *Error
+		if errors.As(err, &e) && e.Status == http.StatusNotFound {
+			return &Error{Status: http.StatusNotFound, Message: "仓库不存在或不是公开仓库"}
+		}
+		return err
+	}
+	var meta struct {
+		Private    bool   `json:"private"`
+		Visibility string `json:"visibility"`
+	}
+	if err := json.Unmarshal(body, &meta); err != nil {
+		return &Error{Status: http.StatusBadGateway, Message: "GitHub 仓库信息无法解析"}
+	}
+	if meta.Private || (meta.Visibility != "" && meta.Visibility != "public") {
+		return &Error{Status: http.StatusForbidden, Message: "只支持公开仓库"}
+	}
+	return nil
+}
+
+// authenticated reports whether PrepareRequest attaches credentials to
+// GitHub API requests.
+func (f *Fetcher) authenticated() bool {
+	if f.PrepareRequest == nil {
+		return false
+	}
+	probe, err := http.NewRequest(http.MethodGet, f.apiBase()+"/repos", nil)
+	if err != nil {
+		return false
+	}
+	f.PrepareRequest(probe)
+	return probe.Header.Get("Authorization") != ""
 }
 
 func permalink(blobRoot string, item Item) string {

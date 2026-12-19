@@ -101,12 +101,11 @@ func NormalizeSpec(spec RepoSpec) (RepoSpec, error) {
 	if len(spec.Ref) > 200 || strings.Contains(spec.Ref, "..") || strings.ContainsAny(spec.Ref, " \t\r\n~^:?*[\\") {
 		return RepoSpec{}, fmt.Errorf("分支名不合法")
 	}
-	path, err := url.PathUnescape(strings.TrimSpace(spec.Path))
-	if err != nil {
-		return RepoSpec{}, fmt.Errorf("路径不合法")
-	}
-	path = strings.Trim(path, "/")
-	if len(path) > 500 || strings.ContainsAny(path, "\r\n\\") {
+	// Path is a decoded Git path: url.Parse already decoded it at the URL
+	// boundary, and admin edits are taken literally. Unescaping again would
+	// corrupt names containing "%" (e.g. "100%.md").
+	path := strings.Trim(strings.TrimSpace(spec.Path), "/")
+	if len(path) > 500 || strings.ContainsAny(path, "\r\n\\\x00") {
 		return RepoSpec{}, fmt.Errorf("路径不合法")
 	}
 	for _, seg := range strings.Split(path, "/") {
@@ -129,9 +128,9 @@ func (s RepoSpec) DisplayURL() string {
 		ref = "HEAD"
 	}
 	if s.Path == "" {
-		return base + "/tree/" + ref
+		return base + "/tree/" + escapePath(ref)
 	}
-	return base + "/tree/" + ref + "/" + s.Path
+	return base + "/tree/" + escapePath(ref) + "/" + escapePath(s.Path)
 }
 
 // FullName returns owner/repo.

@@ -64,7 +64,16 @@ func ApplyGithubAuth(req *http.Request) {
 // NewGithubContentClient 返回读取 GitHub API 与 raw.githubusercontent.com 内容的
 // HTTP 客户端：配置了 GitHub 专用代理时走专用代理，否则走调用方传入的默认代理
 // （通常是全局代理）。调用方用完必须调用返回的 close 释放连接。
+//
+// 这里刻意用标准 http.Transport 而不是 uTLS 连接池：批量并发下载要求每个
+// 请求都能随 context 取消，标准传输在建连等待上是 context 感知的。
 func NewGithubContentClient(defaultProxy string, timeout time.Duration) (*http.Client, func()) {
 	endpoint := "https://" + githubAPIHost
-	return newVersionSyncClient(endpoint, GithubProxyOrDefault(endpoint, defaultProxy), timeout)
+	transport := newCodexStandardTransport(GithubProxyOrDefault(endpoint, defaultProxy))
+	closeIdle := func() {
+		if t, ok := transport.(interface{ CloseIdleConnections() }); ok {
+			t.CloseIdleConnections()
+		}
+	}
+	return &http.Client{Transport: transport, Timeout: timeout}, closeIdle
 }

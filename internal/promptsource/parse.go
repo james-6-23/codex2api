@@ -20,9 +20,11 @@ const ParserVersion = 1
 const (
 	// MinPromptRunes drops fragments such as "TBD" or a lone placeholder.
 	MinPromptRunes = 12
-	// MaxPromptRunes drops blobs that are almost certainly not a prompt
-	// (a whole document captured by a loose rule). Prompts are never cut.
-	MaxPromptRunes = 20000
+	// MaxPromptRunes matches the image studio's prompt limit (generation,
+	// edit and template APIs all reject longer prompts), so every imported
+	// prompt can be used and saved unchanged. Longer prompts are skipped,
+	// never cut.
+	MaxPromptRunes = 8000
 	maxTitleRunes  = 200
 	maxTags        = 8
 	maxTagRunes    = 40

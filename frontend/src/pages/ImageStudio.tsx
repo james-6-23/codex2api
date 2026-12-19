@@ -649,12 +649,15 @@ export default function ImageStudio() {
     }
   }
 
+  // Template names are limited to 100 characters (code points) server-side.
+  const sourceTemplateName = (title: string) => Array.from(title).slice(0, 100).join('')
+
   // A GitHub prompt only carries text: keep the current model and output
   // settings, replace the prompt, and drop the template link.
   const applySourceItem = (item: ImagePromptSourceItem) => {
     setSelectedTemplateId(null)
     setPrompt(item.prompt)
-    setTemplateName(item.title)
+    setTemplateName(sourceTemplateName(item.title))
     setTemplateTags(tagsToText(item.tags))
     navigate('/images/studio')
     showToast(t('images.promptSources.filled'), 'success')
@@ -664,7 +667,7 @@ export default function ImageStudio() {
   const saveSourceItemAsTemplate = async (item: ImagePromptSourceItem) => {
     try {
       await api.createImagePromptTemplate({
-        name: item.title.slice(0, 120),
+        name: sourceTemplateName(item.title),
         prompt: item.prompt,
         tags: [...item.tags.slice(0, 11), 'GitHub'],
       })

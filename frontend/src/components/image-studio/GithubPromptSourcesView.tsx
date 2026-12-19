@@ -49,6 +49,10 @@ type SyncOutcome =
   | { ok: true; source: ImagePromptSource; result: ImagePromptSourceSyncResult }
   | { ok: false; source: ImagePromptSource; error: string }
 
+type SyncJob = { src: ImagePromptSource; force: boolean; resolve: (outcome: SyncOutcome | null) => void }
+
+const REMOTE_SYNC_POLL_MS = 3000
+
 function safeHref(url?: string): string | undefined {
   return url && /^https?:\/\//i.test(url) ? url : undefined
 }
@@ -79,7 +83,15 @@ export function GithubPromptSourcesView({
   const [syncAllProgress, setSyncAllProgress] = useState<{ done: number; total: number } | null>(null)
   const [manageOpen, setManageOpen] = useState(false)
   const [savingItemId, setSavingItemId] = useState<number | null>(null)
+  const [itemsVersion, setItemsVersion] = useState(0)
   const itemsRequest = useRef(0)
+  // One sync queue for every entry point (row button, "update all", auto
+  // sync after adding), so concurrency stays bounded and a source already
+  // queued or running is not synced twice.
+  const syncQueue = useRef<SyncJob[]>([])
+  const syncPending = useRef<Set<number>>(new Set())
+  const syncWorkers = useRef(0)
+  const syncProgress = useRef({ done: 0, total: 0 })
 
   const sourceById = useMemo(() => new Map(sources.map(src => [src.id, src])), [sources])
   const enabledSources = useMemo(() => sources.filter(src => src.enabled), [sources])
@@ -95,7 +107,10 @@ export function GithubPromptSourcesView({
     }
   }, [showToast, t])
 
+  // itemsVersion is a refresh trigger: bumping it re-runs this loader with
+  // the current filters instead of a stale captured copy.
   const loadItems = useCallback(async () => {
+    void itemsVersion
     const requestID = ++itemsRequest.current
     setItemsLoading(true)
     try {
@@ -106,6 +121,12 @@ export function GithubPromptSourcesView({
         pageSize: PAGE_SIZE,
       })
       if (requestID !== itemsRequest.current) return
+      if (res.items.length === 0 && res.total > 0 && page > 1) {
+        // The page emptied under us (sync, disable, delete): jump to the
+        // last page that still has items.
+        setPage(Math.max(1, Math.ceil(res.total / PAGE_SIZE)))
+        return
+      }
       setItems(res.items)
       setTotal(res.total)
     } catch (err) {
@@ -114,7 +135,9 @@ export function GithubPromptSourcesView({
     } finally {
       if (requestID === itemsRequest.current) setItemsLoading(false)
     }
-  }, [debouncedSearch, page, showToast, sourceFilter, t])
+  }, [debouncedSearch, page, showToast, sourceFilter, t, itemsVersion])
+
+  const refreshItems = useCallback(() => setItemsVersion(v => v + 1), [])
 
   useEffect(() => {
     void loadSources()
@@ -131,6 +154,18 @@ export function GithubPromptSourcesView({
     }, 300)
     return () => window.clearTimeout(timer)
   }, [search])
+
+  // Another tab or admin is syncing a source: poll until it finishes, then
+  // refresh the items once.
+  const remoteSyncing = sources.some(src => src.syncing && !syncingIds.has(src.id))
+  useEffect(() => {
+    if (!remoteSyncing) return
+    const timer = window.setInterval(() => void loadSources(), REMOTE_SYNC_POLL_MS)
+    return () => {
+      window.clearInterval(timer)
+      refreshItems()
+    }
+  }, [remoteSyncing, loadSources, refreshItems])
 
   // A filter pointing at a deleted or disabled source falls back to "all".
   useEffect(() => {
@@ -166,27 +201,52 @@ export function GithubPromptSourcesView({
     }
   }
 
+  const runSyncWorker = async () => {
+    for (let job = syncQueue.current.shift(); job; job = syncQueue.current.shift()) {
+      const outcome = await syncOne(job.src, job.force)
+      syncPending.current.delete(job.src.id)
+      syncProgress.current.done += 1
+      setSyncAllProgress({ ...syncProgress.current })
+      job.resolve(outcome)
+    }
+    syncWorkers.current -= 1
+    if (syncWorkers.current === 0) {
+      syncProgress.current = { done: 0, total: 0 }
+      setSyncAllProgress(null)
+      void loadSources()
+      refreshItems()
+    }
+  }
+
+  // enqueueSync resolves with the outcome, or null when the source was
+  // already queued or running.
+  const enqueueSync = (src: ImagePromptSource, force: boolean) =>
+    new Promise<SyncOutcome | null>(resolve => {
+      if (syncPending.current.has(src.id)) {
+        resolve(null)
+        return
+      }
+      syncPending.current.add(src.id)
+      syncQueue.current.push({ src, force, resolve })
+      syncProgress.current.total += 1
+      setSyncAllProgress({ ...syncProgress.current })
+      while (syncWorkers.current < SYNC_CONCURRENCY && syncQueue.current.length > 0) {
+        syncWorkers.current += 1
+        void runSyncWorker()
+      }
+    })
+
   const syncMany = async (list: ImagePromptSource[], force = false) => {
     if (list.length === 0) {
       showToast(t('images.promptSources.noEnabled'), 'info')
       return
     }
-    const outcomes: SyncOutcome[] = []
-    let cursor = 0
-    setSyncAllProgress({ done: 0, total: list.length })
-    const worker = async () => {
-      while (cursor < list.length) {
-        const src = list[cursor++]
-        outcomes.push(await syncOne(src, force))
-        setSyncAllProgress({ done: outcomes.length, total: list.length })
-      }
-    }
-    await Promise.all(Array.from({ length: Math.min(SYNC_CONCURRENCY, list.length) }, worker))
-    setSyncAllProgress(null)
-    await loadSources()
-    await loadItems()
+    const outcomes = (await Promise.all(list.map(src => enqueueSync(src, force)))).filter(
+      (outcome): outcome is SyncOutcome => outcome !== null,
+    )
+    if (outcomes.length === 0) return
 
-    if (list.length === 1) {
+    if (outcomes.length === 1) {
       const only = outcomes[0]
       if (!only.ok) showToast(`${only.source.name}: ${only.error}`, 'error')
       else if (only.result.status === 'unchanged') showToast(t('images.promptSources.syncUnchanged', { name: only.source.name }), 'info')
@@ -227,7 +287,7 @@ export function GithubPromptSourcesView({
       const res = await api.updateImagePromptSource(src.id, patch)
       replaceSource(res.source)
       setPage(1)
-      await loadItems()
+      refreshItems()
       return true
     } catch (err) {
       showToast(err instanceof Error ? err.message : t('images.saveFailed'), 'error')
@@ -247,7 +307,7 @@ export function GithubPromptSourcesView({
       await api.deleteImagePromptSource(src.id)
       setSources(prev => prev.filter(item => item.id !== src.id))
       setPage(1)
-      await loadItems()
+      refreshItems()
     } catch (err) {
       showToast(err instanceof Error ? err.message : t('images.deleteFailed'), 'error')
     }
@@ -313,7 +373,7 @@ export function GithubPromptSourcesView({
             <Button
               size="sm"
               variant="outline"
-              disabled={syncingAll || enabledSources.length === 0}
+              disabled={enabledSources.length === 0}
               onClick={() => void syncMany(enabledSources)}
               title={t('images.promptSources.syncAllHint')}
             >
@@ -356,7 +416,7 @@ export function GithubPromptSourcesView({
             title={t('images.promptSources.noItems')}
             description={t('images.promptSources.noItemsDesc')}
           >
-            <Button size="sm" variant="outline" disabled={syncingAll} onClick={() => void syncMany(enabledSources)}>
+            <Button size="sm" variant="outline" onClick={() => void syncMany(enabledSources)}>
               <RefreshCw className={cn('size-3.5', syncingAll && 'animate-spin')} />
               {t('images.promptSources.syncAll')}
             </Button>

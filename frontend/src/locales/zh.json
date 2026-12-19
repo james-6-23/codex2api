@@ -7365,7 +7365,7 @@
       "formatMarkdown": "Markdown：标题下带「Prompt: / 提示词：」标签的代码块、行内代码、引用或段落；无标签时取 text 代码块；含 Prompt / 提示词 列的表格",
       "formatJSON": "JSON / JSONL：记录里的 prompt、prompts、content、text 等字段，同时读取标题、标签、示例图和来源链接",
       "formatCSV": "CSV：表头含 prompt 列的表格（如 act,prompt）",
-      "formatLimits": "单个来源最多读取 300 个文件、2 万条提示词，重复内容自动去重；仓库较大时可在编辑里填写子目录缩小范围。频繁更新遇到 GitHub 限流时，可在系统设置里配置 GitHub Token。",
+      "formatLimits": "单个来源最多读取 300 个文件、2 万条提示词，重复内容自动去重，超过 8000 字的提示词会跳过；仓库较大时可在编辑里填写子目录缩小范围。频繁更新遇到 GitHub 限流时，可在系统设置里配置 GitHub Token。",
       "noEnabled": "没有已启用的来源",
       "sync": "同步",
       "syncHint": "同步（按住 Shift 点击可强制重新解析）",

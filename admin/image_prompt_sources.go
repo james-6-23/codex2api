@@ -26,9 +26,14 @@ const (
 	imagePromptSourceSyncBudget = 3 * time.Minute
 )
 
-// imagePromptSourceSyncing guards against two syncs of the same source
-// running at once (double click, two admin tabs).
+// imagePromptSourceSyncing guards a source while it is being synced or
+// deleted (double click, two admin tabs). Holders release it exactly once,
+// via defer, so a release can never free a slot another request now owns.
 var imagePromptSourceSyncing sync.Map
+
+// imagePromptSourceCreateMu serializes the count-then-insert in create so two
+// concurrent requests cannot both pass the source limit.
+var imagePromptSourceCreateMu sync.Mutex
 
 // newImagePromptFetcher builds the fetcher; tests replace it to point at a
 // fake GitHub.
@@ -110,6 +115,8 @@ func (h *Handler) CreateImagePromptSources(c *gin.Context) {
 		return
 	}
 
+	imagePromptSourceCreateMu.Lock()
+	defer imagePromptSourceCreateMu.Unlock()
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
 	defer cancel()
 	existing, err := h.db.CountImagePromptSources(ctx)
@@ -212,21 +219,27 @@ func (h *Handler) UpdateImagePromptSource(c *gin.Context) {
 		writeError(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	input := database.ImagePromptSourceInput{Ref: spec.Ref, Path: spec.Path, Name: src.Name, Enabled: src.Enabled}
+	// Only the fields the request sent are written, so a concurrent edit of
+	// another field is not overwritten with the value read above.
+	patch := database.ImagePromptSourcePatch{Enabled: req.Enabled}
+	if req.Ref != nil {
+		patch.Ref = &spec.Ref
+	}
+	if req.Path != nil {
+		patch.Path = &spec.Path
+	}
 	if req.Name != nil {
-		input.Name = strings.TrimSpace(*req.Name)
-		if input.Name == "" {
-			input.Name = spec.FullName()
+		name := strings.TrimSpace(*req.Name)
+		if name == "" {
+			name = spec.FullName()
 		}
-		if len([]rune(input.Name)) > 100 {
+		if len([]rune(name)) > 100 {
 			writeError(c, http.StatusBadRequest, "名称最多 100 个字符")
 			return
 		}
+		patch.Name = &name
 	}
-	if req.Enabled != nil {
-		input.Enabled = *req.Enabled
-	}
-	if err := h.db.UpdateImagePromptSource(ctx, id, input); err != nil {
+	if err := h.db.UpdateImagePromptSource(ctx, id, patch); err != nil {
 		if errors.Is(err, database.ErrImagePromptSourceExists) {
 			writeError(c, http.StatusConflict, "已存在相同仓库、分支和路径的来源")
 			return
@@ -252,10 +265,13 @@ func (h *Handler) DeleteImagePromptSource(c *gin.Context) {
 		writeError(c, http.StatusBadRequest, "无效 ID")
 		return
 	}
-	if _, busy := imagePromptSourceSyncing.Load(id); busy {
+	// Hold the same guard as sync for the whole delete so a sync cannot
+	// start between the check and the delete.
+	if _, busy := imagePromptSourceSyncing.LoadOrStore(id, struct{}{}); busy {
 		writeError(c, http.StatusConflict, "该来源正在同步，请稍后再删除")
 		return
 	}
+	defer imagePromptSourceSyncing.Delete(id)
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
 	defer cancel()
 	if err := h.db.DeleteImagePromptSource(ctx, id); err != nil {
@@ -315,6 +331,7 @@ func (h *Handler) SyncImagePromptSource(c *gin.Context) {
 	defer closeFetcher()
 	spec := promptsource.RepoSpec{Owner: src.Owner, Repo: src.Repo, Ref: src.Ref, Path: src.Path}
 	res, syncErr := fetcher.Sync(ctx, spec, previous)
+	scope := database.ImagePromptSourceSyncState{ScopeRef: src.Ref, ScopePath: src.Path}
 
 	// Writing up to 20k items can outlast what is left of the sync budget.
 	recordCtx, recordCancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
@@ -327,11 +344,19 @@ func (h *Handler) SyncImagePromptSource(c *gin.Context) {
 			switch perr.Status {
 			case http.StatusTooManyRequests, http.StatusUnprocessableEntity, http.StatusGatewayTimeout:
 				status = perr.Status
+			case http.StatusNotFound, http.StatusForbidden:
+				// Missing / private repository: a problem with the source's
+				// configuration, not with this API route.
+				status = http.StatusUnprocessableEntity
 			}
 		}
-		if err := h.db.RecordImagePromptSourceSync(recordCtx, id, database.ImagePromptSourceSyncState{
-			Status: database.ImagePromptSourceStatusError, Error: message,
-		}); err != nil {
+		state := scope
+		state.Status, state.Error = database.ImagePromptSourceStatusError, message
+		if err := h.db.RecordImagePromptSourceSync(recordCtx, id, state); err != nil {
+			if errors.Is(err, database.ErrImagePromptSourceChanged) {
+				writeImagePromptSourceChanged(c)
+				return
+			}
 			writeInternalError(c, err)
 			return
 		}
@@ -346,9 +371,9 @@ func (h *Handler) SyncImagePromptSource(c *gin.Context) {
 	if res.Unchanged {
 		result.Status = database.ImagePromptSourceStatusUnchanged
 		result.ItemCount = src.ItemCount
-		err = h.db.RecordImagePromptSourceSync(recordCtx, id, database.ImagePromptSourceSyncState{
-			Status: database.ImagePromptSourceStatusUnchanged, CommitSHA: res.CommitSHA, ParserVersion: promptsource.ParserVersion,
-		})
+		state := scope
+		state.Status, state.CommitSHA, state.ParserVersion = database.ImagePromptSourceStatusUnchanged, res.CommitSHA, promptsource.ParserVersion
+		err = h.db.RecordImagePromptSourceSync(recordCtx, id, state)
 	} else {
 		result.Status = database.ImagePromptSourceStatusOK
 		result.ItemCount = len(res.Items)
@@ -360,10 +385,20 @@ func (h *Handler) SyncImagePromptSource(c *gin.Context) {
 				OriginURL: item.OriginURL, ImageURL: item.ImageURL,
 			})
 		}
-		err = h.db.ReplaceImagePromptSourceItems(recordCtx, id, items, database.ImagePromptSourceSyncState{
-			Status: database.ImagePromptSourceStatusOK, CommitSHA: res.CommitSHA, ParserVersion: promptsource.ParserVersion,
-			Warnings: res.Warnings, FilesScanned: res.FilesScanned, FilesMatched: res.FilesMatched,
-		})
+		state := scope
+		state.Status, state.CommitSHA, state.ParserVersion = database.ImagePromptSourceStatusOK, res.CommitSHA, promptsource.ParserVersion
+		state.Warnings, state.FilesScanned, state.FilesMatched = res.Warnings, res.FilesScanned, res.FilesMatched
+		if res.Incomplete {
+			// Some files failed to download: keep what was parsed, but do not
+			// record the commit, so the next sync re-reads instead of
+			// short-circuiting as "unchanged".
+			state.CommitSHA = ""
+		}
+		err = h.db.ReplaceImagePromptSourceItems(recordCtx, id, items, state)
+	}
+	if errors.Is(err, database.ErrImagePromptSourceChanged) {
+		writeImagePromptSourceChanged(c)
+		return
 	}
 	if err != nil {
 		writeInternalError(c, err)
@@ -374,8 +409,13 @@ func (h *Handler) SyncImagePromptSource(c *gin.Context) {
 		writeInternalError(c, err)
 		return
 	}
-	imagePromptSourceSyncing.Delete(id)
-	c.JSON(http.StatusOK, gin.H{"source": imagePromptSourceToView(*updated), "result": result})
+	view := imagePromptSourceToView(*updated)
+	view.Syncing = false // this request still holds the guard until it returns
+	c.JSON(http.StatusOK, gin.H{"source": view, "result": result})
+}
+
+func writeImagePromptSourceChanged(c *gin.Context) {
+	writeError(c, http.StatusConflict, "来源在同步期间被修改或删除，本次结果已丢弃")
 }
 
 // ListImagePromptSourceItems GET /api/admin/image-prompt-source-items

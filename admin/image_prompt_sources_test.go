@@ -24,6 +24,8 @@ func TestImagePromptSourcesEndToEnd(t *testing.T) {
 	sha.Store(fakePromptSHA1)
 	var rateLimited atomic.Bool
 	var treeCalls atomic.Int32
+	var brokenFile atomic.Bool
+	var duringTree atomic.Value // func(), run once while the tree is listed
 	readme := map[string]string{
 		fakePromptSHA1: "# Prompts\n\n## Rocket sticker\n\n**Prompt:**\n```\nA tiny rocket sticker with a glossy finish, flat vector style\n```\n\n## Cozy cabin\n\n- **Prompt Text:** `A cozy cabin in a snowy forest at dusk, warm window light`\n",
 		fakePromptSHA2: "# Prompts\n\n## Neon city\n\n**提示词：**\n```\n霓虹灯下的未来城市街道，雨夜反光，电影感构图\n```\n",
@@ -40,11 +42,18 @@ func TestImagePromptSourcesEndToEnd(t *testing.T) {
 			_, _ = w.Write([]byte(current))
 		case "/api/repos/acme/prompts/git/trees/" + current:
 			treeCalls.Add(1)
-			_ = json.NewEncoder(w).Encode(map[string]any{"tree": []map[string]any{
+			if fn, ok := duringTree.Swap(func() {}).(func()); ok {
+				fn()
+			}
+			tree := []map[string]any{
 				{"path": "README.md", "type": "blob", "size": len(readme[current])},
 				{"path": "package.json", "type": "blob", "size": 10},
 				{"path": "images/a.png", "type": "blob", "size": 99},
-			}})
+			}
+			if brokenFile.Load() {
+				tree = append(tree, map[string]any{"path": "broken.md", "type": "blob", "size": 10})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"tree": tree})
 		case "/raw/acme/prompts/" + current + "/README.md":
 			_, _ = w.Write([]byte(readme[current]))
 		default:
@@ -143,6 +152,40 @@ func TestImagePromptSourcesEndToEnd(t *testing.T) {
 	}
 	rateLimited.Store(false)
 
+	// A partial download keeps the items but not the commit, so the next
+	// sync re-reads instead of reporting "unchanged".
+	brokenFile.Store(true)
+	code, out = call(http.MethodPost, path+"/sync?force=1", ``)
+	if code != http.StatusOK || out["result"].(map[string]any)["item_count"].(float64) != 1 ||
+		!strings.Contains(strings.Join(anyStrings(out["result"].(map[string]any)["warnings"]), "|"), "下载失败") {
+		t.Fatalf("partial sync = %d %v", code, out)
+	}
+	if got, _ := db.GetImagePromptSource(context.Background(), int64(id)); got.LastCommitSHA != "" {
+		t.Fatalf("partial sync recorded commit %q", got.LastCommitSHA)
+	}
+	brokenFile.Store(false)
+	if code, out = call(http.MethodPost, path+"/sync", ``); code != http.StatusOK || out["result"].(map[string]any)["status"] != "ok" {
+		t.Fatalf("sync after partial = %d %v", code, out)
+	}
+
+	// Edited mid-sync: delete is refused while the sync holds the source,
+	// and the stale result is discarded instead of published.
+	var deleteCode, patchCode int
+	duringTree.Store(func() {
+		deleteCode, _ = call(http.MethodDelete, path, ``)
+		patchCode, _ = call(http.MethodPatch, path, `{"path":"docs"}`)
+	})
+	code, out = call(http.MethodPost, path+"/sync?force=1", ``)
+	if code != http.StatusConflict || deleteCode != http.StatusConflict || patchCode != http.StatusOK {
+		t.Fatalf("mid-sync edit: sync %d %v delete %d patch %d", code, out, deleteCode, patchCode)
+	}
+	if got, _ := db.GetImagePromptSource(context.Background(), int64(id)); got.Path != "docs" || got.LastCommitSHA != "" || got.ItemCount != 1 {
+		t.Fatalf("source after discarded sync = %#v", got)
+	}
+	if code, out = call(http.MethodPatch, path, `{"path":""}`); code != http.StatusOK {
+		t.Fatalf("restore path = %d %v", code, out)
+	}
+
 	// Editing the path validates input; disabling hides items.
 	if code, out = call(http.MethodPatch, path, `{"path":"../etc"}`); code != http.StatusBadRequest {
 		t.Fatalf("bad path status = %d %v", code, out)
@@ -168,4 +211,14 @@ func TestImagePromptSourcesEndToEnd(t *testing.T) {
 func itoaTest(n int) string {
 	b, _ := json.Marshal(n)
 	return string(b)
+}
+
+func anyStrings(v any) []string {
+	list, _ := v.([]any)
+	out := make([]string, 0, len(list))
+	for _, x := range list {
+		s, _ := x.(string)
+		out = append(out, s)
+	}
+	return out
 }

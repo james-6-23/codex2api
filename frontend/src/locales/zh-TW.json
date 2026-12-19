@@ -7365,7 +7365,7 @@
       "formatMarkdown": "Markdown：標題下帶「Prompt: / 提示词：」標籤的程式碼區塊、行內程式碼、引用或段落；無標籤時取 text 程式碼區塊；含 Prompt / 提示詞 欄位的表格",
       "formatJSON": "JSON / JSONL：記錄中的 prompt、prompts、content、text 等欄位，同時讀取標題、標籤、範例圖與來源連結",
       "formatCSV": "CSV：表頭含 prompt 欄位的表格（如 act,prompt）",
-      "formatLimits": "單一來源最多讀取 300 個檔案、2 萬條提示詞，重複內容自動去除；儲存庫較大時可在編輯中填寫子目錄縮小範圍。頻繁更新遇到 GitHub 限流時，可在系統設定中設定 GitHub Token。",
+      "formatLimits": "單一來源最多讀取 300 個檔案、2 萬條提示詞，重複內容自動去除，超過 8000 字的提示詞會略過；儲存庫較大時可在編輯中填寫子目錄縮小範圍。頻繁更新遇到 GitHub 限流時，可在系統設定中設定 GitHub Token。",
       "noEnabled": "沒有已啟用的來源",
       "sync": "同步",
       "syncHint": "同步（按住 Shift 點擊可強制重新解析）",
