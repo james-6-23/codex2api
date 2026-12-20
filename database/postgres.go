@@ -1808,6 +1808,44 @@ func (db *DB) migrate(ctx context.Context) error {
 	CREATE INDEX IF NOT EXISTS idx_image_prompt_templates_updated ON image_prompt_templates(updated_at);
 	CREATE INDEX IF NOT EXISTS idx_image_prompt_templates_favorite ON image_prompt_templates(favorite, updated_at);
 
+	CREATE TABLE IF NOT EXISTS image_prompt_sources (
+		id              SERIAL PRIMARY KEY,
+		owner           VARCHAR(100) NOT NULL,
+		repo            VARCHAR(100) NOT NULL,
+		ref             VARCHAR(200) NOT NULL DEFAULT '',
+		path            VARCHAR(500) NOT NULL DEFAULT '',
+		name            VARCHAR(255) NOT NULL DEFAULT '',
+		enabled         BOOLEAN NOT NULL DEFAULT TRUE,
+		last_commit_sha VARCHAR(64) NOT NULL DEFAULT '',
+		parser_version  INT NOT NULL DEFAULT 0,
+		last_status     VARCHAR(32) NOT NULL DEFAULT '',
+		last_error      TEXT NOT NULL DEFAULT '',
+		last_warnings   TEXT NOT NULL DEFAULT '[]',
+		last_synced_at  TIMESTAMPTZ NULL,
+		item_count      INT NOT NULL DEFAULT 0,
+		files_scanned   INT NOT NULL DEFAULT 0,
+		files_matched   INT NOT NULL DEFAULT 0,
+		created_at      TIMESTAMPTZ DEFAULT NOW(),
+		updated_at      TIMESTAMPTZ DEFAULT NOW()
+	);
+	CREATE UNIQUE INDEX IF NOT EXISTS idx_image_prompt_sources_target ON image_prompt_sources(LOWER(owner), LOWER(repo), ref, path);
+
+	CREATE TABLE IF NOT EXISTS image_prompt_source_items (
+		id         BIGSERIAL PRIMARY KEY,
+		source_id  INT NOT NULL,
+		title      TEXT NOT NULL DEFAULT '',
+		prompt     TEXT NOT NULL DEFAULT '',
+		tags       TEXT NOT NULL DEFAULT '[]',
+		model      TEXT NOT NULL DEFAULT '',
+		file_path  TEXT NOT NULL DEFAULT '',
+		line       INT NOT NULL DEFAULT 0,
+		source_url TEXT NOT NULL DEFAULT '',
+		origin_url TEXT NOT NULL DEFAULT '',
+		image_url  TEXT NOT NULL DEFAULT '',
+		created_at TIMESTAMPTZ DEFAULT NOW()
+	);
+	CREATE INDEX IF NOT EXISTS idx_image_prompt_source_items_source ON image_prompt_source_items(source_id, id);
+
 	CREATE TABLE IF NOT EXISTS image_generation_jobs (
 		id             SERIAL PRIMARY KEY,
 		status         VARCHAR(32) NOT NULL DEFAULT 'queued',

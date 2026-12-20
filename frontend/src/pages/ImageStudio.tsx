@@ -28,6 +28,7 @@ import { StudioFilmstrip } from '../components/image-studio/StudioFilmstrip'
 import { EnhancedLightboxDialog } from '../components/image-studio/EnhancedLightboxDialog'
 import { QuickTemplatePicker, SaveTemplateDialog } from '../components/image-studio/TemplateQuickControls'
 import { PromptLibraryView, type PromptStarter } from '../components/image-studio/PromptLibraryView'
+import { GithubPromptSourcesView } from '../components/image-studio/GithubPromptSourcesView'
 import { GalleryView } from '../components/image-studio/GalleryView'
 import { HistoryView, type HistoryStatusFilter } from '../components/image-studio/HistoryView'
 import { TemplateEditorDialog, type TemplateEditorDraft } from '../components/image-studio/TemplateEditorDialog'
@@ -39,7 +40,7 @@ import './image-studio-collections.css'
 import { useConfirmDialog } from '../hooks/useConfirmDialog'
 import { useToast } from '../hooks/useToast'
 import { formatBeijingTime } from '../utils/time'
-import type { APIKeyRow, CreateImageJobPayload, ImageAsset, ImageGenerationJob, ImagePromptTemplate, ImagePromptTemplatePayload } from '../types'
+import type { APIKeyRow, CreateImageJobPayload, ImageAsset, ImageGenerationJob, ImagePromptSourceItem, ImagePromptTemplate, ImagePromptTemplatePayload } from '../types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
@@ -51,6 +52,7 @@ import {
   History,
   Info,
   Images,
+  GitBranch,
   LayoutTemplate,
   Loader2,
   RefreshCcw,
@@ -94,6 +96,17 @@ const PROMPT_LIBRARY_STARTERS: readonly PromptStarter[] = [
   { id: 'poster', styleID: 'poster', size: '864x1536', ratioLabel: '9:16' },
   { id: 'anime', styleID: 'anime', size: '1536x864', ratioLabel: '16:9' },
 ]
+
+type PromptsTab = 'templates' | 'sources'
+const PROMPTS_TAB_STORAGE_KEY = 'codex2api.imageStudio.promptsTab'
+
+function readPromptsTab(): PromptsTab {
+  try {
+    return window.localStorage.getItem(PROMPTS_TAB_STORAGE_KEY) === 'sources' ? 'sources' : 'templates'
+  } catch {
+    return 'templates'
+  }
+}
 
 function normalizeImageView(value?: string): ImageView {
   return IMAGE_VIEWS.includes(value as ImageView) ? value as ImageView : 'studio'
@@ -336,6 +349,7 @@ export default function ImageStudio() {
   const [saveTemplateOpen, setSaveTemplateOpen] = useState(false)
   const [saveTemplateSaving, setSaveTemplateSaving] = useState(false)
   const [templatePickerOpen, setTemplatePickerOpen] = useState(false)
+  const [promptsTab, setPromptsTab] = useState<PromptsTab>(readPromptsTab)
   const [galleryPickerOpen, setGalleryPickerOpen] = useState(false)
   const [galleryPickerAssets, setGalleryPickerAssets] = useState<ImageAsset[]>([])
   const [galleryPickerLoading, setGalleryPickerLoading] = useState(false)
@@ -624,6 +638,44 @@ export default function ImageStudio() {
   const applyTemplate = (template: ImagePromptTemplate) => {
     fillTemplate(template)
     navigate('/images/studio')
+  }
+
+  const switchPromptsTab = (tab: PromptsTab) => {
+    setPromptsTab(tab)
+    try {
+      window.localStorage.setItem(PROMPTS_TAB_STORAGE_KEY, tab)
+    } catch {
+      // Storage may be unavailable (private mode); the tab still switches.
+    }
+  }
+
+  // Template names are limited to 100 characters (code points) server-side.
+  const sourceTemplateName = (title: string) => Array.from(title).slice(0, 100).join('')
+
+  // A GitHub prompt only carries text: keep the current model and output
+  // settings, replace the prompt, and drop the template link.
+  const applySourceItem = (item: ImagePromptSourceItem) => {
+    setSelectedTemplateId(null)
+    setPrompt(item.prompt)
+    setTemplateName(sourceTemplateName(item.title))
+    setTemplateTags(tagsToText(item.tags))
+    navigate('/images/studio')
+    showToast(t('images.promptSources.filled'), 'success')
+    window.setTimeout(() => promptInputRef.current?.focus(), 0)
+  }
+
+  const saveSourceItemAsTemplate = async (item: ImagePromptSourceItem) => {
+    try {
+      await api.createImagePromptTemplate({
+        name: sourceTemplateName(item.title),
+        prompt: item.prompt,
+        tags: [...item.tags.slice(0, 11), 'GitHub'],
+      })
+      await loadTemplates()
+      showToast(t('images.promptSources.saved'), 'success')
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : t('images.saveFailed'), 'error')
+    }
   }
 
   const openNewTemplateDialog = () => {
@@ -1669,7 +1721,27 @@ export default function ImageStudio() {
       )}
 
       {activeView === 'prompts' && (
-        <div>{templateLibrary}</div>
+        <div className="flex flex-col gap-3">
+          <div className="studio-prompts-scope studio-prompts-tabs" role="tablist" aria-label={t('images.promptSources.tabsLabel')}>
+            <button type="button" role="tab" aria-selected={promptsTab === 'templates'} aria-pressed={promptsTab === 'templates'} onClick={() => switchPromptsTab('templates')}>
+              <LayoutTemplate className="size-3.5" />
+              <span>{t('images.promptSources.tabTemplates')}</span>
+            </button>
+            <button type="button" role="tab" aria-selected={promptsTab === 'sources'} aria-pressed={promptsTab === 'sources'} onClick={() => switchPromptsTab('sources')}>
+              <GitBranch className="size-3.5" />
+              <span>{t('images.promptSources.tabSources')}</span>
+            </button>
+          </div>
+          {promptsTab === 'templates' ? (
+            templateLibrary
+          ) : (
+            <GithubPromptSourcesView
+              onApply={applySourceItem}
+              onSaveAsTemplate={saveSourceItemAsTemplate}
+              onCopyPrompt={text => void copyPrompt(text)}
+            />
+          )}
+        </div>
       )}
 
       {activeView === 'gallery' && galleryView}

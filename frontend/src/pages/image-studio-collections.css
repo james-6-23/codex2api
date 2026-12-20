@@ -1931,3 +1931,71 @@
   .studio-history-sheet-specs { grid-template-columns: minmax(0, 1fr); }
   .studio-collection-pagination { justify-content: center; }
 }
+
+/* GitHub prompt sources (issue #991) */
+.studio-prompts-tabs { align-self: flex-start; }
+.studio-source-scope {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.studio-source-scope::-webkit-scrollbar { display: none; }
+.studio-source-card-title { font-size: 14.5px; font-weight: 640; line-height: 1.4; overflow-wrap: anywhere; }
+.studio-source-origin {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  color: var(--color-muted-foreground);
+  font-size: 10.5px;
+  transition: color 0.16s;
+}
+.studio-source-origin:hover { color: var(--color-primary); }
+.studio-source-formats {
+  padding: 11px 13px;
+  border: 1px solid color-mix(in oklab, var(--color-border) 70%, transparent);
+  border-radius: 12px;
+  background: var(--studio-surface, color-mix(in oklab, var(--color-muted) 40%, transparent));
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--color-muted-foreground);
+}
+.studio-source-formats ul { margin-top: 4px; padding-left: 18px; list-style: disc; }
+.studio-source-list { display: flex; flex-direction: column; gap: 8px; }
+.studio-source-row {
+  padding: 12px 14px;
+  border: 1px solid var(--studio-ring, var(--color-border));
+  border-radius: 12px;
+  background: var(--color-card);
+  transition: opacity 0.16s;
+}
+.studio-source-row[data-disabled='true'] { opacity: 0.6; }
+.studio-source-status {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 560;
+  background: color-mix(in oklab, var(--color-muted) 80%, transparent);
+  color: var(--color-muted-foreground);
+}
+.studio-source-status.is-ok,
+.studio-source-status.is-unchanged {
+  background: color-mix(in oklab, var(--color-emerald-500, #10b981) 14%, transparent);
+  color: var(--color-emerald-600, #059669);
+}
+.studio-source-status.is-error {
+  background: color-mix(in oklab, var(--color-destructive) 13%, transparent);
+  color: var(--color-destructive);
+}
+.studio-source-error,
+.studio-source-warning {
+  font-size: 11.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.studio-source-error { color: var(--color-destructive); }
+.studio-source-warning { color: var(--color-amber-600, #d97706); }
