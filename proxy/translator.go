@@ -11,6 +11,7 @@ import (
 	"log"
 	"net/http"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -354,50 +355,79 @@ func hasResponsesImageGenerationTool(body map[string]any) bool {
 	return false
 }
 
-// isImageGenNamespaceTool 识别 namespace 形式的生图工具声明：
-// { "type": "namespace", "name": "image_gen", ... }。Codex 的 /image 技能用
-// 这种形式声明生图能力，而非扁平的 { "type": "image_generation" }。
-func isImageGenNamespaceTool(tool map[string]any) bool {
-	return strings.TrimSpace(firstNonEmptyAnyString(tool["type"])) == "namespace" &&
-		strings.TrimSpace(firstNonEmptyAnyString(tool["name"])) == "image_gen"
-}
-
-// hasResponsesImageGenNamespaceTool 检测客户端是否自带 namespace 生图声明，
-// 覆盖两个位置：顶层 tools[]，以及 input[] 里 type=additional_tools 项内嵌的
-// 工具列表（Responses Lite 格式）。带这种声明的客户端已有自己的生图链路，
-// 不应再叠加注入 hosted image_generation 工具和桥接 instructions——桥接文案
-// 假设 image_gen namespace 缺席，在其在场时注入语义恰好相反。
-func hasResponsesImageGenNamespaceTool(body map[string]any) bool {
-	if tools, ok := body["tools"].([]any); ok {
-		for _, rawTool := range tools {
-			if toolMap, ok := rawTool.(map[string]any); ok && isImageGenNamespaceTool(toolMap) {
-				return true
-			}
-		}
-	}
-	input, ok := body["input"].([]any)
-	if !ok {
-		return false
-	}
-	for _, rawItem := range input {
-		item, ok := rawItem.(map[string]any)
-		if !ok {
-			continue
-		}
-		if strings.TrimSpace(firstNonEmptyAnyString(item["type"])) != "additional_tools" {
-			continue
-		}
-		tools, ok := item["tools"].([]any)
-		if !ok {
-			continue
-		}
-		for _, rawTool := range tools {
-			if toolMap, ok := rawTool.(map[string]any); ok && isImageGenNamespaceTool(toolMap) {
-				return true
-			}
-		}
+// 客户端可能使用 namespace，也可能把同一个工具展平成完整函数名。
+func isClientImageTool(tool map[string]any) bool {
+	kind, _ := tool["type"].(string)
+	name, _ := tool["name"].(string)
+	switch strings.TrimSpace(kind) {
+	case "namespace":
+		return strings.TrimSpace(name) == "image_gen"
+	case "function":
+		return strings.TrimSpace(name) == "image_gen.imagegen"
 	}
 	return false
+}
+
+// normalizeResponsesImageTools 只遍历工具声明，不改写历史调用和消息内容。
+// 返回已有生图工具时，调用方无需再注入 hosted 工具。
+func normalizeResponsesImageTools(body map[string]any) bool {
+	var client, hosted bool
+	isHosted := func(tool map[string]any) bool {
+		return firstNonEmptyAnyString(tool["type"]) == "image_generation"
+	}
+	scan := func(carrier map[string]any) {
+		tools, _ := carrier["tools"].([]any)
+		for _, raw := range tools {
+			tool, _ := raw.(map[string]any)
+			client = client || isClientImageTool(tool)
+			hosted = hosted || isHosted(tool)
+		}
+	}
+	scan(body)
+	input, _ := body["input"].([]any)
+	for _, raw := range input {
+		item, _ := raw.(map[string]any)
+		if firstNonEmptyAnyString(item["type"]) == "additional_tools" {
+			scan(item)
+		}
+	}
+	if !client || !hosted {
+		return client || hosted
+	}
+
+	// 默认保留桌面端的生图链路。显式选择 hosted 时保留它及其参数。
+	preferHosted := hasResponsesImageGenerationToolChoice(body)
+	strip := func(raw any) bool {
+		tool, _ := raw.(map[string]any)
+		if preferHosted {
+			return isClientImageTool(tool)
+		}
+		return isHosted(tool)
+	}
+	filter := func(carrier map[string]any) bool {
+		tools, _ := carrier["tools"].([]any)
+		kept := slices.DeleteFunc(tools, strip)
+		if len(kept) == len(tools) {
+			return false
+		}
+		carrier["tools"] = kept
+		return len(kept) == 0
+	}
+	if filter(body) {
+		delete(body, "tools")
+	}
+	if len(input) > 0 {
+		body["input"] = slices.DeleteFunc(input, func(raw any) bool {
+			item, _ := raw.(map[string]any)
+			return firstNonEmptyAnyString(item["type"]) == "additional_tools" && filter(item)
+		})
+	}
+	if !preferHosted {
+		if text, ok := body["instructions"].(string); ok && strings.Contains(text, codexImageGenerationBridgeMarker) {
+			body["instructions"] = removeCodexImageGenerationBridgeText(text)
+		}
+	}
+	return true
 }
 
 func responsesImageGenerationToolChoice(body map[string]any) string {
@@ -791,7 +821,7 @@ func responsesModelRejectsHostedImageTool(body map[string]any) bool {
 }
 
 func shouldAutoInjectResponsesImageGenerationTool(body map[string]any) bool {
-	if len(body) == 0 || hasResponsesImageGenerationTool(body) {
+	if len(body) == 0 {
 		return false
 	}
 	// A client video request uses the declared tool set exclusively. Never
@@ -801,12 +831,8 @@ func shouldAutoInjectResponsesImageGenerationTool(body map[string]any) bool {
 			return false
 		}
 	}
-	// 客户端自带 namespace 生图声明时不叠加注入(见 hasResponsesImageGenNamespaceTool)。
-	if hasResponsesImageGenNamespaceTool(body) {
-		return false
-	}
 	// 不为拒绝 hosted 图片工具的模型自动注入默认图片工具及桥接 instructions；
-	// 用户显式自带的图片工具仍由上面 hasResponsesImageGenerationTool 分支保留。
+	// 调用方已经检查过现有的图片工具声明。
 	if responsesModelRejectsHostedImageTool(body) {
 		return false
 	}
@@ -824,11 +850,7 @@ func shouldAutoInjectResponsesImageGenerationTool(body map[string]any) bool {
 }
 
 func shouldInjectOpenAIResponsesImageGenerationTool(body map[string]any) bool {
-	if len(body) == 0 || hasResponsesImageGenerationTool(body) {
-		return false
-	}
-	// 与 ChatGPT 路径一致:namespace 生图声明在场时不叠加注入。
-	if hasResponsesImageGenNamespaceTool(body) {
+	if len(body) == 0 {
 		return false
 	}
 	if hasResponsesImageGenerationToolChoice(body) {
@@ -2714,7 +2736,8 @@ func prepareResponsesBodyWithOptions(rawBody []byte, opts responsesBodyPrepareOp
 	// Official clients supply their own tool declarations. Avoid inventing a
 	// default image tool and its bridge instructions for the preserved shape.
 	// Explicit tools still receive the normal schema and transport handling.
-	if !preserveCodexOfficialInputFields(body) && shouldAutoInjectResponsesImageGenerationTool(body) {
+	hasImageTool := normalizeResponsesImageTools(body)
+	if !hasImageTool && !preserveCodexOfficialInputFields(body) && shouldAutoInjectResponsesImageGenerationTool(body) {
 		ensureResponsesImageGenerationTool(body)
 	}
 	moveTopLevelResponsesImageOptions(body)
@@ -2856,7 +2879,7 @@ func prepareRelayResponsesBody(rawBody []byte, allowImageInjection bool) []byte 
 	normalizeResponsesToolChoice(body)
 	normalizeResponsesContentPartTypes(body)
 	normalizeResponsesInputMessageContent(body)
-	if allowImageInjection && shouldInjectOpenAIResponsesImageGenerationTool(body) {
+	if allowImageInjection && !normalizeResponsesImageTools(body) && shouldInjectOpenAIResponsesImageGenerationTool(body) {
 		ensureResponsesImageGenerationTool(body)
 	}
 	moveTopLevelResponsesImageOptions(body)
