@@ -95,7 +95,11 @@ func rememberConnectionTestError(c *gin.Context, event testEvent) {
 	if c == nil || event.Type != "error" {
 		return
 	}
-	if msg := strings.TrimSpace(event.Error); msg != "" {
+	text := event.logError
+	if text == "" {
+		text = event.Error
+	}
+	if msg := strings.TrimSpace(text); msg != "" {
 		c.Set(contextConnectionTestLastError, msg)
 	}
 }

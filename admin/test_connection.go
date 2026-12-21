@@ -42,6 +42,31 @@ type testEvent struct {
 	// Interrupted 标记 error 事件是传输/流中断(连接失败、读流失败、无终态即断开),
 	// 而非上游明确拒绝;降智检测据此决定是否自动重试及展示"已中断"。
 	Interrupted bool `json:"interrupted,omitempty"`
+	// logError 是写进 usage_logs 的短文案,不下发;为空时沿用 Error。
+	logError string
+}
+
+const (
+	// connectionTestStoredErrorLimit 限制落库的上游错误体(账号错误信息、usage_logs)。
+	connectionTestStoredErrorLimit = 500
+	// connectionTestDisplayErrorLimit 限制测连弹窗里展示的上游错误体。操作入口
+	// (申诉、验证链接)往往在 JSON 尾部,按落库上限截断会把链接切掉;这里只防
+	// 异常的超大响应(如整页 HTML)。
+	connectionTestDisplayErrorLimit = 16 << 10
+)
+
+// connectionTestDisplayBody 返回展示用的上游错误体,只抹掉账号自身的凭据。
+// 不走通用脱敏:它会改写链接里的 token= 等参数,让申诉/验证链接失效。
+func connectionTestDisplayBody(body []byte, secrets []string) string {
+	text := string(body)
+	for _, secret := range secrets {
+		if len(secret) >= 8 {
+			text = strings.ReplaceAll(text, secret, "[REDACTED]")
+		} else if secret != "" {
+			text = redactCodexTestShortSecret(text, secret)
+		}
+	}
+	return strings.ToValidUTF8(truncate(text, connectionTestDisplayErrorLimit), "")
 }
 
 type responsesTerminalOutcome uint8
@@ -277,7 +302,7 @@ func (h *Handler) testConnection(c *gin.Context, quality *qualityTestRequest) {
 		}
 		errBody, _ := io.ReadAll(resp.Body)
 		recorder.observe(errBody)
-		errMsg := fmt.Sprintf("上游返回 %d: %s", resp.StatusCode, truncate(string(errBody), 500))
+		errMsg := fmt.Sprintf("上游返回 %d: %s", resp.StatusCode, truncate(string(errBody), connectionTestStoredErrorLimit))
 		if !isTransient {
 			switch resp.StatusCode {
 			case http.StatusUnauthorized:
@@ -325,7 +350,8 @@ func (h *Handler) testConnection(c *gin.Context, quality *qualityTestRequest) {
 		if isTransient && resp.StatusCode == http.StatusTooManyRequests {
 			transientOutcome = "rate_limited"
 		}
-		sendTestEvent(c, testEvent{Type: "error", Error: errMsg})
+		displayMsg := fmt.Sprintf("上游返回 %d: %s", resp.StatusCode, connectionTestDisplayBody(errBody, recorder.secrets))
+		sendTestEvent(c, testEvent{Type: "error", Error: displayMsg, logError: errMsg})
 		return
 	}
 
@@ -570,12 +596,15 @@ func (h *Handler) handleClaudeConnectionTest(
 			recorder.capture.truncated = true
 		}
 		recorder.observe(body)
-		message := fmt.Sprintf("上游返回 %d: %s", resp.StatusCode, truncate(sanitizeClaudeTestText(string(body), recorder.accessToken), 500))
+		safeBody := sanitizeClaudeTestText(string(body), recorder.accessToken)
+		message := fmt.Sprintf("上游返回 %d: %s", resp.StatusCode, truncate(safeBody, connectionTestStoredErrorLimit))
+		displayMsg := fmt.Sprintf("上游返回 %d: %s", resp.StatusCode, strings.ToValidUTF8(truncate(safeBody, connectionTestDisplayErrorLimit), ""))
 		creditsRequired := false
 		if account.IsClaudeOAuth() {
 			creditsRequired = syncClaudeTestUsageState(usageStore, account, testModel, resp, body)
 			if creditsRequired {
 				message = fmt.Sprintf("上游模型 %s 需要 usage credits，当前账号套餐不可用", testModel)
+				displayMsg = message
 			}
 		}
 		if !isTransient && !creditsRequired {
@@ -597,7 +626,7 @@ func (h *Handler) handleClaudeConnectionTest(
 		if isTransient && resp.StatusCode == http.StatusTooManyRequests && transientOutcome != nil {
 			*transientOutcome = "rate_limited"
 		}
-		sendTestEvent(c, testEvent{Type: "error", Error: message})
+		sendTestEvent(c, testEvent{Type: "error", Error: displayMsg, logError: message})
 		return
 	}
 	if account.IsClaudeOAuth() {
