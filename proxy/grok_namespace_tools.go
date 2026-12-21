@@ -602,8 +602,15 @@ func rebuildGrokHistoryItem(item map[string]any, register grokAliasRegister) (ma
 	if !known {
 		return item, false
 	}
+	patched := false
+	if itemType == "reasoning" {
+		// 上游要求 reasoning 项必须带 summary 数组，缺失即 422 missing field `summary`。
+		if _, ok := item["summary"].([]any); !ok {
+			item["summary"] = []any{}
+			patched = true
+		}
+	}
 	// function_call 的 namespace 引用改写成扁平名，匹配已展平的工具声明。
-	renamed := false
 	if itemType == "function_call" {
 		if ns := strings.TrimSpace(grokNsStringField(item, "namespace")); ns != "" {
 			item["name"] = register(ns, strings.TrimSpace(grokNsStringField(item, "name")), false, false)
@@ -615,7 +622,7 @@ func rebuildGrokHistoryItem(item map[string]any, register grokAliasRegister) (ma
 				// 混淆。桥接工具的历史走 tool_search_call 分支,不会进到这里。
 				if alias := register("", name, false, false); alias != name {
 					item["name"] = alias
-					renamed = true
+					patched = true
 				}
 			}
 		}
@@ -632,7 +639,7 @@ func rebuildGrokHistoryItem(item map[string]any, register grokAliasRegister) (ma
 		}
 	}
 	if !changed {
-		return item, renamed
+		return item, patched
 	}
 	rebuilt := make(map[string]any, len(fields))
 	for _, f := range fields {

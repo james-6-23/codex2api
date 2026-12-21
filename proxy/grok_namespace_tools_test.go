@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -636,6 +637,28 @@ func TestRebuildGrokHistoryToNativeContract(t *testing.T) {
 				t.Fatalf("type lost")
 			}
 		})
+	}
+}
+
+// 上游对缺 summary 的 reasoning 项回 422；补空数组时不得丢掉其余可回放内容，
+// 已合规的项保持原样。
+func TestGrokReasoningHistoryAlwaysHasSummaryArray(t *testing.T) {
+	body := []byte(`{"model":"grok-4.7","input":[` +
+		`{"type":"reasoning","content":[{"type":"reasoning_text","text":"kept"}]},` +
+		`{"type":"reasoning","id":"rs_1","summary":null,"encrypted_content":"BLOB"},` +
+		`{"type":"reasoning","summary":[{"type":"summary_text","text":"s"}]}` +
+		`]}`)
+	mapped, _ := normalizeGrokUpstreamTools(body)
+	for name, out := range map[string][]byte{"raw": prepareGrokUpstreamBody(body).Body, "map": mapped} {
+		for i, want := range []string{`[]`, `[]`, `[{"type":"summary_text","text":"s"}]`} {
+			summary := gjson.GetBytes(out, fmt.Sprintf("input.%d.summary", i))
+			if !summary.IsArray() || len(summary.Array()) != len(gjson.Parse(want).Array()) {
+				t.Fatalf("%s input[%d].summary = %q, want %s", name, i, summary.Raw, want)
+			}
+		}
+		if gjson.GetBytes(out, "input.0.content.0.text").String() != "kept" || gjson.GetBytes(out, "input.1.encrypted_content").String() != "BLOB" {
+			t.Fatalf("%s lost reasoning content: %s", name, out)
+		}
 	}
 }
 

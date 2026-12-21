@@ -58,6 +58,10 @@ func grokDiffCorpus() []struct {
 			`{"model":"grok-4.5","input":[{"type":"reasoning","id":"rs_1","content":null,"summary":null,"status":"completed"}]}`,
 		},
 		{
+			"reasoning 缺 summary",
+			`{"model":"grok-4.5","input":[{"type":"reasoning","content":[{"type":"reasoning_text","text":"t"}]},{"type":"reasoning","id":"rs_1","encrypted_content":"BLOB"}]}`,
+		},
+		{
 			"compaction 项换边界消息",
 			`{"model":"grok-4.5","input":[{"type":"compaction","encrypted_content":"BLOB"},{"type":"message","role":"user","content":"hi"}]}`,
 		},

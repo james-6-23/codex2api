@@ -515,7 +515,9 @@ func grokWriteHistoryItem(out *bytes.Buffer, item gjson.Result, register grokAli
 		out.Write(encoded)
 		return true, false
 	}
-	if itemType == "custom_tool_call" || itemType == "custom_tool_call_output" || itemType == "tool_search_call" || itemType == "tool_search_output" || itemType == "tool_search_call_output" {
+	// 缺 summary 数组的 reasoning 项字段集看似合规，必须在原样透传之前走重建补齐。
+	missingSummary := itemType == "reasoning" && !item.Get("summary").IsArray()
+	if missingSummary || itemType == "custom_tool_call" || itemType == "custom_tool_call_output" || itemType == "tool_search_call" || itemType == "tool_search_output" || itemType == "tool_search_call_output" {
 		decoded, ok := grokDecodeObject(item.Raw)
 		if !ok {
 			return verbatim()
