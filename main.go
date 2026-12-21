@@ -474,6 +474,9 @@ func main() {
 	// Claude Code CLI 版本同步：启动先用生效版本回写账号指纹，再按 ClaudeConfig 开关/间隔联网同步。
 	proxy.StartClaudeCLIVersionSync(backgroundCtx, db, store, store.GetProxyURL)
 
+	// Antigravity Hub 版本同步：上游可能按客户端版本限制模型，版本抬升后立即重拉各账号目录。
+	proxy.StartAntigravityVersionSync(backgroundCtx, db, store.GetProxyURL, store.TriggerAntigravityCatalogRefresh)
+
 	log.Printf("账号就绪: %d/%d 可用", store.AvailableCount(), store.AccountCount())
 
 	// 6. 启动 HTTP 服务

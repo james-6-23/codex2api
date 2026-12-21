@@ -83,6 +83,10 @@ func (s *Store) RefreshAntigravityCatalog(ctx context.Context, account *Account)
 	return nil
 }
 
+// TriggerAntigravityCatalogRefresh refreshes every OAuth account's catalog in
+// the background, unless a refresh is already running.
+func (s *Store) TriggerAntigravityCatalogRefresh() { s.triggerAntigravityCatalogRefresh() }
+
 func (s *Store) triggerAntigravityCatalogRefresh() {
 	if s == nil || s.db == nil || !s.antigravityCatalogBatch.CompareAndSwap(false, true) {
 		return

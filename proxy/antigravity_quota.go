@@ -67,6 +67,11 @@ const (
 	antigravityUnclassifiedRateLimitCooldown = 5 * time.Second
 	antigravityDefaultQuotaCooldown          = 5 * time.Minute
 	antigravityMaxQuotaCooldown              = 30 * time.Minute
+	// antigravityMaxExplicitCooldown bounds a wait that Google named itself.
+	// The longest quota window is a week, so allow that plus some slack.
+	// Retrying sooner only collects more 429s. Store drops the cooldown early
+	// when a newer quota snapshot shows the window has recovered.
+	antigravityMaxExplicitCooldown = 8 * 24 * time.Hour
 )
 
 // antigravitySleep is the wait used for same-endpoint retries. Injectable so
@@ -708,17 +713,20 @@ func applyAntigravityCooldownWithPenalty(store *auth.Store, account *auth.Accoun
 			cooldown = antigravityUnclassifiedRateLimitCooldown
 		}
 	}
+	explicit := quota.HasRetryDelay && quota.RetryDelay > 0
 	if resp != nil && !quota.HasRetryDelay {
 		if retryAfter, ok := antigravityRetryAfterDuration(resp.Header.Get("Retry-After")); ok {
-			cooldown = retryAfter
+			cooldown, explicit = retryAfter, true
 		}
 	}
 	if cooldown < time.Second {
 		cooldown = time.Second
 	}
-	if cooldown > antigravityMaxQuotaCooldown {
-		cooldown = antigravityMaxQuotaCooldown
+	limit := antigravityMaxQuotaCooldown
+	if explicit && quota.Kind != antigravityQuotaKindModelCapacity {
+		limit = antigravityMaxExplicitCooldown
 	}
+	cooldown = min(cooldown, limit)
 	resetAt := time.Now().Add(cooldown)
 	decision.ResetAt = resetAt
 	decision.Cooldown = cooldown

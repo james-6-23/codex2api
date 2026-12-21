@@ -115,6 +115,8 @@ Antigravity 渠道的首绑 / Fresh 选号默认启用加权避险：候选账�
 |------|------|--------|------|
 | `ANTIGRAVITY_ENABLE_EXPERIMENTAL_INTERACTIONS` | 否 | `false` | 开启后，Google API Key 账号可参与模型发现及 Responses、Chat 和 Messages 调度。关闭时仍可手动探测。原生 Gemini 路由仅支持 OAuth。[协议与验证说明](ANTIGRAVITY.md#gemini-interactions-with-an-api-key) |
 | `ANTIGRAVITY_BALANCED_AFFINITY` | 否 | `true` | 加权避险开关。取 `0` / `false` / `off` / `none` / `no`（大小写不敏感）时关闭，回退为原有 round-robin；其它值按开启处理。进程启动时读取一次，改动需重启生效。冷却正确性修复不受该开关影响、始终生效：public / wire 冷却写入（Gemini 配额耗尽时追加 family 键）、共享 wire / family 冷却不被更短事件缩短、跨实例冷却过滤（Antigravity 候选查三键） |
+| `ANTIGRAVITY_DISABLE_VERSION_SYNC` | 否 | `false` | 关闭 Antigravity 客户端版本同步。默认启动时及每 6 小时读取一次官方更新清单，只升不降；读取失败沿用当前版本 |
+| `ANTIGRAVITY_USER_AGENT` | 否 | - | 固定发往 Cloud Code 的完整 `User-Agent`。设置后不再同步版本 |
 
 ### OpenCode 上游配置
 

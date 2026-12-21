@@ -17,6 +17,8 @@ Two credential shapes are supported:
 
 OAuth model availability comes from each account's Google control-plane catalog. The gateway refreshes enabled OAuth accounts' model/quota catalogs every 30 minutes, and retains the last successful catalog when a refresh fails or returns an empty catalog. A model appearing in another account or in a reference project's static list does not grant access to it. Model discovery is not a successful generation test.
 
+Cloud Code can withhold models from outdated clients. The gateway reports the current Antigravity Hub release: it reads the official update manifest at startup and every six hours, never goes below its built-in version, and refreshes the account catalogs after a newer version takes effect. Set `ANTIGRAVITY_DISABLE_VERSION_SYNC=true` to skip the lookup, or `ANTIGRAVITY_USER_AGENT` to fix the whole User-Agent.
+
 An OAuth account with no explicit or synchronized model list falls back to the following public gateway IDs.
 
 - `gemini-3.8-flash-low`, `gemini-3.8-flash-medium`, `gemini-3.8-flash-high`
@@ -130,6 +132,8 @@ Cooldown correctness is independent of this switch and always applies: the publi
 When Cloud Code returns HTTP 429 with `ErrorInfo.reason=QUOTA_EXHAUSTED`, the gateway passes that response directly to account selection. The scheduler uses the original reset hint for the model cooldown and can select another eligible account within the configured retry budget. This applies across Cloud Code endpoints serving the same credential.
 
 Cloud Code may wrap one HTTP error in a JSON array. The gateway unwraps that single error and preserves its HTTP status and retry headers. A 429 with a valid `google.rpc.QuotaFailure.violations` entry counts as an explicit quota signal. On its own, it cools the requested model and any aliases sharing its upstream model. A zero limit rules out an immediate retry on the same endpoint. An explicit `ErrorInfo` reason still takes precedence when classifying shared capacity or family quota exhaustion.
+
+A reset time named by Google is honoured for up to eight days, which covers the weekly window. Without one, the default cooldown applies and never exceeds 30 minutes. After 30 minutes, a long cooldown ends early if a newer quota snapshot shows at least 5% remaining in every window that applies to the model. This covers plan upgrades and early resets. It depends on quota refresh being enabled; otherwise clear the model cooldown from the account page.
 
 ## Per-account scheduling, auto-pause and request-count limits
 

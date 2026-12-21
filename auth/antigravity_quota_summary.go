@@ -249,6 +249,7 @@ func (s *Store) RefreshAntigravityQuotaSummary(ctx context.Context, account *Acc
 		account.applyAntigravityQuotaFactsLocked(next)
 	}
 	account.mu.Unlock()
+	s.releaseRecoveredAntigravityCooldowns(account)
 	s.fastSchedulerUpdate(account)
 	s.notifySchedulerAvailability()
 	return nil

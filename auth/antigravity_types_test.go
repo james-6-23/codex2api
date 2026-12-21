@@ -329,10 +329,11 @@ func TestAntigravityQuotaSnapshotReadsLegacyGroupsAndWritesCanonicalField(t *tes
 
 func TestAntigravityVersionFromUserAgent(t *testing.T) {
 	for userAgent, want := range map[string]string{
-		"antigravity/hub/2.19.1 windows/amd64": "2.19.1",
-		"antigravity/1.11.3 linux/amd64":       "1.11.3",
-		"custom-client/1.0":                    AntigravityClientVersion,
-		"":                                     AntigravityClientVersion,
+		"antigravity/hub/2.19.1 windows/amd64":                              "2.19.1",
+		"antigravity/hub/2.40.0 (aidev_client; os_type=darwin; arch=arm64)": "2.40.0",
+		"antigravity/1.11.3 linux/amd64":                                    "1.11.3",
+		"custom-client/1.0":                                                 EffectiveAntigravityClientVersion(),
+		"":                                                                  EffectiveAntigravityClientVersion(),
 	} {
 		if got := antigravityVersionFromUserAgent(userAgent); got != want {
 			t.Fatalf("antigravityVersionFromUserAgent(%q) = %q, want %q", userAgent, got, want)

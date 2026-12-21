@@ -389,11 +389,6 @@ func NewAntigravityClient(proxyURL string) (*AntigravityClient, error) {
 	return newAntigravityClient(&http.Client{Transport: cloned, Timeout: 30 * time.Second}, DefaultAntigravityEndpoints), nil
 }
 
-// AntigravityClientVersion is the Antigravity Hub release reported to Cloud
-// Code. The model catalog is gated by client version: older versions are
-// served a reduced catalog (e.g. without per-tier Gemini 3.7/3.8 IDs).
-const AntigravityClientVersion = "2.19.1"
-
 // AntigravityUserAgent is shared by control-plane and generation requests so
 // Cloud Code sees one consistent client version. ANTIGRAVITY_USER_AGENT
 // overrides both.
@@ -401,11 +396,16 @@ func AntigravityUserAgent() string {
 	if userAgent := strings.TrimSpace(os.Getenv(antigravityUserAgentEnv)); userAgent != "" {
 		return userAgent
 	}
-	return "antigravity/hub/" + AntigravityClientVersion + " windows/amd64"
+	return antigravityHubUserAgent(EffectiveAntigravityClientVersion())
+}
+
+// AntigravityUserAgentOverridden reports whether ANTIGRAVITY_USER_AGENT is set.
+func AntigravityUserAgentOverridden() bool {
+	return strings.TrimSpace(os.Getenv(antigravityUserAgentEnv)) != ""
 }
 
 // antigravityVersionFromUserAgent extracts the version from either the
-// "antigravity/hub/<v> <platform>" or legacy "antigravity/<v> <platform>" form.
+// "antigravity/hub/<v> (<metadata>)" or legacy "antigravity/<v> <platform>" form.
 func antigravityVersionFromUserAgent(userAgent string) string {
 	product, _, _ := strings.Cut(strings.TrimSpace(userAgent), " ")
 	lower := strings.ToLower(product)
@@ -416,7 +416,7 @@ func antigravityVersionFromUserAgent(userAgent string) string {
 			}
 		}
 	}
-	return AntigravityClientVersion
+	return EffectiveAntigravityClientVersion()
 }
 
 func newAntigravityClient(httpClient *http.Client, endpoints AntigravityEndpoints) *AntigravityClient {

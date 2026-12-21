@@ -13173,6 +13173,7 @@ func (s *Store) publishAntigravityRuntimeRow(acc *Account, row *database.Account
 	} else {
 		atomic.StoreInt32(&acc.DispatchPaused, 1)
 	}
+	s.releaseRecoveredAntigravityCooldowns(acc)
 	s.fastSchedulerUpdate(acc)
 	if planKeyChanged {
 		// plan_allow 受限 Key 的路由子池按成员缓存,套餐变化须重建。
