@@ -295,7 +295,7 @@
     "models": "モデル",
     "modelsPlaceholder": "1 行につき 1 つの Gemini モデル（カンマ区切りも可）",
     "modelMapping": "モデルマッピング（任意）",
-    "modelMappingPlaceholder": "JSON オブジェクト（例: {\"alias\":\"gemini-3.8-flash\"}）",
+    "modelMappingPlaceholder": "JSON オブジェクト（例: {\"alias\":\"gemini-4-hydrogen\"}）",
     "modelMappingHint": "マッピング先はこのアカウントに登録した Gemini テキストモデルに限られます。モデル一覧が空の場合は既定のカタログを使います。",
     "interactionsExperimental": "既定では無効です。通常のリクエストには ANTIGRAVITY_ENABLE_EXPERIMENTAL_INTERACTIONS=true が必要です。無効のままでも少量のクォータを使って個別に検証できます。",
     "filesRequired": "認証情報ファイルを少なくとも 1 つ選択してください",
@@ -5775,7 +5775,7 @@
     "grokOAuthClientIdEnvOverride": "現在、環境変数 GROK_OAUTH_CLIENT_ID により {{value}} に固定されているため、ここでの設定は無効です。管理画面の設定に戻すには、その環境変数をクリアして再起動してください。",
     "antigravityRedirect": {
       "title": "モデルリダイレクト",
-      "description": "思考強度サフィックスのないモデル（例: gemini-3.8-flash）がリクエストされた場合、ここでの設定に従って固定ティア（例: gemini-3.8-flash-high）へ自動的にルーティングします。サフィックス付きの固定ティアは影響を受けません。",
+      "description": "思考強度サフィックスのないモデル（例: gemini-4-hydrogen）がリクエストされた場合、ここでの設定に従って固定ティア（例: gemini-4-hydrogen-high）へ自動的にルーティングします。サフィックス付きの固定ティアは影響を受けません。",
       "rowHint": "リダイレクトしない場合はリクエストの reasoning.effort に従ってティアを選択し、未指定の場合はデフォルトティア（{{level}}）を使用します。",
       "noRedirect": "リダイレクトしない（デフォルト: {{level}}）",
       "overrideLabel": "リクエスト指定の思考強度を上書き",

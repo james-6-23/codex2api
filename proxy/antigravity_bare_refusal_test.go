@@ -221,7 +221,7 @@ func newBareRefusalTestHandler(t *testing.T, bareLimit int) (*Handler, *bareRefu
 	for i, token := range []string{"tok-a", "tok-b", "tok-c"} {
 		account := &auth.Account{
 			DBID: int64(97210 + i), UpstreamType: auth.UpstreamAntigravity, AccessToken: token,
-			AntigravityProjectID: "project", Models: []string{"gemini-3.8-flash-tiered"},
+			AntigravityProjectID: "project", Models: []string{"gemini-4-hydrogen-low"},
 			HealthTier: auth.HealthTierHealthy, Status: auth.StatusReady,
 		}
 		store.AddAccount(account)
@@ -236,11 +236,11 @@ func bareRefusalEndpointCases() []struct {
 	return []struct {
 		name, path, action, body string
 	}{
-		{name: "responses", path: "/v1/responses", body: `{"model":"gemini-3.8-flash-low","input":"hi"}`},
-		{name: "responses-stream", path: "/v1/responses", body: `{"model":"gemini-3.8-flash-low","input":"hi","stream":true}`},
-		{name: "chat", path: "/v1/chat/completions", body: `{"model":"gemini-3.8-flash-low","messages":[{"role":"user","content":"hi"}]}`},
-		{name: "messages", path: "/v1/messages", body: `{"model":"gemini-3.8-flash-low","max_tokens":64,"messages":[{"role":"user","content":"hi"}]}`},
-		{name: "gemini", path: "/v1beta/models/gemini-3.8-flash-low:generateContent", action: "/gemini-3.8-flash-low:generateContent", body: `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`},
+		{name: "responses", path: "/v1/responses", body: `{"model":"gemini-4-hydrogen-low","input":"hi"}`},
+		{name: "responses-stream", path: "/v1/responses", body: `{"model":"gemini-4-hydrogen-low","input":"hi","stream":true}`},
+		{name: "chat", path: "/v1/chat/completions", body: `{"model":"gemini-4-hydrogen-low","messages":[{"role":"user","content":"hi"}]}`},
+		{name: "messages", path: "/v1/messages", body: `{"model":"gemini-4-hydrogen-low","max_tokens":64,"messages":[{"role":"user","content":"hi"}]}`},
+		{name: "gemini", path: "/v1beta/models/gemini-4-hydrogen-low:generateContent", action: "/gemini-4-hydrogen-low:generateContent", body: `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`},
 	}
 }
 
@@ -290,7 +290,7 @@ func TestAntigravityBareRefusalStopsRotationAfterTwoAccounts(t *testing.T) {
 			}
 			cooled := 0
 			for _, account := range accounts {
-				if _, ok := account.ModelCooldownFor("gemini-3.8-flash-low"); ok {
+				if _, ok := account.ModelCooldownFor("gemini-4-hydrogen-low"); ok {
 					cooled++
 					if account.AccessToken != hits[0] {
 						t.Fatalf("account %s cooled, only the first account %s may be", account.AccessToken, hits[0])

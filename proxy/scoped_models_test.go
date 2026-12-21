@@ -263,7 +263,7 @@ func TestScopedModelsIncludeAntigravityAccounts(t *testing.T) {
 	store := auth.NewStore(nil, nil, &database.SystemSettings{MaxConcurrency: 2})
 	store.AddAccount(&auth.Account{
 		DBID: 99, UpstreamType: auth.UpstreamAntigravity, AccessToken: "google-token", AntigravityProjectID: "project-id",
-		Models: []string{"gemini-3.7-flash-tiered"},
+		Models: []string{"gemini-4-argon-high"},
 	})
 	handler := NewHandler(store, nil, nil, nil)
 	models := listScopedModelsForTest(t, handler, &database.APIKeyRow{ID: 7})
@@ -271,7 +271,7 @@ func TestScopedModelsIncludeAntigravityAccounts(t *testing.T) {
 	for _, model := range models {
 		found[model.ID] = true
 	}
-	if !found["gemini-3.7-flash"] || len(found) != 1 {
+	if !found["gemini-4-argon"] || len(found) != 1 {
 		t.Fatal("projected Antigravity public model missing from /v1/models")
 	}
 }

@@ -45,11 +45,11 @@ func callAntigravityAdminHandler(t *testing.T, method, target string, id int64, 
 
 func TestAntigravityStateIsSanitizedAndReadDoesNotProbe(t *testing.T) {
 	permissions := `{"allowed":true,"project_id":"project-1","updated_at":"2026-08-21T00:00:00Z"}`
-	quota := `{"models":[{"model_id":"gemini-3.7-flash-tiered","display_name":"gemini-3.7-flash-tiered","remaining_fraction":0.5,"remaining_percent":50}],"model_forwarding_rules":{"gemini-3.7-flash-tiered":"gemini-pro-agent"},"updated_at":"2026-08-21T00:00:00Z"}`
+	quota := `{"models":[{"model_id":"gemini-pro-agent","display_name":"gemini-pro-agent","remaining_fraction":0.5,"remaining_percent":50}],"model_forwarding_rules":{"gemini-pro-agent":"gemini-4-hydrogen-sonar"},"updated_at":"2026-08-21T00:00:00Z"}`
 	handler, _, id := newAntigravityStateTestHandler(t, map[string]any{
 		"upstream_type": auth.UpstreamAntigravity, "access_token": "access-secret", "refresh_token": "refresh-secret",
 		"antigravity_client_secret": "client-secret", "project_id": "project-1", "account_id": "subject-secret",
-		"verified_email": true, "models": []string{"gemini-3.7-flash-tiered"}, "antigravity_permissions": permissions,
+		"verified_email": true, "models": []string{"gemini-pro-agent"}, "antigravity_permissions": permissions,
 		"antigravity_quota": quota, "antigravity_last_synced_at": "2026-08-21T00:00:00Z",
 	})
 	var calls atomic.Int32
@@ -76,9 +76,9 @@ func TestAntigravityStateIsSanitizedAndReadDoesNotProbe(t *testing.T) {
 	if state.CredentialKind != auth.AntigravityAuthKindOAuth || state.Identity.Status != "verified" || !state.Catalog.Verified || state.Permissions == nil || state.Quota == nil {
 		t.Fatalf("sanitized state = %+v", state)
 	}
-	if !reflect.DeepEqual(state.Catalog.Models, []string{"gemini-3.7-flash-low", "gemini-3.7-flash-medium", "gemini-3.7-flash-high"}) ||
-		len(state.Quota.Models) != 3 || state.Quota.Models[0].ModelID != "gemini-3.7-flash-low" ||
-		state.Quota.ModelForwardingRules != nil || strings.Contains(recorder.Body.String(), "gemini-3.7-flash-tiered") || strings.Contains(recorder.Body.String(), "gemini-pro-agent") {
+	if !reflect.DeepEqual(state.Catalog.Models, []string{"gemini-3.1-pro-high"}) ||
+		len(state.Quota.Models) != 1 || state.Quota.Models[0].ModelID != "gemini-3.1-pro-high" ||
+		state.Quota.ModelForwardingRules != nil || strings.Contains(recorder.Body.String(), "gemini-pro-agent") || strings.Contains(recorder.Body.String(), "gemini-4-hydrogen-sonar") {
 		t.Fatalf("state exposed raw model facts: %s", recorder.Body.String())
 	}
 }

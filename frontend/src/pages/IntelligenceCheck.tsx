@@ -112,7 +112,7 @@ const CHANNELS: readonly ChannelMeta[] = [
     channel: "antigravity",
     label: "Antigravity",
     modelKey: "antigravity_model",
-    defaultModel: "gemini-3.8-flash-medium",
+    defaultModel: "gemini-4-hydrogen-medium",
     defaultEnabled: false,
     noteKey: "antigravity",
   },

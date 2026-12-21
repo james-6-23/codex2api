@@ -26,7 +26,7 @@
 | `enabled` | `false` | 自动检测总开关 |
 | `channels` | Codex/Claude 开，Grok/Antigravity 关 | 按账号来源分别控制自动检测；省略字段保留旧行为 |
 | `gpt_model` / `claude_model` | `gpt-6-astra` / `claude-sonnet-4-6` | 各渠道检测模型，发送前验证账号能力 |
-| `grok_model` / `antigravity_model` | `grok-4.5` / `gemini-3.8-flash-medium` | 新增来源的检测模型，仍须属于该账号支持的模型目录 |
+| `grok_model` / `antigravity_model` | `grok-4.5` / `gemini-4-hydrogen-medium` | 新增来源的检测模型，仍须属于该账号支持的模型目录 |
 | `reasoning_effort` | `high` | GPT 推理强度；Claude 不发送此字段 |
 | `judge_mode` | `answer` | `answer`、`latency` 或 `both` |
 | `interval_seconds` / `retry_seconds` | 300 / 60 | 正常检测间隔及异常后重试间隔，范围 1–86400 |

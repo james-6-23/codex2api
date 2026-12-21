@@ -295,7 +295,7 @@
     "models": "模型",
     "modelsPlaceholder": "每行一個 Gemini 模型，也可用逗號分隔",
     "modelMapping": "模型映射（選填）",
-    "modelMappingPlaceholder": "JSON 物件，例如 {\"alias\":\"gemini-3.8-flash\"}",
+    "modelMappingPlaceholder": "JSON 物件，例如 {\"alias\":\"gemini-4-hydrogen\"}",
     "modelMappingHint": "對應目標必須是此帳號已宣告的 Gemini 文字模型。模型清單留空時使用預設目錄。",
     "interactionsExperimental": "預設關閉。一般請求需設定 ANTIGRAVITY_ENABLE_EXPERIMENTAL_INTERACTIONS=true。可先單獨探測此 Key，探測會消耗少量配額。",
     "filesRequired": "請至少選擇一個憑證檔案",
@@ -5775,7 +5775,7 @@
     "grokOAuthClientIdEnvOverride": "目前由環境變數 GROK_OAUTH_CLIENT_ID 指定為 {{value}}，此處的設定不會生效。若要改回後台設定，請先清空該環境變數並重新啟動。",
     "antigravityRedirect": {
       "title": "模型重新導向",
-      "description": "下游請求不帶思考強度後綴的模型（如 gemini-3.8-flash）時，會自動依此處設定對應到指定的固定檔位（如 gemini-3.8-flash-high）。帶後綴的固定檔位不受影響。",
+      "description": "下游請求不帶思考強度後綴的模型（如 gemini-4-hydrogen）時，會自動依此處設定對應到指定的固定檔位（如 gemini-4-hydrogen-high）。帶後綴的固定檔位不受影響。",
       "rowHint": "不重新導向時依請求的 reasoning.effort 選擇檔位，未指定則使用預設檔位（{{level}}）。",
       "noRedirect": "不重新導向（預設 {{level}}）",
       "overrideLabel": "覆蓋請求自帶的思考強度",

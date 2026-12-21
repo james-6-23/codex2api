@@ -13757,8 +13757,8 @@ func (h *Handler) antigravityChannelModels() []string {
 	if len(models) == 0 {
 		collect(proxy.AntigravityPublishedModelIDs(auth.AntigravityDefaultModelIDs()))
 	}
-	// 无论是否有账号，逻辑模型（裸名如 gemini-3.8-flash）均需暴露给定价管理
-	collect(proxy.AntigravityLogicalModelIDs())
+	// 无论是否有账号，逻辑模型（裸名如 gemini-4-hydrogen）均需暴露给定价管理
+	collect(proxy.AntigravityLogicalModelIDs(models))
 	sort.Strings(models)
 	return models
 }

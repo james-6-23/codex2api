@@ -30,14 +30,14 @@ func TestAntigravityModelsForPersistenceExpandsLogicalModelsButKeepsAliasesFixed
 	}
 
 	aliases := antigravityModelsForPersistence([]string{
-		"gemini-3.6-flash-high",
+		"gemini-4-carbon-high",
 		"gemini-3.1-pro-high",
 	})
-	wantAliases := []string{"gemini-3.6-flash-high", "gemini-pro-agent"}
+	wantAliases := []string{"gemini-4-carbon-high", "gemini-pro-agent"}
 	if !reflect.DeepEqual(aliases, wantAliases) {
 		t.Fatalf("alias persisted models = %v, want %v", aliases, wantAliases)
 	}
-	wantPublished := []string{"gemini-3.6-flash-high", "gemini-3.1-pro-high"}
+	wantPublished := []string{"gemini-4-carbon-high", "gemini-3.1-pro-high"}
 	if published := antigravityPublishedModels(aliases); !reflect.DeepEqual(published, wantPublished) {
 		t.Fatalf("fixed-tier backings published = %v, want %v", published, wantPublished)
 	}
@@ -46,14 +46,15 @@ func TestAntigravityModelsForPersistenceExpandsLogicalModelsButKeepsAliasesFixed
 func TestAntigravityAccountResponseProjectsRawModelsAndQuota(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	// The upstream catalog still lists retired Gemini 3.5 Flash backings; they
-	// must stay in durable raw facts but never surface in the response.
+	// must stay in durable raw facts but never surface in the response. The same
+	// holds for the delisted 3.7 backing.
 	rawModels := []string{
 		"gemini-3.5-flash-extra-low",
 		"gemini-3.5-flash-low",
 		"gemini-3-flash-agent",
-		"gemini-3.6-flash-low",
-		"gemini-3.6-flash-medium",
-		"gemini-3.6-flash-high",
+		"gemini-4-carbon-low",
+		"gemini-4-carbon-medium",
+		"gemini-4-carbon-high",
 		"gemini-3.7-flash-tiered",
 		"gemini-3.1-pro-low",
 		"gemini-pro-agent",
@@ -88,8 +89,7 @@ func TestAntigravityAccountResponseProjectsRawModelsAndQuota(t *testing.T) {
 	t.Cleanup(store.Stop)
 	response := (&Handler{store: store}).buildAccountResponse(row, nil, nil, nil, nil, true)
 	wantModels := []string{
-		"gemini-3.6-flash-low", "gemini-3.6-flash-medium", "gemini-3.6-flash-high",
-		"gemini-3.7-flash-low", "gemini-3.7-flash-medium", "gemini-3.7-flash-high",
+		"gemini-4-carbon-low", "gemini-4-carbon-medium", "gemini-4-carbon-high",
 		"gemini-3.1-pro-low", "gemini-3.1-pro-high",
 		"claude-opus-4-6-thinking",
 		"claude-sonnet-4-6",
@@ -131,7 +131,7 @@ func TestAntigravityPublishedQuotaKeepsDiscoveredModels(t *testing.T) {
 	raw := auth.AntigravityQuotaSnapshot{Models: []auth.AntigravityModelQuota{
 		{ModelID: "gemini-3.1-pro-low", RemainingPercent: 90},
 		{ModelID: "claude-opus-5-5-high", DisplayName: "Claude Opus 5.5 (High)", RemainingPercent: 80, MaxOutputTokens: &maxOutput},
-		{ModelID: "gemini-3-flash", RemainingPercent: 70},
+		{ModelID: "gemini-9-flash", RemainingPercent: 70},
 	}}
 	projected := antigravityPublishedQuota(raw)
 	got := make(map[string]auth.AntigravityModelQuota, len(projected.Models))
@@ -144,7 +144,7 @@ func TestAntigravityPublishedQuotaKeepsDiscoveredModels(t *testing.T) {
 	if claude := got["claude-opus-5-5-high"]; claude.RemainingPercent != 80 || claude.MaxOutputTokens == nil || *claude.MaxOutputTokens != 128000 {
 		t.Fatalf("discovered claude quota = %+v", claude)
 	}
-	if flash := got["gemini-3-flash"]; flash.RemainingPercent != 70 {
+	if flash := got["gemini-9-flash"]; flash.RemainingPercent != 70 {
 		t.Fatalf("discovered gemini quota = %+v", flash)
 	}
 	if low := got["gemini-3.1-pro-low"]; low.RemainingPercent != 90 {
@@ -240,7 +240,7 @@ func TestFetchAntigravityModelsProjectsWireCatalog(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
 	c.Request = httptest.NewRequest(http.MethodPost, "/api/admin/accounts/antigravity/models", strings.NewReader(`{
-		"models":["gemini-3.6-flash","gemini-3.7-flash","gemini-3.1-pro","claude-sonnet-4-6"]
+		"models":["gemini-4-carbon","gemini-3.7-flash","gemini-3.1-pro","claude-sonnet-4-6"]
 	}`))
 	c.Request.Header.Set("Content-Type", "application/json")
 	(&Handler{}).FetchAntigravityModels(c)
@@ -252,7 +252,7 @@ func TestFetchAntigravityModelsProjectsWireCatalog(t *testing.T) {
 			t.Fatalf("model selection leaked raw model %q: %s", raw, recorder.Body.String())
 		}
 	}
-	for _, publicID := range []string{"gemini-3.6-flash-low", "gemini-3.6-flash-medium", "gemini-3.6-flash-high", "gemini-3.7-flash-low", "gemini-3.7-flash-medium", "gemini-3.7-flash-high", "gemini-3.1-pro-low", "gemini-3.1-pro-high", "claude-sonnet-4-6"} {
+	for _, publicID := range []string{"gemini-4-carbon-low", "gemini-4-carbon-medium", "gemini-4-carbon-high", "gemini-3.1-pro-low", "gemini-3.1-pro-high", "claude-sonnet-4-6"} {
 		if !strings.Contains(recorder.Body.String(), publicID) {
 			t.Fatalf("model selection missing %q: %s", publicID, recorder.Body.String())
 		}
@@ -263,20 +263,20 @@ func TestAntigravityAdminProjectsCatalogCapabilitiesWithoutQuota(t *testing.T) {
 	const visible = "gemini-future-high"
 	const disabled = "gemini-future-disabled"
 	const internal = "gemini-future-internal"
-	const tiered = "gemini-3.8-flash-tiered"
+	const backing = "gemini-pro-agent"
 	const raw = `{
-        "catalog_model_ids":["gemini-future-high","gemini-future-disabled","gemini-future-internal","gemini-3.8-flash-tiered"],
+        "catalog_model_ids":["gemini-future-high","gemini-future-disabled","gemini-future-internal","gemini-pro-agent"],
         "internal_model_ids":["gemini-future-internal"],
         "catalog_models":[
             {"model_id":"gemini-future-high","display_name":"Future (High)","max_tokens":524288,"max_output_tokens":32768,"supports_images":true,"supports_thinking":true,"thinking_level":"high"},
             {"model_id":"gemini-future-disabled","display_name":"Coming soon"},
             {"model_id":"gemini-future-internal","display_name":"Hidden model"},
-            {"model_id":"gemini-3.8-flash-tiered","display_name":"Internal gemini-3.8-flash-tiered","max_tokens":131072}
+            {"model_id":"gemini-pro-agent","display_name":"Internal gemini-pro-agent","max_tokens":131072}
         ],
-        "models":[{"model_id":"gemini-3.8-flash-tiered","remaining_fraction":0,"fraction_present":true}]
+        "models":[{"model_id":"gemini-pro-agent","remaining_fraction":0,"fraction_present":true}]
     }`
 	row := &database.AccountRow{ID: 7, Credentials: map[string]any{
-		"upstream_type": auth.UpstreamAntigravity, "models": []string{visible, disabled, internal, tiered},
+		"upstream_type": auth.UpstreamAntigravity, "models": []string{visible, disabled, internal, backing},
 		"access_token": "token", "antigravity_quota": raw,
 	}}
 	store := auth.NewStore(nil, nil, &database.SystemSettings{MaxConcurrency: 1})
@@ -284,7 +284,7 @@ func TestAntigravityAdminProjectsCatalogCapabilitiesWithoutQuota(t *testing.T) {
 	handler := &Handler{store: store}
 	response := handler.buildAccountResponse(row, nil, nil, nil, nil, false)
 	state := antigravityStateFromRow(row)
-	want := []string{"gemini-3.8-flash-low", "gemini-3.8-flash-medium", "gemini-3.8-flash-high", disabled, visible}
+	want := []string{"gemini-3.1-pro-high", disabled, visible}
 	if !reflect.DeepEqual(response.Models, want) || !reflect.DeepEqual(state.Catalog.Models, want) {
 		t.Fatalf("visible catalogs = %+v / %+v, want %+v", response.Models, state.Catalog.Models, want)
 	}
@@ -293,14 +293,14 @@ func TestAntigravityAdminProjectsCatalogCapabilitiesWithoutQuota(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, data := range [][]byte{response.AntigravityQuota, stateJSON} {
-		if bytes.Contains(data, []byte(internal)) || bytes.Contains(data, []byte("Hidden model")) || bytes.Contains(data, []byte(tiered)) {
+		if bytes.Contains(data, []byte(internal)) || bytes.Contains(data, []byte("Hidden model")) || bytes.Contains(data, []byte(backing)) {
 			t.Fatalf("projected catalog leaked private backing: %s", data)
 		}
 		var snapshot auth.AntigravityQuotaSnapshot
 		if err := json.Unmarshal(data, &snapshot); err != nil {
 			t.Fatal(err)
 		}
-		if !reflect.DeepEqual(snapshot.CatalogModelIDs, want) || len(snapshot.CatalogModels) != len(want) || len(snapshot.Models) != 3 {
+		if !reflect.DeepEqual(snapshot.CatalogModelIDs, want) || len(snapshot.CatalogModels) != len(want) || len(snapshot.Models) != 1 {
 			t.Fatalf("projected catalog fabricated quota or dropped model details: %s", data)
 		}
 		for i, info := range snapshot.CatalogModels {

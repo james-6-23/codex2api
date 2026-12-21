@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -17,8 +16,10 @@ import (
 func TestAntigravityFlash38DiscoveryAndAccountIsolation(t *testing.T) {
 	want := []string{"gemini-3.8-flash-low", "gemini-3.8-flash-medium", "gemini-3.8-flash-high"}
 	account := &auth.Account{DBID: 3801, UpstreamType: auth.UpstreamAntigravity, AccessToken: "test-token", Models: []string{"gemini-3.8-flash-tiered"}}
-	if got := antigravityPublicModelsForAccount(account); !reflect.DeepEqual(got, want) {
-		t.Fatalf("3.8 catalog = %v, want %v", got, want)
+	// OAuth lists no longer offer Flash, but a catalog that still carries the
+	// backing keeps resolving it.
+	if got := antigravityPublicModelsForAccount(account); len(got) != 0 {
+		t.Fatalf("3.8 catalog = %v, want it delisted", got)
 	}
 	store := auth.NewStore(nil, nil, &database.SystemSettings{MaxConcurrency: 2})
 	store.AddAccount(account)
@@ -26,8 +27,8 @@ func TestAntigravityFlash38DiscoveryAndAccountIsolation(t *testing.T) {
 	listed := handler.supportedModelIDs(context.Background())
 	old := &auth.Account{UpstreamType: auth.UpstreamAntigravity, AccessToken: "old-token", Models: []string{"gemini-3.7-flash-tiered"}}
 	for _, model := range want {
-		if !strings.Contains("|"+strings.Join(listed, "|")+"|", "|"+model+"|") {
-			t.Fatalf("model discovery omitted %q: %v", model, listed)
+		if strings.Contains("|"+strings.Join(listed, "|")+"|", "|"+model+"|") {
+			t.Fatalf("model discovery still lists %q: %v", model, listed)
 		}
 		if !antigravityChannelAccountFilter(model)(account) || antigravityChannelAccountFilter(model)(old) {
 			t.Fatalf("account-specific admission lost for %s", model)

@@ -16,7 +16,7 @@ import (
 
 func TestAntigravityBothModelListFormatsExposeOneChoice(t *testing.T) {
 	store := auth.NewStore(nil, nil, &database.SystemSettings{MaxConcurrency: 4})
-	store.AddAccount(&auth.Account{DBID: 3800, UpstreamType: auth.UpstreamAntigravity, AccessToken: "test-token", AntigravityProjectID: "test-project", Models: []string{"gemini-3.8-flash-tiered"}, HealthTier: auth.HealthTierHealthy, Status: auth.StatusReady})
+	store.AddAccount(&auth.Account{DBID: 3800, UpstreamType: auth.UpstreamAntigravity, AccessToken: "test-token", AntigravityProjectID: "test-project", Models: []string{"gemini-4-carbon-low", "gemini-4-carbon-medium", "gemini-4-carbon-high"}, HealthTier: auth.HealthTierHealthy, Status: auth.StatusReady})
 	handler := NewHandler(store, nil, &config.Config{AllowAnonymousV1: true}, nil)
 	for _, channel := range []string{database.UpstreamChannelAntigravity, database.UpstreamChannelAuto} {
 		for _, scope := range []struct {
@@ -24,8 +24,8 @@ func TestAntigravityBothModelListFormatsExposeOneChoice(t *testing.T) {
 			want  []string
 		}{
 			{nil, []string{"low", "medium", "high"}},
-			{[]string{"gemini-3.8-flash-low"}, []string{"low"}},
-			{[]string{"gemini-3.8-flash-high"}, []string{"high"}},
+			{[]string{"gemini-4-carbon-low"}, []string{"low"}},
+			{[]string{"gemini-4-carbon-high"}, []string{"high"}},
 		} {
 			row := &database.APIKeyRow{ID: 3800, Limits: database.APIKeyLimits{UpstreamChannel: channel, ModelAllow: scope.allow}}
 			for _, url := range []string{"/v1/models", "/v1/models?client_version=0.153.0"} {
@@ -61,7 +61,7 @@ func TestAntigravityBothModelListFormatsExposeOneChoice(t *testing.T) {
 				for _, level := range levels {
 					actual = append(actual, level.Effort)
 				}
-				if id != "gemini-3.8-flash" || defaultLevel != scope.want[0] || !reflect.DeepEqual(actual, scope.want) {
+				if id != "gemini-4-carbon" || defaultLevel != scope.want[len(scope.want)-1] || !reflect.DeepEqual(actual, scope.want) {
 					t.Fatalf("%s: id=%s default=%s efforts=%v", url, id, defaultLevel, actual)
 				}
 			}
@@ -208,7 +208,7 @@ func TestAntigravityOrdinaryListAggregatesTiersWithinTheKeyScope(t *testing.T) {
 }
 
 func TestAntigravityPublishedChoicesExcludeInternalAndDuplicateBackings(t *testing.T) {
-	raw := []string{"chat_20706", "chat_23310", "tab_flash_lite_preview", "tab_jump_flash_lite_preview", "gemini-3.6-flash-tiered", "gemini-3.6-flash-low", "gemini-3.6-flash-medium", "gemini-3.6-flash-high", "gemini-3.8-flash-tiered", "gemini-3.1-flash-lite", "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-flash-thinking", "gemini-Future-V4", "gemini-2.5-pro"}
+	raw := []string{"chat_20706", "chat_23310", "tab_flash_lite_preview", "tab_jump_flash_lite_preview", "gemini-3.6-flash-tiered", "gemini-3.6-flash-low", "gemini-3.6-flash-medium", "gemini-3.6-flash-high", "gemini-3.8-flash-tiered", "gemini-4-carbon-low", "gemini-4-carbon-medium", "gemini-3.1-flash-lite", "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-flash-thinking", "gemini-Future-V4", "gemini-2.5-pro"}
 	var records []api.Model
 	for _, id := range AntigravityPublishedModelIDs(raw) {
 		records = append(records, api.Model{ID: id})
@@ -217,7 +217,7 @@ func TestAntigravityPublishedChoicesExcludeInternalAndDuplicateBackings(t *testi
 	for _, model := range collapseAntigravityModelChoices(records) {
 		got[model.ID] = true
 	}
-	want := map[string]bool{"gemini-3.6-flash": true, "gemini-3.8-flash": true, "gemini-3.1-flash-lite": true, "gemini-Future-V4": true}
+	want := map[string]bool{"gemini-4-carbon": true, "gemini-Future-V4": true}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("chat catalog = %v, want %v", got, want)
 	}

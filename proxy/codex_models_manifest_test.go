@@ -53,7 +53,7 @@ func TestListModelsOrManifestServesAntigravityAsCodexManifest(t *testing.T) {
 	store := auth.NewStore(nil, nil, &database.SystemSettings{MaxConcurrency: 2})
 	store.AddAccount(&auth.Account{
 		DBID: 9, UpstreamType: auth.UpstreamAntigravity, AccessToken: "google-token", AntigravityProjectID: "project-id",
-		Models: []string{"gemini-3.6-flash-low", "gemini-3.6-flash-medium", "gemini-3.6-flash-high", "claude-sonnet-4-6"},
+		Models: []string{"gemini-4-carbon-low", "gemini-4-carbon-medium", "gemini-4-carbon-high", "claude-sonnet-4-6"},
 	})
 	handler := NewHandler(store, nil, nil, nil)
 	row := &database.APIKeyRow{ID: 3, Limits: database.APIKeyLimits{UpstreamChannel: database.UpstreamChannelAntigravity}}
@@ -87,7 +87,7 @@ func TestListModelsOrManifestServesAntigravityAsCodexManifest(t *testing.T) {
 			t.Fatalf("slug %s prefer_websockets=true, Antigravity must stay on HTTP", model.Slug)
 		}
 	}
-	if !got["gemini-3.6-flash"] || !got["claude-sonnet-4-6"] || len(got) != 2 {
+	if !got["gemini-4-carbon"] || !got["claude-sonnet-4-6"] || len(got) != 2 {
 		t.Fatalf("manifest slugs = %v, want cockpit Antigravity models", got)
 	}
 
@@ -97,7 +97,7 @@ func TestListModelsOrManifestServesAntigravityAsCodexManifest(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"object":"list"`) {
 		t.Fatalf("cockpit list status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	if strings.Contains(rec.Body.String(), "gemini-3.6-flash-low") || !strings.Contains(rec.Body.String(), `"id":"gemini-3.6-flash"`) {
+	if strings.Contains(rec.Body.String(), "gemini-4-carbon-low") || !strings.Contains(rec.Body.String(), `"id":"gemini-4-carbon"`) {
 		t.Fatalf("cockpit list has wrong Antigravity surface: %s", rec.Body.String())
 	}
 }

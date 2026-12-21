@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -157,6 +158,37 @@ var antigravityRetiredModels = map[string]struct{}{
 	"gemini-2.5-pro":             {},
 }
 
+// antigravityDelistedModels are Flash models the Antigravity model picker no
+// longer offers on personal plans, although the Cloud Code catalog may still
+// return them. The 2.5 IDs are old names for a Flash Lite backing. They are
+// dropped from the lists built for OAuth accounts only: the definitions stay,
+// because Google API-key accounts share them and still offer Flash.
+var antigravityDelistedModels = map[string]struct{}{
+	"gemini-3.8-flash":          {},
+	"gemini-3.7-flash":          {},
+	"gemini-3.6-flash":          {},
+	"gemini-3.5-flash-lite":     {},
+	"gemini-3.1-flash-lite":     {},
+	"gemini-3-flash":            {},
+	"gemini-2.5-flash":          {},
+	"gemini-2.5-flash-lite":     {},
+	"gemini-2.5-flash-thinking": {},
+}
+
+// antigravityDelistedModel also matches the fixed tiers of a delisted family.
+func antigravityDelistedModel(model string) bool {
+	name := strings.ToLower(strings.TrimSpace(model))
+	if _, delisted := antigravityDelistedModels[name]; delisted {
+		return true
+	}
+	at := strings.LastIndexByte(name, '-')
+	if at <= 0 || !slices.Contains(antigravityDynamicLevels[:], name[at+1:]) {
+		return false
+	}
+	_, delisted := antigravityDelistedModels[name[:at]]
+	return delisted
+}
+
 func antigravityRetiredModel(model string) bool {
 	_, retired := antigravityRetiredModels[strings.ToLower(strings.TrimSpace(model))]
 	return retired
@@ -209,7 +241,9 @@ func antigravityAcceptedModelIDs() []string {
 	for _, definition := range antigravityLogicalCompatibilityCatalog {
 		models = append(models, definition.id)
 	}
-	return models
+	// An API-key account that still offers Flash adds it back through its own
+	// published list.
+	return slices.DeleteFunc(models, antigravityDelistedModel)
 }
 
 func antigravityPublicModelWireID(model string) (string, bool) {
@@ -289,6 +323,9 @@ func antigravityProjectedModelIDs(rawModels []string, includeDisabled bool) []st
 	}
 	models := make([]string, 0, len(antigravityPublicModelCatalog))
 	for _, definition := range antigravityPublicModelCatalog {
+		if antigravityDelistedModel(definition.id) {
+			continue
+		}
 		wires := AntigravityWireModelIDs(definition.id)
 		if len(wires) == 0 {
 			continue
@@ -318,13 +355,10 @@ func antigravityProjectedModelIDs(rawModels []string, includeDisabled bool) []st
 		}
 		// Provider-internal chat placeholders, IDE tab completions, and role
 		// backings of a known base are not extra chat models.
-		if name == "chat_20706" || name == "chat_23310" || strings.HasPrefix(name, "tab_") || antigravityRetiredModel(name) || antigravityRoleBacking(name) {
+		if name == "chat_20706" || name == "chat_23310" || strings.HasPrefix(name, "tab_") || antigravityRetiredModel(name) || antigravityRoleBacking(name, available) {
 			continue
 		}
-		// These old IDs currently identify Gemini 3.1 Flash Lite in the upstream
-		// catalog. Hide redundant menu entries when its actual public ID exists;
-		// this does not rewrite callers' existing model requests.
-		if _, hasLite := available["gemini-3.1-flash-lite"]; hasLite && (name == "gemini-2.5-flash" || name == "gemini-2.5-flash-lite" || name == "gemini-2.5-flash-thinking") {
+		if antigravityDelistedModel(name) {
 			continue
 		}
 		disabledPlaceholder := includeDisabled && AntigravityDisabledModel(model) &&
@@ -341,14 +375,23 @@ func antigravityProjectedModelIDs(rawModels []string, includeDisabled bool) []st
 	return models
 }
 
-// antigravityRoleBacking reports Antigravity's role backings of a known base:
-// the tieredModelIds flash/pro slots (-tiered, -tiered-high, -tiered-xhigh)
-// and the -sonar monitor model. The IDE never offers them as chat choices.
-func antigravityRoleBacking(name string) bool {
+// antigravityRoleBacking reports Antigravity's role backings: the
+// tieredModelIds flash/pro slots (-tiered, -tiered-high, -tiered-xhigh) and
+// the -sonar monitor model. The IDE never offers them as chat choices. The
+// base counts as known when it is built in, or when the same catalog lists a
+// regular tier for it, so families discovered at runtime are covered too. A
+// role ID with no regular sibling stays visible as the only way to its model.
+func antigravityRoleBacking(name string, available map[string]struct{}) bool {
 	for _, marker := range []string{"-tiered", "-sonar"} {
 		base, rest, found := strings.Cut(name, marker)
-		if found && (rest == "" || strings.HasPrefix(rest, "-")) {
-			if _, known := antigravityLogicalCompatibilityModel(base); known {
+		if !found || (rest != "" && !strings.HasPrefix(rest, "-")) {
+			continue
+		}
+		if _, known := antigravityLogicalCompatibilityModel(base); known {
+			return true
+		}
+		for _, level := range antigravityDynamicLevels {
+			if _, listed := available[base+"-"+level]; listed {
 				return true
 			}
 		}
@@ -508,20 +551,32 @@ type AntigravityRedirectChoice struct {
 }
 
 // AntigravityLogicalModelIDs returns the bare logical model IDs from
-// antigravityLogicalCompatibilityCatalog (such as gemini-3.8-flash).
-func AntigravityLogicalModelIDs() []string {
+// antigravityLogicalCompatibilityCatalog (such as gemini-4-hydrogen). A
+// delisted family is included only when published names one of its tiers,
+// which happens for Google API-key accounts.
+func AntigravityLogicalModelIDs(published []string) []string {
 	ids := make([]string, 0, len(antigravityLogicalCompatibilityCatalog))
 	for _, logical := range antigravityLogicalCompatibilityCatalog {
+		if antigravityDelistedModel(logical.id) && !slices.ContainsFunc(logical.variants, func(variant antigravityReasoningVariant) bool {
+			return slices.Contains(published, logical.id+"-"+variant.level)
+		}) {
+			continue
+		}
 		ids = append(ids, logical.id)
 	}
 	return ids
 }
 
 // AntigravityRedirectChoices lists every logical model that can carry a
-// redirect, in catalog order, with its tier IDs (`<model>-<level>`).
+// redirect, in catalog order, with its tier IDs (`<model>-<level>`). Delisted
+// families appear only while a saved redirect still names them, so an operator
+// can review or clear it.
 func AntigravityRedirectChoices() []AntigravityRedirectChoice {
 	choices := make([]AntigravityRedirectChoice, 0, len(antigravityLogicalCompatibilityCatalog))
 	for _, logical := range antigravityLogicalCompatibilityCatalog {
+		if antigravityDelistedModel(logical.id) && auth.AntigravityModelRedirect(logical.id) == "" {
+			continue
+		}
 		tiers := make([]string, 0, len(logical.variants))
 		for _, variant := range logical.variants {
 			tier := logical.id + "-" + variant.level

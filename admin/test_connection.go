@@ -1172,7 +1172,7 @@ func antigravityDiagnosticModels(account *auth.Account) []string {
 
 // antigravityConnectionTestModel 选定 Antigravity 测连模型。显式指定的模型
 // 不受模型级冷却阻拦（手工测试本身就是操作者在主动复探）；自动选模时依次尝试
-// 各级默认（渠道设置、全局测试模型），再偏向版本最新的 flash 低档，最后才落到
+// 各级默认（渠道设置、全局测试模型），再选便宜的低思考档，最后才落到
 // 第一个未冷却的模型。
 func antigravityConnectionTestModel(account *auth.Account, requested string, defaultModels ...string) (string, error) {
 	models := antigravityDiagnosticModels(account)
@@ -1203,7 +1203,7 @@ func antigravityConnectionTestModel(account *auth.Account, requested string, def
 			}
 		}
 	}
-	if model := preferredAntigravityFlashLowModel(models, account.IsModelRateLimited); model != "" {
+	if model := preferredAntigravityTestModel(models, account.IsModelRateLimited); model != "" {
 		return model, nil
 	}
 	for _, model := range models {
@@ -1214,10 +1214,14 @@ func antigravityConnectionTestModel(account *auth.Account, requested string, def
 	return models[0], nil
 }
 
-// preferredAntigravityFlashLowModel 在 flash 低档里挑版本号最高的那个。账号同步到的
-// 目录会长期保留已下线的旧版（如 gemini-3.5-flash 上游只回一句下线提示就断流），
-// 老版本排在前面，按目录顺序取首个会把测连默认打到死模型上。
-func preferredAntigravityFlashLowModel(models []string, rateLimited func(string) bool) string {
+// antigravityDefaultTestModel 是没有可用 flash 低档时的自动测连模型:所有套餐都有,
+// 且是最低思考档。
+const antigravityDefaultTestModel = "gemini-4-hydrogen-low"
+
+// preferredAntigravityTestModel 挑一个便宜的自动测连模型:优先版本号最高的 flash
+// 低档(只有 Google API Key 账号还公开 flash),否则用 antigravityDefaultTestModel。
+// 都没有或都在冷却时返回空串,由调用方按目录顺序兜底。
+func preferredAntigravityTestModel(models []string, rateLimited func(string) bool) string {
 	best := ""
 	bestVersion := -1.0
 	for _, model := range models {
@@ -1231,6 +1235,13 @@ func preferredAntigravityFlashLowModel(models []string, rateLimited func(string)
 		version := antigravityModelVersion(lower)
 		if best == "" || version > bestVersion {
 			best, bestVersion = strings.TrimSpace(model), version
+		}
+	}
+	if best == "" {
+		for _, model := range models {
+			if strings.EqualFold(strings.TrimSpace(model), antigravityDefaultTestModel) && (rateLimited == nil || !rateLimited(model)) {
+				return strings.TrimSpace(model)
+			}
 		}
 	}
 	return best

@@ -27,7 +27,7 @@ func TestAntigravitySettingsRoundTrip(t *testing.T) {
 
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/admin/settings/antigravity", nil))
-	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"gemini-3.8-flash-high"`) {
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"gemini-4-hydrogen-high"`) {
 		t.Fatalf("GET status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
 

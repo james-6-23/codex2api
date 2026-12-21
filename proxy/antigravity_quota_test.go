@@ -235,7 +235,7 @@ func TestAntigravityExecutorRetriesSharedCapacityShortageInPlace(t *testing.T) {
 	antigravityOAuthEndpointBases = []string{server.URL}
 	t.Cleanup(func() { antigravityOAuthEndpointBases = previous })
 
-	account := &auth.Account{DBID: 7101, UpstreamType: auth.UpstreamAntigravity, AccessToken: "google-token", AntigravityProjectID: "google-project"}
+	account := &auth.Account{DBID: 7101, UpstreamType: auth.UpstreamAntigravity, AccessToken: "google-token", AntigravityProjectID: "google-project", Models: []string{"gemini-3.6-flash-low", "gemini-3.7-flash-tiered", "gemini-3.8-flash-tiered"}}
 	resp, err := ExecuteAntigravityResponsesRequest(context.Background(), account, "gemini-3.1-pro-high", []byte(`{"input":"hello"}`), false, "")
 	if err != nil {
 		t.Fatal(err)
@@ -267,7 +267,7 @@ func TestAntigravityExecutorWaitsOutSubSecondRateLimitButNotQuota(t *testing.T) 
 	previous := antigravityOAuthEndpointBases
 	antigravityOAuthEndpointBases = []string{server.URL}
 	t.Cleanup(func() { antigravityOAuthEndpointBases = previous })
-	account := &auth.Account{DBID: 7102, UpstreamType: auth.UpstreamAntigravity, AccessToken: "google-token", AntigravityProjectID: "google-project"}
+	account := &auth.Account{DBID: 7102, UpstreamType: auth.UpstreamAntigravity, AccessToken: "google-token", AntigravityProjectID: "google-project", Models: []string{"gemini-3.6-flash-low", "gemini-3.7-flash-tiered", "gemini-3.8-flash-tiered"}}
 
 	resp, err := ExecuteAntigravityResponsesRequest(context.Background(), account, "gemini-3.7-flash-high", []byte(`{"input":"hello"}`), false, "")
 	if err != nil {
@@ -380,7 +380,7 @@ func TestAntigravityQuotaExhaustedAcrossEndpoints(t *testing.T) {
 
 func TestApplyAntigravityCooldownUsesRetryDelayAndGeminiFamilyKey(t *testing.T) {
 	store := newProxyPremiumTestStore()
-	account := &auth.Account{DBID: 7201, UpstreamType: auth.UpstreamAntigravity, AccessToken: "google-token", AntigravityProjectID: "google-project"}
+	account := &auth.Account{DBID: 7201, UpstreamType: auth.UpstreamAntigravity, AccessToken: "google-token", AntigravityProjectID: "google-project", Models: []string{"gemini-3.6-flash-low", "gemini-3.7-flash-tiered", "gemini-3.8-flash-tiered"}}
 
 	decision := applyAntigravityCooldown(store, account, http.StatusTooManyRequests, []byte(antigravityQuotaExhaustedBody), nil, "gemini-3.7-flash-high")
 	if decision.Scope != rateLimitScopeModel || decision.Reason != "quota_exhausted" || decision.Model != "gemini-3.7-flash-high" {
@@ -399,7 +399,7 @@ func TestApplyAntigravityCooldownUsesRetryDelayAndGeminiFamilyKey(t *testing.T) 
 		t.Fatal("Claude models must not be blocked by the Gemini family key")
 	}
 
-	capacity := &auth.Account{DBID: 7202, UpstreamType: auth.UpstreamAntigravity, AccessToken: "google-token", AntigravityProjectID: "google-project"}
+	capacity := &auth.Account{DBID: 7202, UpstreamType: auth.UpstreamAntigravity, AccessToken: "google-token", AntigravityProjectID: "google-project", Models: []string{"gemini-3.6-flash-low", "gemini-3.7-flash-tiered", "gemini-3.8-flash-tiered"}}
 	decision = applyAntigravityCooldown(store, capacity, http.StatusServiceUnavailable, []byte(antigravityModelCapacityBody), nil, "gemini-3.1-pro-high")
 	if decision.Reason != "model_capacity" || decision.Cooldown > antigravityModelCapacityCooldown || decision.Cooldown <= 0 {
 		t.Fatalf("capacity decision = %+v", decision)
@@ -414,7 +414,7 @@ func TestApplyAntigravityCooldownUsesRetryDelayAndGeminiFamilyKey(t *testing.T) 
 		t.Fatal("a real quota exhaustion is still an account-level signal")
 	}
 
-	generic := &auth.Account{DBID: 7203, UpstreamType: auth.UpstreamAntigravity, AccessToken: "google-token", AntigravityProjectID: "google-project"}
+	generic := &auth.Account{DBID: 7203, UpstreamType: auth.UpstreamAntigravity, AccessToken: "google-token", AntigravityProjectID: "google-project", Models: []string{"gemini-3.6-flash-low", "gemini-3.7-flash-tiered", "gemini-3.8-flash-tiered"}}
 	decision = applyAntigravityCooldown(store, generic, http.StatusTooManyRequests, []byte(`{"error":{"message":"slow down"}}`), &http.Response{Header: http.Header{}}, "gemini-3.7-flash-high")
 	if decision.Reason != "rate_limited_model" {
 		t.Fatalf("unstructured 429 should fall back to the relay policy, got %+v", decision)
@@ -429,7 +429,7 @@ func TestApplyAntigravityCooldownBacksOffBrieflyWhenGoogleGivesNoHint(t *testing
 		t.Fatalf("bare RESOURCE_EXHAUSTED parse = %+v ok=%v, want a hint-less rate limit", quota, ok)
 	}
 
-	unclassified := &auth.Account{DBID: 7301, UpstreamType: auth.UpstreamAntigravity, AccessToken: "google-token", AntigravityProjectID: "google-project"}
+	unclassified := &auth.Account{DBID: 7301, UpstreamType: auth.UpstreamAntigravity, AccessToken: "google-token", AntigravityProjectID: "google-project", Models: []string{"gemini-3.6-flash-low", "gemini-3.7-flash-tiered", "gemini-3.8-flash-tiered"}}
 	decision := applyAntigravityCooldown(store, unclassified, http.StatusTooManyRequests, []byte(antigravityUnclassifiedRateLimitBody), nil, "gemini-3.7-flash-high")
 	if decision.Reason != "rate_limited_model" || decision.Model != "gemini-3.7-flash-high" {
 		t.Fatalf("decision = %+v", decision)
@@ -449,7 +449,7 @@ func TestApplyAntigravityCooldownBacksOffBrieflyWhenGoogleGivesNoHint(t *testing
 	}
 
 	// A named RATE_LIMIT_EXCEEDED with no delay keeps the conservative bench.
-	named := &auth.Account{DBID: 7302, UpstreamType: auth.UpstreamAntigravity, AccessToken: "google-token", AntigravityProjectID: "google-project"}
+	named := &auth.Account{DBID: 7302, UpstreamType: auth.UpstreamAntigravity, AccessToken: "google-token", AntigravityProjectID: "google-project", Models: []string{"gemini-3.6-flash-low", "gemini-3.7-flash-tiered", "gemini-3.8-flash-tiered"}}
 	decision = applyAntigravityCooldown(store, named, http.StatusTooManyRequests, []byte(antigravityReasonOnlyRateLimitBody), nil, "gemini-3.7-flash-high")
 	if decision.Cooldown < antigravityDefaultRateLimitCooldown-time.Second {
 		t.Fatalf("cooldown = %s, want the conservative %s default for a named rate limit", decision.Cooldown, antigravityDefaultRateLimitCooldown)
@@ -461,7 +461,7 @@ func TestApplyAntigravityCooldownBacksOffBrieflyWhenGoogleGivesNoHint(t *testing
 // RESOURCE_EXHAUSTED 的短回退时长。
 func TestApplyAntigravityCooldownPrefersRetryAfterHeaderOverTheShortBackOff(t *testing.T) {
 	store := newProxyPremiumTestStore()
-	account := &auth.Account{DBID: 7303, UpstreamType: auth.UpstreamAntigravity, AccessToken: "google-token", AntigravityProjectID: "google-project"}
+	account := &auth.Account{DBID: 7303, UpstreamType: auth.UpstreamAntigravity, AccessToken: "google-token", AntigravityProjectID: "google-project", Models: []string{"gemini-3.6-flash-low", "gemini-3.7-flash-tiered", "gemini-3.8-flash-tiered"}}
 	resp := &http.Response{Header: http.Header{"Retry-After": []string{"12"}}}
 	decision := applyAntigravityCooldown(store, account, http.StatusTooManyRequests, []byte(antigravityUnclassifiedRateLimitBody), resp, "gemini-3.7-flash-high")
 	if decision.Cooldown < 11*time.Second || decision.Cooldown > 12*time.Second {
@@ -476,7 +476,7 @@ func TestApplyAntigravityCooldownPrefersRetryAfterHeaderOverTheShortBackOff(t *t
 func TestApplyAntigravityCooldownCoolsSharedWireModel(t *testing.T) {
 	store := newProxyPremiumTestStore()
 	defer store.Stop()
-	account := &auth.Account{DBID: 7401, UpstreamType: auth.UpstreamAntigravity, AccessToken: "google-token", AntigravityProjectID: "google-project"}
+	account := &auth.Account{DBID: 7401, UpstreamType: auth.UpstreamAntigravity, AccessToken: "google-token", AntigravityProjectID: "google-project", Models: []string{"gemini-3.6-flash-low", "gemini-3.7-flash-tiered", "gemini-3.8-flash-tiered"}}
 
 	decision := applyAntigravityCooldown(store, account, http.StatusTooManyRequests, []byte(antigravityReasonOnlyRateLimitBody), nil, "gemini-3.8-flash-high")
 	if decision.Model != "gemini-3.8-flash-high" || decision.Reason != "rate_limited_model" {
@@ -518,7 +518,7 @@ func TestApplyAntigravityCooldownCoolsSharedWireModelOnUnstructured429(t *testin
 		OAuthMode:    database.ModelCooldownModeFixed,
 		OAuthSeconds: 60,
 	})
-	account := &auth.Account{DBID: 7451, UpstreamType: auth.UpstreamAntigravity, AccessToken: "google-token", AntigravityProjectID: "google-project"}
+	account := &auth.Account{DBID: 7451, UpstreamType: auth.UpstreamAntigravity, AccessToken: "google-token", AntigravityProjectID: "google-project", Models: []string{"gemini-3.6-flash-low", "gemini-3.7-flash-tiered", "gemini-3.8-flash-tiered"}}
 
 	if _, ok := parseAntigravityQuotaError(http.StatusTooManyRequests, []byte(`{"error":{"message":"slow down"}}`)); ok {
 		t.Fatal("the body must stay unparseable so the generic 429 path is exercised")
@@ -554,7 +554,7 @@ func TestApplyAntigravityCooldownPenaltyWeights(t *testing.T) {
 	store := newProxyPremiumTestStore()
 	defer store.Stop()
 	newAccount := func(id int64) *auth.Account {
-		return &auth.Account{DBID: id, UpstreamType: auth.UpstreamAntigravity, AccessToken: "google-token", AntigravityProjectID: "google-project"}
+		return &auth.Account{DBID: id, UpstreamType: auth.UpstreamAntigravity, AccessToken: "google-token", AntigravityProjectID: "google-project", Models: []string{"gemini-3.6-flash-low", "gemini-3.7-flash-tiered", "gemini-3.8-flash-tiered"}}
 	}
 
 	cases := []struct {
@@ -592,7 +592,7 @@ func TestApplyAntigravityCooldownPenaltyWeights(t *testing.T) {
 func TestApplyAntigravityCooldownAdminProbeSkipsPenalty(t *testing.T) {
 	store := newProxyPremiumTestStore()
 	defer store.Stop()
-	probed := &auth.Account{DBID: 7420, UpstreamType: auth.UpstreamAntigravity, AccessToken: "google-token", AntigravityProjectID: "google-project"}
+	probed := &auth.Account{DBID: 7420, UpstreamType: auth.UpstreamAntigravity, AccessToken: "google-token", AntigravityProjectID: "google-project", Models: []string{"gemini-3.6-flash-low", "gemini-3.7-flash-tiered", "gemini-3.8-flash-tiered"}}
 
 	if !ApplyAntigravityCooldown(store, probed, http.StatusTooManyRequests, []byte(antigravityReasonOnlyRateLimitBody), nil, "gemini-3.8-flash-high") {
 		t.Fatal("the admin probe did not record a cooldown")
@@ -604,7 +604,7 @@ func TestApplyAntigravityCooldownAdminProbeSkipsPenalty(t *testing.T) {
 		t.Fatalf("admin probe penalty = %v, want 0", got)
 	}
 
-	live := &auth.Account{DBID: 7421, UpstreamType: auth.UpstreamAntigravity, AccessToken: "google-token", AntigravityProjectID: "google-project"}
+	live := &auth.Account{DBID: 7421, UpstreamType: auth.UpstreamAntigravity, AccessToken: "google-token", AntigravityProjectID: "google-project", Models: []string{"gemini-3.6-flash-low", "gemini-3.7-flash-tiered", "gemini-3.8-flash-tiered"}}
 	applyAntigravityCooldown(store, live, http.StatusTooManyRequests, []byte(antigravityReasonOnlyRateLimitBody), nil, "gemini-3.8-flash-high")
 	if got := live.AntigravityPenalty(time.Now()); got <= 0 {
 		t.Fatalf("live dispatch penalty = %v, want a recorded event", got)
@@ -676,7 +676,7 @@ const antigravityLongRateLimitBody = `{"error":{"code":429,"message":"Resource h
 // newAntigravityCooldownTestAccount 构造带项目凭据的 Antigravity 账号，供冷却用例
 // 复用同一组必需字段。
 func newAntigravityCooldownTestAccount(id int64) *auth.Account {
-	return &auth.Account{DBID: id, UpstreamType: auth.UpstreamAntigravity, AccessToken: "google-token", AntigravityProjectID: "google-project"}
+	return &auth.Account{DBID: id, UpstreamType: auth.UpstreamAntigravity, AccessToken: "google-token", AntigravityProjectID: "google-project", Models: []string{"gemini-3.6-flash-low", "gemini-3.7-flash-tiered", "gemini-3.8-flash-tiered"}}
 }
 
 // TestApplyAntigravityCooldownSharedWireDeadlineNotShortenedByBrieferEvent 覆盖共享

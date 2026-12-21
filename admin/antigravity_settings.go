@@ -14,8 +14,8 @@ import (
 )
 
 // Antigravity 渠道设置：
-//   - 模型重定向：下游请求不带思考强度后缀的逻辑模型（gemini-3.8-flash）时，自动按
-//     配置落到某个固定档位（gemini-3.8-flash-high）。默认只补位缺失的
+//   - 模型重定向：下游请求不带思考强度后缀的逻辑模型（gemini-4-hydrogen）时，自动按
+//     配置落到某个固定档位（gemini-4-hydrogen-high）。默认只补位缺失的
 //     reasoning.effort，开启覆盖后连显式 effort 也按重定向走。
 //   - 思考内容下发：开启后 OAuth 账号的 Gemini thought 片段作为 reasoning 输出下发。
 //   - 配额自动刷新与硬门禁：见 Spec §8，保存走整 JSON CAS（不读本机内存缓存做基准）。
@@ -261,7 +261,7 @@ func mergeAntigravitySettingsPatch(base auth.AntigravitySettings, patch antigrav
 // model_redirects 整体替换，值为空的条目表示取消该模型的重定向；quota 字段缺失保留、
 // null 重置默认。保存采用"读 DB 原文 → Go 侧 merge → 整 JSON CAS"，冲突有界重试。
 // PUT /api/admin/settings/antigravity
-// {"model_redirects":{"gemini-3.8-flash":"gemini-3.8-flash-high"},"quota_gate_enabled":false,"quota_refresh_interval_minutes":15}
+// {"model_redirects":{"gemini-4-hydrogen":"gemini-4-hydrogen-high"},"quota_gate_enabled":false,"quota_refresh_interval_minutes":15}
 func (h *Handler) UpdateAntigravitySettings(c *gin.Context) {
 	body, err := c.GetRawData()
 	if err != nil {

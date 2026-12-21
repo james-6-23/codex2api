@@ -1071,8 +1071,8 @@ function KiroSettingsCard() {
   )
 }
 
-// Antigravity 模型重定向:下游请求不带思考强度后缀的逻辑模型(gemini-3.8-flash)时,
-// 自动落到配置的固定档位(gemini-3.8-flash-high)。候选档位由后端按模型目录给出。
+// Antigravity 模型重定向:下游请求不带思考强度后缀的逻辑模型(gemini-4-hydrogen)时,
+// 自动落到配置的固定档位(gemini-4-hydrogen-high)。候选档位由后端按模型目录给出。
 function AntigravityModelRedirectCard() {
   const { t } = useTranslation()
   const { showToast } = useToast()

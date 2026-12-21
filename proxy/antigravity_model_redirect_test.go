@@ -26,9 +26,12 @@ func TestAntigravityRedirectChoicesAndValidation(t *testing.T) {
 	for _, choice := range choices {
 		byModel[choice.Model] = choice
 	}
-	flash := byModel["gemini-3.8-flash"]
-	if flash.DefaultLevel != "low" || strings.Join(flash.Tiers, ",") != "gemini-3.8-flash-low,gemini-3.8-flash-medium,gemini-3.8-flash-high" {
-		t.Fatalf("gemini-3.8-flash choice = %+v", flash)
+	carbon := byModel["gemini-4-carbon"]
+	if carbon.DefaultLevel != "high" || strings.Join(carbon.Tiers, ",") != "gemini-4-carbon-low,gemini-4-carbon-medium,gemini-4-carbon-high" {
+		t.Fatalf("gemini-4-carbon choice = %+v", carbon)
+	}
+	if _, offered := byModel["gemini-3.8-flash"]; offered {
+		t.Fatal("a delisted family without a saved redirect is still offered")
 	}
 	if pro := byModel["gemini-3.1-pro"]; strings.Join(pro.Tiers, ",") != "gemini-3.1-pro-low,gemini-3.1-pro-high" {
 		t.Fatalf("gemini-3.1-pro tiers = %v, want only the tiers it actually exposes", pro.Tiers)
@@ -47,6 +50,16 @@ func TestAntigravityRedirectChoicesAndValidation(t *testing.T) {
 			t.Fatalf("redirect %v must be rejected", bad)
 		}
 	}
+}
+
+func TestAntigravityRedirectChoicesKeepSavedDelistedFamily(t *testing.T) {
+	withAntigravityRedirects(t, auth.AntigravitySettings{ModelRedirects: map[string]string{"gemini-3.8-flash": "gemini-3.8-flash-high"}})
+	for _, choice := range AntigravityRedirectChoices() {
+		if choice.Model == "gemini-3.8-flash" && len(choice.Tiers) == 3 {
+			return
+		}
+	}
+	t.Fatal("a saved redirect for a delisted family cannot be reviewed or cleared")
 }
 
 func TestAntigravityRedirectFillsMissingEffortOnly(t *testing.T) {

@@ -185,9 +185,8 @@ func TestAntigravityMessagesKeepsLegacyThinkingDefaults(t *testing.T) {
 		model, wire, level string
 		budget             float64
 	}{
-		{model: "gemini-3.6-flash-low", wire: "gemini-3.6-flash-low", budget: 4096},
-		{model: "gemini-3.7-flash", wire: "gemini-3.7-flash-tiered", budget: 8192},
-		{model: "gemini-3.8-flash", wire: "gemini-3.8-flash-tiered", level: "LOW"},
+		{model: "gemini-3.1-pro-low", wire: "gemini-3.1-pro-low", budget: 1001},
+		{model: "gemini-4-hydrogen", wire: "gemini-4-hydrogen-high", level: "HIGH"},
 		{model: "gemini-3.1-pro", wire: "gemini-pro-agent", budget: 10001},
 	} {
 		t.Run(tc.model, func(t *testing.T) {

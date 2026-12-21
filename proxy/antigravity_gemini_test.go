@@ -274,7 +274,7 @@ func TestGeminiListModelsReturnsNativeShape(t *testing.T) {
 	store := auth.NewStore(nil, nil, &database.SystemSettings{MaxConcurrency: 2})
 	store.AddAccount(&auth.Account{
 		DBID: 9010, UpstreamType: auth.UpstreamAntigravity, AccessToken: "google-token", AntigravityProjectID: "project-id",
-		Models: []string{"gemini-3.7-flash-tiered", "gemini-3.8-flash-tiered"},
+		Models: []string{"gemini-4-argon-high", "gemini-3.1-pro-low"},
 	})
 	handler := NewHandler(store, nil, nil, nil)
 	row := &database.APIKeyRow{ID: 7, Limits: database.APIKeyLimits{UpstreamChannel: database.UpstreamChannelAntigravity}}
@@ -293,12 +293,12 @@ func TestGeminiListModelsReturnsNativeShape(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("list status = %d body=%s", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), `"name":"models/gemini-3.7-flash-high"`) {
+	if !strings.Contains(rec.Body.String(), `"name":"models/gemini-4-argon-medium"`) {
 		t.Fatalf("list body = %s", rec.Body.String())
 	}
 
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodGet, "/v1beta/models/gemini-3.7-flash-high", nil)
+	req = httptest.NewRequest(http.MethodGet, "/v1beta/models/gemini-4-argon-medium", nil)
 	router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("get status = %d body=%s", rec.Code, rec.Body.String())

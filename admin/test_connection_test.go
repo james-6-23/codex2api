@@ -27,7 +27,7 @@ func newAntigravityConnectionTestAccount() *auth.Account {
 		UpstreamType:         auth.UpstreamAntigravity,
 		AccessToken:          "google-token",
 		AntigravityProjectID: "project-1",
-		Models:               []string{"gemini-3.6-flash-low", "gemini-3.6-flash-medium", "gemini-3.6-flash-high"},
+		Models:               []string{"gemini-4-hydrogen-low", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-high"},
 		Status:               auth.StatusReady,
 		HealthTier:           auth.HealthTierHealthy,
 	}
@@ -68,7 +68,7 @@ func TestConnectionAntigravityUsesNativeExecutorAndStreamsContent(t *testing.T) 
 	if !gotStream {
 		t.Fatal("Antigravity connection test must request a streamed response")
 	}
-	if gotModel != "gemini-3.6-flash-low" {
+	if gotModel != "gemini-4-hydrogen-low" {
 		t.Fatalf("test model = %q, want published cheapest flash tier", gotModel)
 	}
 	if gotPrompt != "manual prompt" {
@@ -113,7 +113,7 @@ func TestRunSingleBatchTestAntigravityUsesNativeExecutor(t *testing.T) {
 	calls := 0
 	handler.antigravityCapabilityProbe = func(_ context.Context, _ *auth.Account, model string, _ []byte, stream bool, _ string) (*http.Response, error) {
 		calls++
-		if !stream || model != "gemini-3.6-flash-low" {
+		if !stream || model != "gemini-4-hydrogen-low" {
 			t.Fatalf("executor args model=%q stream=%v", model, stream)
 		}
 		return &http.Response{
@@ -515,19 +515,26 @@ func TestFormatNoOutputUpstreamErrorIncludesCompletedEvent(t *testing.T) {
 	}
 }
 
-func TestPreferredAntigravityFlashLowModelPicksNewestVersion(t *testing.T) {
+func TestPreferredAntigravityTestModel(t *testing.T) {
 	models := []string{
 		"gemini-3.5-flash-low", "gemini-3.5-flash-high", "gemini-3.6-flash-low",
 		"gemini-3.8-flash-low", "gemini-3.7-flash-low", "gemini-3.1-pro-low", "claude-sonnet-4-6",
 	}
-	if got := preferredAntigravityFlashLowModel(models, nil); got != "gemini-3.8-flash-low" {
+	if got := preferredAntigravityTestModel(models, nil); got != "gemini-3.8-flash-low" {
 		t.Fatalf("preferred = %q, want newest flash low tier", got)
 	}
 	limited := func(model string) bool { return model == "gemini-3.8-flash-low" }
-	if got := preferredAntigravityFlashLowModel(models, limited); got != "gemini-3.7-flash-low" {
+	if got := preferredAntigravityTestModel(models, limited); got != "gemini-3.7-flash-low" {
 		t.Fatalf("preferred with 3.8 cooled = %q, want next newest", got)
 	}
-	if got := preferredAntigravityFlashLowModel([]string{"claude-sonnet-4-6"}, nil); got != "" {
-		t.Fatalf("preferred without flash tiers = %q, want empty", got)
+	if got := preferredAntigravityTestModel([]string{"claude-sonnet-4-6"}, nil); got != "" {
+		t.Fatalf("preferred without a cheap tier = %q, want empty", got)
+	}
+	oauth := []string{"claude-opus-5-5-low", "gemini-4-hydrogen-high", "gemini-4-hydrogen-low"}
+	if got := preferredAntigravityTestModel(oauth, nil); got != "gemini-4-hydrogen-low" {
+		t.Fatalf("preferred without flash tiers = %q, want the lowest Hydrogen tier", got)
+	}
+	if got := preferredAntigravityTestModel(oauth, func(model string) bool { return model == "gemini-4-hydrogen-low" }); got != "" {
+		t.Fatalf("preferred while cooled = %q, want empty", got)
 	}
 }

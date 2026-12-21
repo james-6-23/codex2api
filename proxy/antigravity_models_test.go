@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -91,15 +92,15 @@ func TestAntigravityPublishedModelsProjectCompleteRawCatalog(t *testing.T) {
 		"claude-sonnet-5-5-low", "claude-sonnet-5-5-medium", "claude-sonnet-5-5-high",
 		"claude-opus-4-6-thinking", "claude-sonnet-4-6", "gpt-oss-120b-medium",
 	}
-	want := antigravityPublicModelIDs()
+	want := slices.DeleteFunc(antigravityPublicModelIDs(), antigravityDelistedModel)
 	if got := AntigravityPublishedModelIDs(raw); !reflect.DeepEqual(got, want) {
 		t.Fatalf("published raw projection = %v, want %v", got, want)
 	}
-	// The fallback catalog omits Claude and Gemini 4: their backing availability
-	// must be established by an account sync.
+	// Every plan has Hydrogen. Claude and the other Gemini 4 families need an
+	// account sync to establish that their backing is available.
 	wantDefault := make([]string, 0, len(want))
 	for _, model := range want {
-		if !strings.HasPrefix(model, "claude-") && !strings.HasPrefix(model, "gemini-4-") {
+		if !strings.HasPrefix(model, "claude-") && (!strings.HasPrefix(model, "gemini-4-") || strings.HasPrefix(model, "gemini-4-hydrogen-")) {
 			wantDefault = append(wantDefault, model)
 		}
 	}
@@ -119,8 +120,8 @@ func TestAntigravityPublishedModelsProjectCompleteRawCatalog(t *testing.T) {
 }
 
 func TestAntigravityPublishedModelsRequireCompleteLogicalFamily(t *testing.T) {
-	raw := []string{"gemini-3.6-flash-medium", "gemini-3.7-flash-tiered"}
-	want := []string{"gemini-3.6-flash-medium", "gemini-3.7-flash-low", "gemini-3.7-flash-medium", "gemini-3.7-flash-high"}
+	raw := []string{"gemini-3.1-pro-low", "gemini-4-argon-high"}
+	want := []string{"gemini-4-argon-low", "gemini-4-argon-medium", "gemini-4-argon-high", "gemini-3.1-pro-low"}
 	if got := AntigravityPublishedModelIDs(raw); !reflect.DeepEqual(got, want) {
 		t.Fatalf("partial raw projection = %v, want %v", got, want)
 	}
@@ -130,8 +131,8 @@ func TestAntigravityRetiredModelsAreNeitherPublishedNorRouted(t *testing.T) {
 	retired := []string{
 		"gemini-3.5-flash-extra-low", "gemini-3.5-flash-low", "gemini-3-flash-agent", "gemini-2.5-pro",
 	}
-	raw := append([]string{"gemini-3.6-flash-low", "gemini-3.5-flash-lite", "gemini-3-flash"}, retired...)
-	want := []string{"gemini-3.6-flash-low", "gemini-3-flash", "gemini-3.5-flash-lite"}
+	raw := append([]string{"gemini-4-hydrogen-low", "gemini-3.1-pro-low"}, retired...)
+	want := []string{"gemini-4-hydrogen-low", "gemini-3.1-pro-low"}
 	if got := AntigravityPublishedModelIDs(raw); !reflect.DeepEqual(got, want) {
 		t.Fatalf("published = %v, want %v", got, want)
 	}
@@ -145,6 +146,35 @@ func TestAntigravityRetiredModelsAreNeitherPublishedNorRouted(t *testing.T) {
 		if !antigravityAccountSupportsPublicModel(account, model) {
 			t.Fatalf("live model %q rejected", model)
 		}
+	}
+}
+
+func TestAntigravityDelistedFlashModelsAreHiddenForOAuthOnly(t *testing.T) {
+	raw := []string{
+		"gemini-3.8-flash-tiered", "gemini-3.8-flash", "gemini-3.7-flash-tiered", "gemini-3.6-flash-low", "gemini-3.6-flash-medium", "gemini-3.6-flash-high",
+		"gemini-3-flash", "gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-flash-thinking",
+		"gemini-4-hydrogen-low", "gemini-9-flash",
+	}
+	want := []string{"gemini-4-hydrogen-low", "gemini-9-flash"}
+	if got := AntigravityPublishedModelIDs(raw); !reflect.DeepEqual(got, want) {
+		t.Fatalf("published = %v, want %v", got, want)
+	}
+	if got := AntigravityAdminModelIDs(raw); !reflect.DeepEqual(got, want) {
+		t.Fatalf("admin = %v, want %v", got, want)
+	}
+	for _, id := range append(antigravityAcceptedModelIDs(), AntigravityLogicalModelIDs(nil)...) {
+		if strings.Contains(id, "-flash") {
+			t.Fatalf("static list still offers %q", id)
+		}
+	}
+	published := AntigravityAccountModelIDs(&auth.Account{UpstreamType: auth.UpstreamAntigravity, APIKey: "key"})
+	for _, id := range []string{"gemini-3.5-flash-lite", "gemini-3.8-flash-low"} {
+		if !slices.Contains(published, id) {
+			t.Fatalf("API-key catalog lost %q: %v", id, published)
+		}
+	}
+	if !slices.Contains(AntigravityLogicalModelIDs(published), "gemini-3.8-flash") {
+		t.Fatal("an API-key account's Flash family is missing from the logical list")
 	}
 }
 

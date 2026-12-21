@@ -12,9 +12,7 @@ export const GOOGLE_INTERACTIONS_DEFAULT_MODELS = [
 // Claude is omitted: available Claude IDs differ per account and only the
 // synchronized catalog knows them.
 export const ANTIGRAVITY_DEFAULT_MODELS = [
-  'gemini-3.8-flash-low', 'gemini-3.8-flash-medium', 'gemini-3.8-flash-high',
-  'gemini-3.7-flash-low', 'gemini-3.7-flash-medium', 'gemini-3.7-flash-high',
-  'gemini-3.6-flash-low', 'gemini-3.6-flash-medium', 'gemini-3.6-flash-high',
+  'gemini-4-hydrogen-low', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-high', 'gemini-4-hydrogen-xhigh',
   'gemini-3.1-pro-low', 'gemini-3.1-pro-high',
   'gpt-oss-120b-medium',
 ]
@@ -54,8 +52,8 @@ export function resolveAntigravityTestModelSelection(models: readonly string[], 
 // 旧快照没有 catalog_model_ids 时保留额度列表优先的规则,只从账号目录补
 // disabled 占位供额度展示,不恢复历史普通模型。没有额度快照时才使用完整账号目录。
 // 测连下拉跳过禁用占位和生图模型。首选依次为系统设置里该渠道的
-// 测试模型、版本最新的 flash 低档——目录会长期残留已下线旧版(gemini-3.5-flash 上游
-// 只回一句下线提示就断流),按目录顺序取首个会必失败;与后端自动选模规则一致。
+// 测试模型、版本最新的 flash 低档(只有 Google API Key 账号还有)、
+// gemini-4-hydrogen-low;与后端自动选模规则一致。
 export function orderAntigravityTestModels(
   models: readonly string[],
   preferred = '',
@@ -87,6 +85,8 @@ export function orderAntigravityTestModels(
       if (!first || antigravityModelVersion(m) > antigravityModelVersion(first)) first = m
     }
   }
+  // OAuth 账号不再公开 flash,改用所有套餐都有的最低思考档。
+  if (!first) first = available.find((m) => m.toLowerCase() === 'gemini-4-hydrogen-low')
   if (!first) return available
   return [first, ...available.filter((m) => m !== first)]
 }

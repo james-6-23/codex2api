@@ -15,7 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-const antigravityTransportTestModel = "gemini-3.6-flash-low"
+const antigravityTransportTestModel = "gemini-3.1-pro-low"
 
 // antigravityTransportUpstream records the single Cloud Code envelope the
 // gateway sent, so a transport test can assert both the forwarded request and

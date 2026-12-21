@@ -11,8 +11,8 @@ import (
 )
 
 // Antigravity 渠道级设置（system_settings.antigravity_config 列）。包含模型重定向
-// （下游请求不带思考强度后缀的逻辑模型如 gemini-3.8-flash 时，自动按配置落到某个
-// 固定档位如 gemini-3.8-flash-high）和思考内容下发开关。
+// （下游请求不带思考强度后缀的逻辑模型如 gemini-4-hydrogen 时，自动按配置落到某个
+// 固定档位如 gemini-4-hydrogen-high）和思考内容下发开关。
 
 // AntigravityModelRedirectMaxEntries 限制重定向条目数，避免无界 JSON。
 const AntigravityModelRedirectMaxEntries = 64

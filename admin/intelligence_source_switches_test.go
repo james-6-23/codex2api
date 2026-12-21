@@ -81,7 +81,7 @@ func TestIntelligenceSourceSwitchesAntigravityUsesDedicatedExecutor(t *testing.T
 	h, account, _ := newCodexDiagnosticsTestHandler(t, func(w http.ResponseWriter, r *http.Request) { t.Error("generic relay must not be called") })
 	account.UpstreamType = auth.UpstreamAntigravity
 	account.APIKey, account.AccessToken, account.AntigravityProjectID = "", "test-access", "test-project"
-	account.Models = []string{"gemini-3.8-flash-medium", "claude-sonnet-5-5-low"}
+	account.Models = []string{"gemini-4-hydrogen-medium", "claude-sonnet-5-5-low"}
 	calls := 0
 	h.antigravityCapabilityProbe = func(ctx context.Context, a *auth.Account, model string, body []byte, stream bool, egress string) (*http.Response, error) {
 		calls++
@@ -133,13 +133,13 @@ func TestIntelligenceSourceSwitchesAntigravityFailures(t *testing.T) {
 			account.UpstreamType = auth.UpstreamAntigravity
 			account.APIKey = "" // OAuth without refresh metadata makes the refresh fail locally.
 			account.AccessToken = "expired-token"
-			account.Models = []string{"gemini-3.8-flash-tiered"}
+			account.Models = []string{"gemini-4-hydrogen-medium"}
 			calls := 0
 			h.antigravityCapabilityProbe = func(context.Context, *auth.Account, string, []byte, bool, string) (*http.Response, error) {
 				calls++
 				return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"error":{"message":"probe rejected"}}`))}, nil
 			}
-			got := h.executeIntelligenceCheck(context.Background(), account, "gemini-3.8-flash-medium", "", "Return 21")
+			got := h.executeIntelligenceCheck(context.Background(), account, "gemini-4-hydrogen-medium", "", "Return 21")
 			if calls != 1 || got.CredentialRejected != (status == http.StatusUnauthorized) {
 				t.Fatalf("calls=%d result=%+v", calls, got)
 			}

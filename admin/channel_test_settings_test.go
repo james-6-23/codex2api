@@ -34,19 +34,19 @@ func TestChannelTestSettingsRoundTripAndPartialUpdate(t *testing.T) {
 		t.Fatalf("GET status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
 	// 号池为空时下拉仍要有默认候选。
-	if body := recorder.Body.String(); !strings.Contains(body, `"gemini-3.8-flash-low"`) || !strings.Contains(body, `"claude-haiku-4-5"`) {
+	if body := recorder.Body.String(); !strings.Contains(body, `"gemini-4-hydrogen-low"`) || !strings.Contains(body, `"claude-haiku-4-5"`) {
 		t.Fatalf("GET body missing default model choices: %s", body)
 	}
 
 	recorder = httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodPut, "/api/admin/settings/channel-tests", strings.NewReader(`{"antigravity":{"test_model":" gemini-3.8-flash-low ","test_content":" 你的知识截止日期? ","test_concurrency":7}}`))
+	request := httptest.NewRequest(http.MethodPut, "/api/admin/settings/channel-tests", strings.NewReader(`{"antigravity":{"test_model":" gemini-4-hydrogen-low ","test_content":" 你的知识截止日期? ","test_concurrency":7}}`))
 	request.Header.Set("Content-Type", "application/json")
 	router.ServeHTTP(recorder, request)
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("PUT status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
 	cfg := handler.channelTestConfig(context.Background())
-	if cfg.Antigravity.TestModel != "gemini-3.8-flash-low" || cfg.Antigravity.TestContent != "你的知识截止日期?" || cfg.Antigravity.TestConcurrency != 7 {
+	if cfg.Antigravity.TestModel != "gemini-4-hydrogen-low" || cfg.Antigravity.TestContent != "你的知识截止日期?" || cfg.Antigravity.TestConcurrency != 7 {
 		t.Fatalf("antigravity settings = %+v, want trimmed values", cfg.Antigravity)
 	}
 
@@ -62,7 +62,7 @@ func TestChannelTestSettingsRoundTripAndPartialUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if persisted.Antigravity.TestModel != "gemini-3.8-flash-low" || persisted.Claude.TestModel != "claude-haiku-4-5" || persisted.Claude.TestContent != "" {
+	if persisted.Antigravity.TestModel != "gemini-4-hydrogen-low" || persisted.Claude.TestModel != "claude-haiku-4-5" || persisted.Claude.TestContent != "" {
 		t.Fatalf("persisted = %+v, want both channels kept", persisted)
 	}
 }
@@ -89,7 +89,7 @@ func TestChannelTestSettingsRejectsInvalidModels(t *testing.T) {
 func TestConnectionTestUsesChannelSettingsForAntigravity(t *testing.T) {
 	store := auth.NewStore(nil, nil, nil)
 	account := newAntigravityConnectionTestAccount()
-	account.Models = []string{"gemini-3.6-flash-low", "gemini-3.6-flash-medium", "gemini-3.6-flash-high", "claude-sonnet-4-6"}
+	account.Models = []string{"gemini-4-hydrogen-low", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-high", "claude-sonnet-4-6"}
 	store.AddAccount(account)
 	handler := &Handler{store: store}
 	handler.channelTestCfg.Store(&database.ChannelTestConfig{
@@ -108,7 +108,7 @@ func TestConnectionTestUsesChannelSettingsForAntigravity(t *testing.T) {
 	// 配置的模型不在账号目录时退回自动选模，而不是报错。
 	handler.channelTestCfg.Store(&database.ChannelTestConfig{Antigravity: database.ChannelTestSettings{TestModel: "gemini-9-flash-low"}})
 	model, err = handler.connectionTestModelForAccount(context.Background(), account, "")
-	if err != nil || model != "gemini-3.6-flash-low" {
+	if err != nil || model != "gemini-4-hydrogen-low" {
 		t.Fatalf("fallback model=%q err=%v", model, err)
 	}
 }

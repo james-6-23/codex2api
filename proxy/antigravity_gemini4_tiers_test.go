@@ -23,7 +23,7 @@ func TestAntigravityGemini4TiersFoldIntoLogicalModels(t *testing.T) {
 	account := &auth.Account{DBID: 4401, UpstreamType: auth.UpstreamAntigravity, AccessToken: "token", Models: gemini4TierCatalog}
 	published := antigravityPublicModelsForAccount(account)
 	joined := "|" + strings.Join(published, "|") + "|"
-	for _, hidden := range []string{"gemini-4-hydrogen-tiered-high", "gemini-4-hydrogen-tiered-xhigh", "gemini-4-hydrogen-sonar", "gemini-3.8-flash-tiered"} {
+	for _, hidden := range []string{"gemini-4-hydrogen-tiered-high", "gemini-4-hydrogen-tiered-xhigh", "gemini-4-hydrogen-sonar", "gemini-3.8-flash-tiered", "gemini-3.8-flash-low"} {
 		if strings.Contains(joined, "|"+hidden+"|") {
 			t.Fatalf("role backing %s published: %v", hidden, published)
 		}
@@ -45,14 +45,13 @@ func TestAntigravityGemini4TiersFoldIntoLogicalModels(t *testing.T) {
 		"gemini-4-carbon":   {"low", "medium", "high"},
 		"gemini-4-hydrogen": {"low", "medium", "high", "xhigh"},
 		"gemini-4-argon":    {"low", "medium", "high"},
-		"gemini-3.8-flash":  {"low", "medium", "high"},
 	}
 	for id, levels := range want {
 		if !reflect.DeepEqual(got[id], levels) {
 			t.Fatalf("%s levels = %v, want %v (all: %v)", id, got[id], levels, got)
 		}
 	}
-	for id, level := range map[string]string{"gemini-4-neon": "high", "gemini-4-carbon": "high", "gemini-4-hydrogen": "high", "gemini-4-argon": "high", "gemini-3.8-flash": "low"} {
+	for id, level := range map[string]string{"gemini-4-neon": "high", "gemini-4-carbon": "high", "gemini-4-hydrogen": "high", "gemini-4-argon": "high"} {
 		if defaults[id] != level {
 			t.Fatalf("%s default = %q, want %q", id, defaults[id], level)
 		}

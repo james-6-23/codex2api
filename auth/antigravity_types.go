@@ -101,11 +101,10 @@ func (a *Account) AntigravityAPIKey() string {
 // synchronized catalog can say which Claude IDs an account may call.
 func AntigravityDefaultModelIDs() []string {
 	return []string{
-		"gemini-3.6-flash-low",
-		"gemini-3.6-flash-medium",
-		"gemini-3.6-flash-high",
-		"gemini-3.7-flash-tiered",
-		"gemini-3.8-flash-tiered",
+		"gemini-4-hydrogen-low",
+		"gemini-4-hydrogen-medium",
+		"gemini-4-hydrogen-high",
+		"gemini-4-hydrogen-xhigh",
 		"gemini-3.1-pro-low",
 		"gemini-pro-agent",
 		"gpt-oss-120b-medium",

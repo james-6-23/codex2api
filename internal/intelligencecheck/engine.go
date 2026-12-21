@@ -123,7 +123,7 @@ func (s Settings) ModelForChannel(channel string) (string, string) {
 		if s.AntigravityModel != "" {
 			return s.AntigravityModel, ""
 		}
-		return "gemini-3.8-flash-medium", ""
+		return "gemini-4-hydrogen-medium", ""
 	case "kiro":
 		if s.KiroModel != "" {
 			return s.KiroModel, ""

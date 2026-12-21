@@ -295,7 +295,7 @@
     "models": "Models",
     "modelsPlaceholder": "One Gemini model per line or comma-separated",
     "modelMapping": "Model mapping (optional)",
-    "modelMappingPlaceholder": "JSON object, for example {\"alias\":\"gemini-3.8-flash\"}",
+    "modelMappingPlaceholder": "JSON object, for example {\"alias\":\"gemini-4-hydrogen\"}",
     "modelMappingHint": "Map aliases to Gemini text models declared on this account. An empty model list uses the default catalog.",
     "interactionsExperimental": "Off by default. Set ANTIGRAVITY_ENABLE_EXPERIMENTAL_INTERACTIONS=true to enable regular traffic. A manual probe uses a small amount of quota and works with the flag off.",
     "filesRequired": "Choose at least one credential file",
@@ -5813,7 +5813,7 @@
     "grokOAuthClientIdEnvOverride": "Currently pinned to {{value}} by the GROK_OAUTH_CLIENT_ID environment variable; this setting has no effect. Clear that variable and restart to use the value configured here.",
     "antigravityRedirect": {
       "title": "Model redirects",
-      "description": "When a request names a model without a thinking-level suffix (e.g. gemini-3.8-flash), route it to the configured fixed tier (e.g. gemini-3.8-flash-high). Suffixed tiers are never redirected.",
+      "description": "When a request names a model without a thinking-level suffix (e.g. gemini-4-hydrogen), route it to the configured fixed tier (e.g. gemini-4-hydrogen-high). Suffixed tiers are never redirected.",
       "rowHint": "Without a redirect the tier follows the request's reasoning.effort, falling back to the default tier ({{level}}).",
       "noRedirect": "No redirect (default {{level}})",
       "overrideLabel": "Override the request's reasoning effort",

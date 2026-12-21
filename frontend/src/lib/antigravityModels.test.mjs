@@ -17,14 +17,14 @@ test('API-key model forms follow the Gemini Interactions defaults', () => {
   assert.ok(ids.every(id => id.startsWith('gemini-') && !id.includes('tiered')))
 })
 
-test('frontend fallbacks match public backend IDs including Flash 3.8', () => {
+test('frontend fallbacks match public backend IDs without the delisted Flash family', () => {
   const source = readFileSync(new URL('../../../proxy/antigravity_models.go', import.meta.url), 'utf8')
   const catalog = source.split('var antigravityPublicModelCatalog =')[1].split('var antigravityLogicalCompatibilityCatalog')[0]
-  // Claude and Gemini 4 require account discovery; neither belongs in the fallback.
+  // Claude and most Gemini 4 families require account discovery; every plan has Hydrogen.
   const ids = Array.from(catalog.matchAll(/id: "([^"]+)"/g), match => match[1])
-    .filter(id => !id.startsWith('claude-') && !id.startsWith('gemini-4-'))
+    .filter(id => !id.startsWith('claude-') && !id.includes('-flash-') && (!id.startsWith('gemini-4-') || id.startsWith('gemini-4-hydrogen-')))
   assert.deepEqual([...ANTIGRAVITY_DEFAULT_MODELS].sort(), ids.sort())
-  assert.equal(ANTIGRAVITY_DEFAULT_MODELS[0], 'gemini-3.8-flash-low')
+  assert.equal(ANTIGRAVITY_DEFAULT_MODELS[0], 'gemini-4-hydrogen-low')
 })
 
 test('test model ordering prefers configured model, then newest flash low tier', () => {
@@ -33,6 +33,7 @@ test('test model ordering prefers configured model, then newest flash low tier',
   assert.deepEqual(orderAntigravityTestModels(catalog, 'claude-sonnet-4-6')[0], 'claude-sonnet-4-6')
   assert.deepEqual(orderAntigravityTestModels(catalog, 'gemini-9-flash-low')[0], 'gemini-3.8-flash-low')
   assert.ok(!orderAntigravityTestModels(catalog, '').includes('imagen-4'))
+  assert.equal(orderAntigravityTestModels(['claude-opus-5-5-low', 'gemini-4-hydrogen-low'], '')[0], 'gemini-4-hydrogen-low')
   assert.deepEqual(orderAntigravityTestModels([], ''), [])
 })
 

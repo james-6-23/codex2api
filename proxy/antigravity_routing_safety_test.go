@@ -292,8 +292,8 @@ func TestMixedCodexManifestIncludesAntigravityModels(t *testing.T) {
 		AccessToken:          "google-token",
 		RefreshToken:         "google-refresh",
 		AntigravityProjectID: "google-project",
-		Models:               []string{"gemini-3.6-flash-low", "gemini-3.6-flash-medium", "gemini-3.6-flash-high"},
-		ModelMapping:         `{"flash-alias":"gemini-3.6-flash-low"}`,
+		Models:               []string{"gemini-4-carbon-low", "gemini-4-carbon-medium", "gemini-4-carbon-high"},
+		ModelMapping:         `{"flash-alias":"gemini-4-carbon-low"}`,
 	})
 	handler := &Handler{store: store}
 	extras := extraManifestModels(handler.scopedModelRecords(context.Background(), &database.APIKeyRow{ID: 1}, nil), nil)
@@ -306,7 +306,7 @@ func TestMixedCodexManifestIncludesAntigravityModels(t *testing.T) {
 			t.Fatal("Antigravity alias leaked into the native manifest")
 		}
 	}
-	if !gotModels["gemini-3.6-flash-low"] || !gotModels["gemini-3.6-flash-medium"] || !gotModels["gemini-3.6-flash-high"] {
+	if !gotModels["gemini-4-carbon-low"] || !gotModels["gemini-4-carbon-medium"] || !gotModels["gemini-4-carbon-high"] {
 		t.Fatalf("mixed manifest extras omitted Antigravity public model: %#v", extras)
 	}
 }

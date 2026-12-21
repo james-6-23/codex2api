@@ -70,7 +70,7 @@ func TestMergedAntigravityManifestReplacesStaleCapabilities(t *testing.T) {
 
 func TestAntigravityNativeManifestContract(t *testing.T) {
 	var models []api.Model
-	for _, id := range AntigravityPublishedModelIDs([]string{"gemini-3.8-flash-tiered", "gemini-3.7-flash-tiered", "gemini-4-future", "claude-opus-4-6-thinking"}) {
+	for _, id := range AntigravityPublishedModelIDs([]string{"gemini-4-argon-high", "gemini-4-carbon-low", "gemini-4-carbon-medium", "gemini-4-carbon-high", "gemini-4-future", "claude-opus-4-6-thinking"}) {
 		models = append(models, api.Model{ID: id, OwnedBy: "google"})
 	}
 	body, err := buildScopedCodexManifest(models)
@@ -87,11 +87,11 @@ func TestAntigravityNativeManifestContract(t *testing.T) {
 		t.Fatalf("duplicate effort models: %s", body)
 	}
 	for _, model := range payload.Models {
-		if model.Slug == "gemini-3.8-flash" && (len(model.InputModalities) != 1 || model.InputModalities[0] != "text") {
+		if model.Slug == "gemini-4-argon" && (len(model.InputModalities) != 1 || model.InputModalities[0] != "text") {
 			t.Fatal("manifest advertises unsupported image inputs")
 		}
-		if model.Slug == "gemini-3.8-flash" || model.Slug == "gemini-3.7-flash" {
-			if len(model.SupportedReasoningLevels) != 3 || model.DefaultReasoningLevel != "low" {
+		if model.Slug == "gemini-4-argon" || model.Slug == "gemini-4-carbon" {
+			if len(model.SupportedReasoningLevels) != 3 || model.DefaultReasoningLevel != "high" {
 				t.Fatalf("invalid native reasoning contract: %+v", model)
 			}
 		} else if len(model.SupportedReasoningLevels) != 0 {
@@ -136,7 +136,7 @@ func TestAntigravityNativeEffortReachesWireAndHonorsKeyScope(t *testing.T) {
 	antigravityOAuthEndpointBases = []string{server.URL}
 	t.Cleanup(func() { antigravityOAuthEndpointBases = previous })
 	store := auth.NewStore(nil, nil, &database.SystemSettings{MaxConcurrency: 4})
-	store.AddAccount(&auth.Account{DBID: 3810, UpstreamType: auth.UpstreamAntigravity, AccessToken: "test-token", AntigravityProjectID: "test-project", Models: []string{"gemini-3.8-flash-tiered"}, HealthTier: auth.HealthTierHealthy, Status: auth.StatusReady})
+	store.AddAccount(&auth.Account{DBID: 3810, UpstreamType: auth.UpstreamAntigravity, AccessToken: "test-token", AntigravityProjectID: "test-project", Models: []string{"gemini-4-argon-high"}, HealthTier: auth.HealthTierHealthy, Status: auth.StatusReady})
 	handler := NewHandler(store, nil, &config.Config{AllowAnonymousV1: true}, nil)
 	for _, channel := range []string{database.UpstreamChannelAntigravity, database.UpstreamChannelAuto} {
 		for _, tc := range []struct {
@@ -144,13 +144,13 @@ func TestAntigravityNativeEffortReachesWireAndHonorsKeyScope(t *testing.T) {
 			allow               []string
 			status              int
 		}{
-			{"gemini-3.8-flash", "", "LOW", nil, 200},
-			{"gemini-3.8-flash", "medium", "MEDIUM", nil, 200},
-			{"gemini-3.8-flash", "high", "HIGH", nil, 200},
-			{"gemini-3.8-flash", "xhigh", "", nil, 400},
-			{"gemini-3.8-flash-high", "low", "HIGH", nil, 200},
-			{"gemini-3.8-flash", "high", "", []string{"gemini-3.8-flash-low"}, 403},
-			{"gemini-3.8-flash", "low", "LOW", []string{"gemini-3.8-flash-low"}, 200},
+			{"gemini-4-argon", "", "HIGH", nil, 200},
+			{"gemini-4-argon", "medium", "MEDIUM", nil, 200},
+			{"gemini-4-argon", "high", "HIGH", nil, 200},
+			{"gemini-4-argon", "xhigh", "", nil, 400},
+			{"gemini-4-argon-high", "low", "HIGH", nil, 200},
+			{"gemini-4-argon", "high", "", []string{"gemini-4-argon-low"}, 403},
+			{"gemini-4-argon", "low", "LOW", []string{"gemini-4-argon-low"}, 200},
 		} {
 			rec := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(rec)
@@ -163,7 +163,7 @@ func TestAntigravityNativeEffortReachesWireAndHonorsKeyScope(t *testing.T) {
 			if tc.status == 200 {
 				payload := <-requests
 				thinking := payload["request"].(map[string]any)["generationConfig"].(map[string]any)["thinkingConfig"].(map[string]any)
-				if payload["model"] != "gemini-3.8-flash-tiered" || thinking["thinkingLevel"] != tc.want {
+				if payload["model"] != "gemini-4-argon-high" || thinking["thinkingLevel"] != tc.want {
 					t.Fatalf("actual upstream payload = %v", payload)
 				}
 			} else if len(requests) != 0 {

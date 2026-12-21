@@ -18,8 +18,8 @@ import (
 func TestAntigravityAdminCatalogRetainsDisabledWithoutInventedQuota(t *testing.T) {
 	disabled := "gemini-4-argon-disabled"
 	otherDisabled := "future_disabled_text"
-	models := []string{disabled, otherDisabled, "gemini-3.8-flash-tiered", "tab_hidden", "gemini-2.5-pro"}
-	want := []string{"gemini-3.8-flash-low", "gemini-3.8-flash-medium", "gemini-3.8-flash-high", otherDisabled, disabled}
+	models := []string{disabled, otherDisabled, "gemini-4-hydrogen-low", "tab_hidden", "gemini-2.5-pro"}
+	want := []string{"gemini-4-hydrogen-low", otherDisabled, disabled}
 	if got := antigravityPublishedModels(models); !reflect.DeepEqual(got, want) {
 		t.Fatalf("admin models = %v, want %v", got, want)
 	}
@@ -27,13 +27,13 @@ func TestAntigravityAdminCatalogRetainsDisabledWithoutInventedQuota(t *testing.T
 		CatalogModelIDs:  append(append([]string{}, models...), "internal-model", "internal-disabled-model"),
 		InternalModelIDs: []string{"internal-model", "internal-disabled-model"},
 		Models: []auth.AntigravityModelQuota{
-			{ModelID: "gemini-3.8-flash-tiered", RemainingPercent: 55},
+			{ModelID: "gemini-4-hydrogen-low", RemainingPercent: 55},
 			{ModelID: "internal-model", RemainingPercent: 90},
 			{ModelID: "internal-disabled-model", RemainingPercent: 90},
 		},
 	}
 	quota := antigravityPublishedQuota(raw)
-	if !reflect.DeepEqual(quota.CatalogModelIDs, want) || len(quota.Models) != 3 || len(quota.InternalModelIDs) != 0 {
+	if !reflect.DeepEqual(quota.CatalogModelIDs, want) || len(quota.Models) != 1 || len(quota.InternalModelIDs) != 0 {
 		t.Fatalf("admin quota projection = %+v", quota)
 	}
 	for _, item := range quota.Models {
@@ -71,11 +71,11 @@ func TestAntigravityAdminSyncReplacesDisabledCatalog(t *testing.T) {
 func TestAntigravityConnectionTestDisabledRequiresExplicitCatalogSelection(t *testing.T) {
 	disabled := "gemini-4-argon-disabled"
 	account := newAntigravityConnectionTestAccount()
-	account.Models = []string{disabled, "gemini-3.8-flash-tiered"}
+	account.Models = []string{disabled, "gemini-4-hydrogen-low"}
 	if got, err := antigravityConnectionTestModel(account, disabled); err != nil || got != disabled {
 		t.Fatalf("explicit disabled model = %q, %v", got, err)
 	}
-	if got, err := antigravityConnectionTestModel(account, "", disabled); err != nil || got != "gemini-3.8-flash-low" {
+	if got, err := antigravityConnectionTestModel(account, "", disabled); err != nil || got != "gemini-4-hydrogen-low" {
 		t.Fatalf("automatic model = %q, %v; disabled default must not win", got, err)
 	}
 	if _, err := antigravityConnectionTestModel(account, "other-disabled-model"); err == nil {

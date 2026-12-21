@@ -29,13 +29,13 @@ func TestAntigravityChannelModelsIncludesLogicalModels(t *testing.T) {
 	models := h.antigravityChannelModels()
 	hasLogical := false
 	for _, m := range models {
-		if m == "gemini-3.8-flash" {
+		if m == "gemini-4-hydrogen" {
 			hasLogical = true
 			break
 		}
 	}
 	if !hasLogical {
-		t.Fatalf("antigravityChannelModels() should include bare logical model gemini-3.8-flash, got: %v", models)
+		t.Fatalf("antigravityChannelModels() should include bare logical model gemini-4-hydrogen, got: %v", models)
 	}
 }
 
