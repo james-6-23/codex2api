@@ -41,6 +41,8 @@ var codexRelayResponsesCompatibilityFields = []string{
 	"truncation",
 	"disable_response_storage",
 	"prompt_cache_retention",
+	"prompt_cache_options",
+	"prompt_cache_breakpoint",
 	"safety_identifier",
 	"verbosity",
 	"serviceTier",

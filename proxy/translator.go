@@ -1449,6 +1449,32 @@ func stripResponsesInputInternalMetadata(body map[string]any) bool {
 	return modified
 }
 
+// responsesPromptCacheBreakpointField 是公开 Responses API 的显式缓存断点提示，
+// ChatGPT 后端对所有模型都回 400，缓存只由 prompt_cache_key 决定。
+const responsesPromptCacheBreakpointField = "prompt_cache_breakpoint"
+
+// stripResponsesPromptCacheBreakpoints 删除 input[] 项及其 content/output 分片上的
+// 缓存断点。只看这几层的字段名，不碰文本或工具参数里恰好同名的用户内容；顶层字段
+// 由不支持字段列表统一删除。中转账号不经过此处，断点会原样保留。
+func stripResponsesPromptCacheBreakpoints(body map[string]any) {
+	inputItems, _ := body["input"].([]any)
+	for _, raw := range inputItems {
+		item, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		delete(item, responsesPromptCacheBreakpointField)
+		for _, field := range []string{"content", "output"} {
+			parts, _ := item[field].([]any)
+			for _, rawPart := range parts {
+				if part, ok := rawPart.(map[string]any); ok {
+					delete(part, responsesPromptCacheBreakpointField)
+				}
+			}
+		}
+	}
+}
+
 func normalizeResponsesContentPartTypes(body map[string]any) bool {
 	inputItems, ok := body["input"].([]any)
 	if !ok {
@@ -2773,6 +2799,7 @@ func prepareResponsesBodyWithOptions(rawBody []byte, opts responsesBodyPrepareOp
 	sanitizeMalformedResponsesFunctionCalls(body)
 	normalizeResponsesInputItemIDs(body)
 	stripResponsesInputInternalMetadata(body)
+	stripResponsesPromptCacheBreakpoints(body)
 	dropBareReasoningInputItems(body)
 	// 6c. 修复工具调用/输出的 call_id 配对（issue #414）。
 	// previous_response_id 保留给上游的原生续链场景跳过：历史存于上游服务端，
@@ -2801,7 +2828,8 @@ func prepareResponsesBodyWithOptions(rawBody []byte, opts responsesBodyPrepareOp
 		"logit_bias", "response_format", "serviceTier", "metadata",
 		"stream_options", "reasoning_effort", "truncation", "context_management",
 		"disable_response_storage", "verbosity",
-		"prompt_cache_retention", "safety_identifier", "type",
+		"prompt_cache_retention", "prompt_cache_options", responsesPromptCacheBreakpointField,
+		"safety_identifier", "type",
 	} {
 		delete(body, field)
 	}
