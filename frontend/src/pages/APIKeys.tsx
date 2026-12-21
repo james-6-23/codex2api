@@ -4299,10 +4299,11 @@ const KIRO_PLAN_FILTER_OPTIONS = [
   "kiro student",
 ] as const;
 
-// Antigravity 套餐键由 Google tier id 折叠而来(g1-pro-tier → pro,
+// Antigravity 套餐键由 Google tier id 折叠而来(g1-plus-tier → plus,g1-pro-tier → pro,
 // g1-ultra-tier → ultra,standard-tier → standard);API Key 账号为 api。
 const ANTIGRAVITY_PLAN_FILTER_OPTIONS = [
   "free",
+  "plus",
   "pro",
   "ultra",
   "standard",

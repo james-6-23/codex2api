@@ -70,7 +70,7 @@ test("Claude API key plan allowlist is isolated from Codex plans", () => {
     "free", "plus", "pro", "promax", "prolite", "team", "k12", "go",
   ]);
   assert.deepEqual(plans("antigravity"), [
-    "free", "pro", "ultra", "standard", "api",
+    "free", "plus", "pro", "ultra", "standard", "api",
   ]);
   assert.deepEqual(plans("kiro"), ["kiro free", "kiro pro", "kiro pro+", "kiro max", "kiro power", "kiro student"]);
 

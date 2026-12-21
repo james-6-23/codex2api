@@ -9404,7 +9404,7 @@ var knownAPIKeyPlanFilters = map[string]struct{}{
 	"claude": {}, "max": {}, "max-5x": {}, "max-20x": {},
 	"enterprise": {}, "business": {},
 	// Antigravity keys derived from Google tier ids (g1-ultra-tier → ultra,
-	// standard-tier → standard); free/pro/api are shared with the lists above.
+	// standard-tier → standard); free/plus/pro/api are shared with the lists above.
 	"ultra": {}, "standard": {},
 	// Kiro 账号按 auth.KiroPlanKey 从上游订阅标题归一后的标识匹配。
 	"kiro free": {}, "kiro pro": {}, "kiro pro+": {}, "kiro max": {}, "kiro power": {}, "kiro student": {},

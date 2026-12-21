@@ -18,6 +18,7 @@ const antigravityProEntitlementsJSON = `{"allowed":true,"effective_tier":"Google
 
 func TestCanonicalAntigravityPlan(t *testing.T) {
 	cases := map[string]string{
+		"g1-plus-tier":                "plus",
 		"g1-pro-tier":                 "pro",
 		"G1-ULTRA-TIER":               "ultra",
 		"free-tier":                   "free",
