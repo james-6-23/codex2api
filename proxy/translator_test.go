@@ -4292,3 +4292,64 @@ func TestPrepareResponsesBodyPreservesNativeAgentContext(t *testing.T) {
 		}
 	}
 }
+
+func TestDesktopImageToolConflict(t *testing.T) {
+	const flat = `{"type":"function","name":"image_gen.imagegen","parameters":{"type":"object"}}`
+	const ns = `{"type":"namespace","name":"image_gen","tools":[{"type":"function","name":"imagegen"}]}`
+	const hosted = `{"type":"image_generation","size":"1024x1024"}`
+	const other = `{"type":"function","name":"image_gen.inspect","parameters":{"type":"object"}}`
+	for _, tc := range []struct {
+		name, tools, choice, want string
+	}{
+		{"flat", flat, "auto", "image_gen.imagegen"},
+		{"namespace first", ns + "," + hosted, "auto", "image_gen"},
+		{"flat last", hosted + "," + flat, "auto", "image_gen.imagegen"},
+		{"force hosted", ns + "," + hosted, "image_generation", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := []byte(`{"model":"gpt-5.5","input":"draw","tools":[` + other + "," + tc.tools + `],"tool_choice":"` + tc.choice + `"}`)
+			codex, _ := PrepareResponsesBody(raw)
+			for route, got := range map[string][]byte{"codex": codex, "openai": PrepareOpenAIResponsesBody(raw)} {
+				tools := gjson.GetBytes(got, "tools")
+				if len(tools.Array()) != 2 || tools.Get("0.name").String() != "image_gen.inspect" || tools.Get("1.name").String() != tc.want {
+					t.Errorf("%s: unexpected tools %s", route, tools)
+				}
+				if tc.want == "" {
+					if tools.Get("1.type").String() != "image_generation" || tools.Get("1.size").String() != "1024x1024" {
+						t.Errorf("%s: lost hosted tool options: %s", route, tools)
+					}
+				} else if strings.Contains(gjson.GetBytes(got, "instructions").String(), codexImageGenerationBridgeMarker) {
+					t.Errorf("%s: unexpected hosted bridge", route)
+				}
+			}
+		})
+	}
+}
+
+func TestDesktopImageToolAdditionalTools(t *testing.T) {
+	raw := []byte(`{"model":"gpt-5.5","input":[{"type":"additional_tools","tools":[{"type":"function","name":"image_gen.imagegen"}]}],"tools":[{"type":"image_generation"}]}`)
+	got, _ := PrepareResponsesBody(raw)
+	if gjson.GetBytes(got, "tools.#").Int() != 0 || gjson.GetBytes(got, "input.0.tools.0.name").String() != "image_gen.imagegen" {
+		t.Fatalf("expected only the client image tool: %s", got)
+	}
+}
+
+func TestDesktopImageToolCarrierCleanup(t *testing.T) {
+	client := map[string]any{"type": "function", "name": "image_gen.imagegen"}
+	hosted := map[string]any{"type": "image_generation"}
+	message := map[string]any{"type": "message", "content": "draw"}
+	body := map[string]any{
+		"tools":        []any{client},
+		"input":        []any{map[string]any{"type": "additional_tools", "tools": []any{hosted}}, message},
+		"instructions": "keep me\n\n" + codexImageGenerationBridgeText,
+	}
+	for range 2 {
+		if !normalizeResponsesImageTools(body) || body["instructions"] != "keep me" {
+			t.Fatal("expected client tool without stale hosted instructions")
+		}
+		input := body["input"].([]any)
+		if len(input) != 1 || input[0].(map[string]any)["content"] != "draw" {
+			t.Fatalf("unexpected input: %v", input)
+		}
+	}
+}
