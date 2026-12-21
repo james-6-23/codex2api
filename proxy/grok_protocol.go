@@ -648,6 +648,9 @@ func convertResponsesToMessagesRequest(body []byte) ([]byte, error) {
 		system = append(system, map[string]any{"type": "text", "text": instructions.String()})
 	}
 	var messages []any
+	midTurn := midTurnSystemTracker{emit: func(text string) {
+		messages = append(messages, map[string]any{"role": "user", "content": []any{map[string]any{"type": "text", "text": text}}})
+	}}
 	knownCalls := make(map[string]struct{})
 	input := root.Get("input")
 	if input.Type == gjson.String {
@@ -659,6 +662,8 @@ func convertResponsesToMessagesRequest(body []byte) ([]byte, error) {
 			if itemType == "" && item.Get("role").Exists() {
 				itemType = "message"
 			}
+			itemCallID := strings.TrimSpace(item.Get("call_id").String())
+			midTurn.before(itemType, strings.ToLower(item.Get("role").String()), itemCallID)
 			switch itemType {
 			case "message":
 				role := strings.ToLower(item.Get("role").String())
@@ -668,7 +673,15 @@ func convertResponsesToMessagesRequest(body []byte) ([]byte, error) {
 					return false
 				}
 				if role == "system" || role == "developer" {
-					system = append(system, blocks...)
+					var texts []string
+					for _, block := range blocks {
+						if text, _ := block.(map[string]any)["text"].(string); strings.TrimSpace(text) != "" {
+							texts = append(texts, text)
+						}
+					}
+					if !midTurn.place(strings.Join(texts, "\n\n")) {
+						system = append(system, blocks...)
+					}
 				} else if role == "user" || role == "assistant" {
 					messages = append(messages, map[string]any{"role": role, "content": blocks})
 				}
@@ -709,11 +722,13 @@ func convertResponsesToMessagesRequest(body []byte) ([]byte, error) {
 				conversionErr = fmt.Errorf("Responses input item type %q cannot be represented by Messages", itemType)
 				return false
 			}
+			midTurn.after(itemType, itemCallID)
 			return true
 		})
 		if conversionErr != nil {
 			return nil, conversionErr
 		}
+		midTurn.flush()
 	}
 	out["messages"] = messages
 	if len(system) > 0 {

@@ -597,6 +597,7 @@ func responsesToGeminiInternalPrepared(raw []byte, project, model string, accoun
 			systemParts = append(systemParts, s)
 		}
 	}
+	midTurn := midTurnSystemTracker{emit: func(text string) { add("user", text) }}
 	switch v := in["input"].(type) {
 	case string:
 		add("user", normalizeClientScaffolding(v))
@@ -607,6 +608,8 @@ func responsesToGeminiInternalPrepared(raw []byte, project, model string, accoun
 				return nil, antigravityOAuthUnsupported("non-message input items")
 			}
 			itemType := lowerStringField(m, "type")
+			itemCallID := firstAntigravityString(m, "call_id", "id")
+			midTurn.before(itemType, lowerStringField(m, "role"), itemCallID)
 			switch itemType {
 			case "", "message":
 				role, _ := m["role"].(string)
@@ -626,12 +629,20 @@ func responsesToGeminiInternalPrepared(raw []byte, project, model string, accoun
 				case "assistant":
 					addParts("model", normalizeClientScaffoldingParts(parts))
 				case "system", "developer":
+					var texts []string
 					for _, p := range parts {
 						if pm, ok := p.(map[string]any); ok {
 							if t, ok := pm["text"].(string); ok && strings.TrimSpace(t) != "" {
-								systemParts = append(systemParts, t)
+								texts = append(texts, t)
 							}
 						}
+					}
+					// Mid-conversation reminders stay in place but still go
+					// through the same rewrite as the system instruction.
+					if !midTurn.seenModelOutput {
+						systemParts = append(systemParts, texts...)
+					} else {
+						midTurn.place(strings.Join(antigravityNormalizeSystemParts(texts, antigravitySystemInstructionAsUserTurn()), "\n\n"))
 					}
 				case "user":
 					addParts("user", normalizeClientScaffoldingParts(parts))
@@ -708,7 +719,9 @@ func responsesToGeminiInternalPrepared(raw []byte, project, model string, accoun
 			default:
 				return nil, antigravityOAuthUnsupported("input item type " + itemType)
 			}
+			midTurn.after(itemType, itemCallID)
 		}
+		midTurn.flush()
 	case nil:
 		return nil, antigravityOAuthUnsupported("requests without input")
 	default:
@@ -721,22 +734,7 @@ func responsesToGeminiInternalPrepared(raw []byte, project, model string, accoun
 	// leading instructions block (or a stripped reminder) cannot hide an
 	// identity opener at the start of a subsequent developer/system block.
 	systemAsUserTurn := len(systemParts) > 0 && antigravitySystemInstructionAsUserTurn()
-	normalizedSystemParts := make([]string, 0, len(systemParts))
-	for _, part := range systemParts {
-		if strings.TrimSpace(part) == "" {
-			continue
-		}
-		if systemAsUserTurn {
-			// Neutralize before obfuscation: phrase masking inserts a zero-width
-			// space inside "Claude Agent SDK", which would defeat the exact match.
-			// Fenced code blocks are masked so sample prompts stay untouched.
-			part = antigravityNeutralizeClaudeIdentityOutsideCode(part)
-		}
-		if normalized := strings.TrimSpace(antigravityNormalizeAndObfuscateSystemInstruction(part)); normalized != "" {
-			normalizedSystemParts = append(normalizedSystemParts, normalized)
-		}
-	}
-	systemText := strings.Join(normalizedSystemParts, "\n\n")
+	systemText := strings.Join(antigravityNormalizeSystemParts(systemParts, systemAsUserTurn), "\n\n")
 	request := map[string]any{"contents": contents}
 	// Derive the session seed from the unmodified conversation: the moved
 	// system prompt is identical across conversations and must not collapse
@@ -2776,6 +2774,27 @@ func antigravityNeutralizeClaudeIdentityOutsideCode(text string) string {
 		return text
 	}
 	return maskCodeBlocksAndApply(text, antigravityNeutralizeClaudeIdentity)
+}
+
+// antigravityNormalizeSystemParts rewrites each system/developer block on its
+// own and drops the ones that end up empty.
+func antigravityNormalizeSystemParts(parts []string, asUserTurn bool) []string {
+	normalizedParts := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if strings.TrimSpace(part) == "" {
+			continue
+		}
+		if asUserTurn {
+			// Neutralize before obfuscation: phrase masking inserts a zero-width
+			// space inside "Claude Agent SDK", which would defeat the exact match.
+			// Fenced code blocks are masked so sample prompts stay untouched.
+			part = antigravityNeutralizeClaudeIdentityOutsideCode(part)
+		}
+		if normalized := strings.TrimSpace(antigravityNormalizeAndObfuscateSystemInstruction(part)); normalized != "" {
+			normalizedParts = append(normalizedParts, normalized)
+		}
+	}
+	return normalizedParts
 }
 
 // antigravityPrependSystemToFirstUserTurn prepends the system prompt to the
