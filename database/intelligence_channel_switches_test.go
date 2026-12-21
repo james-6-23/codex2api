@@ -79,7 +79,7 @@ func TestIntelligenceChannelSwitchesFilterBeforeLimitAndClaim(t *testing.T) {
 		if err != nil || run == nil {
 			t.Fatalf("claim %d: %+v %v", i, run, err)
 		}
-		wantModel := map[string]string{"codex": s.GPTModel, "claude": s.ClaudeModel, "grok": "grok-4.5", "antigravity": "gemini-3.8-flash-medium"}[run.Channel]
+		wantModel := map[string]string{"codex": s.GPTModel, "claude": s.ClaudeModel, "grok": "grok-4.5", "antigravity": "gemini-4-hydrogen-medium"}[run.Channel]
 		wantEffort := ""
 		if run.Channel == "codex" {
 			wantEffort = s.ReasoningEffort
@@ -293,7 +293,7 @@ func TestIntelligenceChannelSwitchesModelsRefreshAndClear(t *testing.T) {
 	if err != nil || s.GrokModel != "" || s.AntigravityModel != "" {
 		t.Fatalf("clear failed: %+v %v", s, err)
 	}
-	for channel, want := range map[string]string{"grok": "grok-4.5", "antigravity": "gemini-3.8-flash-medium"} {
+	for channel, want := range map[string]string{"grok": "grok-4.5", "antigravity": "gemini-4-hydrogen-medium"} {
 		if got, _ := s.ModelForChannel(channel); got != want {
 			t.Fatalf("default %s=%s", channel, got)
 		}
