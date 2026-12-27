@@ -800,6 +800,12 @@ func buildGrokVideoBody(rawBody []byte, model, profileKind, image string, refs [
 // grokVideoImages 兼容 images 别名。显式首帧与参考图可以同时存在，不能静默丢弃错误输入。
 func grokVideoImages(raw []byte) (string, []string, error) {
 	fields := gjson.GetManyBytes(raw, "image", "reference_images", "images")
+	// 可选字段的 JSON null 等价于省略，数组内部的 null 仍是无效图片。
+	for i := range fields {
+		if fields[i].Type == gjson.Null {
+			fields[i] = gjson.Result{}
+		}
+	}
 	first, refs, alias := fields[0], fields[1], fields[2]
 	if alias.Exists() {
 		if first.Exists() || refs.Exists() || !alias.IsArray() {
@@ -838,7 +844,7 @@ func grokVideoImages(raw []byte) (string, []string, error) {
 func grokVideoImageURL(value gjson.Result) string {
 	if value.IsObject() {
 		target := value.Get("url")
-		if !target.Exists() {
+		if target.Type == gjson.Null {
 			target = value.Get("image_url")
 			if target.IsObject() {
 				target = target.Get("url")
@@ -914,7 +920,7 @@ func (h *Handler) grokVideoCreate(c *gin.Context, operation string) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": "Invalid request: " + err.Error(), "type": "invalid_request_error"}})
 		return
 	}
-	if audio := gjson.GetBytes(rawBody, "generate_audio"); audio.Exists() && audio.Type != gjson.True && audio.Type != gjson.False {
+	if audio := gjson.GetBytes(rawBody, "generate_audio"); audio.Type != gjson.Null && audio.Type != gjson.True && audio.Type != gjson.False {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": "Invalid request: generate_audio must be a boolean", "type": "invalid_request_error"}})
 		return
 	}

@@ -564,7 +564,7 @@ func TestGrokVideoCreateStatusContentFlow(t *testing.T) {
 	handler := newGrokMediaTestHandler(t, account)
 
 	// 1. 创建
-	ctx, rec := newGrokMediaTestContext(t, http.MethodPost, "/v1/videos/generations", []byte(`{"model":"grok-imagine-video-1.5","prompt":"waves","duration":8,"resolution":"720p"}`))
+	ctx, rec := newGrokMediaTestContext(t, http.MethodPost, "/v1/videos/generations", []byte(`{"model":"grok-imagine-video-1.5","prompt":"waves","duration":8,"resolution":"720p","generate_audio":null,"image":null,"reference_images":null,"images":null}`))
 	handler.VideosGenerations(ctx)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("create status = %d, body = %s", rec.Code, rec.Body.String())
@@ -936,5 +936,19 @@ func TestGrokMediaPreservesCustomTargetAndBoundProfile(t *testing.T) {
 	}
 	if got := mapGrokMediaModelForProfile(grokImagineVideo15Preview, grokMediaProfileXAI); got != grokImagineVideo15Preview {
 		t.Errorf("explicit preview changed: %s", got)
+	}
+}
+
+func TestGrokVideoNullOptionalFields(t *testing.T) {
+	for _, tc := range []struct{ input, want string }{
+		{`{"prompt":"waves","image":null,"images":null,"reference_images":null,"generate_audio":null}`, `{"prompt":"waves"}`},
+		{`{"image":null,"reference_images":null,"images":["https://example.org/a"]}`, `{"image":"https://example.org/a"}`},
+		{`{"images":null,"image":{"url":null,"image_url":{"url":"https://example.org/b"}}}`, `{"image":"https://example.org/b"}`},
+	} {
+		got := testGrokVideoBody(t, []byte(tc.input), grokImagineVideo15Model, grokMediaProfileXAI)
+		want := testGrokVideoBody(t, []byte(tc.want), grokImagineVideo15Model, grokMediaProfileXAI)
+		if string(got) != string(want) {
+			t.Fatalf("got %s want %s", got, want)
+		}
 	}
 }
