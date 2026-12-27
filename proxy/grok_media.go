@@ -25,10 +25,8 @@ import (
 //   GET  /videos/{id}                         (客户端轮询状态)
 //   GET  /videos/{id}/content                 (产物下载,经网关代理)
 //
-// 上游有两套 profile:OAuth 账号先走 CLI 网关(cli-chat-proxy),媒体端点不可用
-// (403/404/413 等)时回落 xAI 公开 API;API Key 账号直接走 xAI 公开 API。
-// 两套 profile 的差异:视频 1.5 模型名带不带 -preview 后缀、图片引用字段名
-// (image_url vs url)。
+// 官方媒体请求优先走 xAI API。OAuth 保留 CLI 回退和已有任务的 profile 绑定。
+// 自定义网关仍优先使用配置的地址。图片引用字段按目标区分 (image_url vs url)。
 //
 // 视频任务是账号亲和的:创建成功后把 request_id → 账号/profile 绑定写入运行态
 // 缓存(Redis 部署跨实例、跨重启有效),后续状态/下载必须命中同一账号,否则上游
@@ -207,21 +205,21 @@ type grokMediaProfile struct {
 	BaseURL string
 }
 
-// grokMediaProfilesForAccount 按凭据形态返回有序的上游候选:OAuth 先 CLI 网关
-// 再回落 xAI 公开 API(OAuth Bearer 在两边都有效);API Key 只有 xAI 公开 API。
+// grokMediaProfilesForAccount 仅调整官方 OAuth 端点的顺序，不覆盖自定义网关。
 func grokMediaProfilesForAccount(account *auth.Account) []grokMediaProfile {
 	baseURL, bearer := account.GrokCredentials()
 	if baseURL == "" || bearer == "" {
 		return nil
 	}
-	if account.GrokAuthKind() == auth.GrokAuthKindAPIKey {
+	if account.GrokAuthKind() == auth.GrokAuthKindAPIKey || strings.EqualFold(baseURL, auth.GrokDefaultAPIBaseURL) {
 		return []grokMediaProfile{{Kind: grokMediaProfileXAI, BaseURL: baseURL}}
 	}
-	profiles := []grokMediaProfile{{Kind: grokMediaProfileCLI, BaseURL: baseURL}}
-	if !strings.EqualFold(strings.TrimRight(baseURL, "/"), strings.TrimRight(auth.GrokDefaultAPIBaseURL, "/")) {
-		profiles = append(profiles, grokMediaProfile{Kind: grokMediaProfileXAI, BaseURL: auth.GrokDefaultAPIBaseURL})
+	cli := grokMediaProfile{Kind: grokMediaProfileCLI, BaseURL: baseURL}
+	api := grokMediaProfile{Kind: grokMediaProfileXAI, BaseURL: auth.GrokDefaultAPIBaseURL}
+	if strings.EqualFold(baseURL, auth.GrokDefaultChatProxyBaseURL) {
+		return []grokMediaProfile{api, cli}
 	}
-	return profiles
+	return []grokMediaProfile{cli, api}
 }
 
 // grokMediaProfileForKind 取指定 kind 的 profile;绑定的 profile 已不可用(如账号
@@ -239,24 +237,16 @@ func grokMediaProfileForKind(account *auth.Account, kind string) (grokMediaProfi
 	return grokMediaProfile{}, false
 }
 
-// mapGrokMediaModelForProfile 按上游 profile 归一模型名:grok-imagine-video-1.5
-// 在 xAI 公开 API 上以 -preview 后缀发布,CLI 网关则用不带后缀的名字。
+// 公开 API 支持正式版 1.5，保留调用方指定的模型。只有 CLI 需要转换旧别名。
 func mapGrokMediaModelForProfile(model, kind string) string {
-	switch kind {
-	case grokMediaProfileXAI:
-		if strings.EqualFold(model, grokImagineVideo15Model) {
-			return grokImagineVideo15Preview
-		}
-	default:
-		if strings.EqualFold(model, grokImagineVideo15Preview) {
-			return grokImagineVideo15Model
-		}
+	if kind == grokMediaProfileCLI && strings.EqualFold(model, grokImagineVideo15Preview) {
+		return grokImagineVideo15Model
 	}
 	return model
 }
 
 // grokMediaShouldFallbackProfile 判断状态码是否值得换下一个上游 profile 重试
-// (CLI 网关不认媒体端点或 body 体积超限时回落 xAI 公开 API)。
+// (当前端点不支持媒体操作或请求过大时尝试备用端点)。
 func grokMediaShouldFallbackProfile(statusCode int) bool {
 	switch statusCode {
 	case http.StatusForbidden, http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusRequestEntityTooLarge:
@@ -769,7 +759,7 @@ func (h *Handler) VideosExtensions(c *gin.Context) { h.grokVideoCreate(c, "exten
 // buildGrokVideoBody 从下游请求体白名单拷贝视频字段,并按 profile 归一图片引用
 // 的字段名(CLI 网关用 image_url,xAI 公开 API 用 url)。output/storage_options
 // 等未支持字段一律丢弃。
-func buildGrokVideoBody(rawBody []byte, model, profileKind string) []byte {
+func buildGrokVideoBody(rawBody []byte, model, profileKind, image string, refs []string) []byte {
 	body := []byte(`{}`)
 	body, _ = sjson.SetBytes(body, "model", model)
 	if prompt := strings.TrimSpace(gjson.GetBytes(rawBody, "prompt").String()); prompt != "" {
@@ -783,17 +773,18 @@ func buildGrokVideoBody(rawBody []byte, model, profileKind string) []byte {
 			body, _ = sjson.SetBytes(body, field, strings.ToLower(value))
 		}
 	}
-	if ref, ok := grokMediaImageRef(gjson.GetBytes(rawBody, "image"), profileKind); ok {
-		body, _ = sjson.SetRawBytes(body, "image", ref)
+	if audio := gjson.GetBytes(rawBody, "generate_audio"); audio.Type == gjson.True || audio.Type == gjson.False {
+		body, _ = sjson.SetBytes(body, "generate_audio", audio.Bool())
 	}
-	if refs := gjson.GetBytes(rawBody, "reference_images"); refs.IsArray() {
-		idx := 0
-		for _, item := range refs.Array() {
-			if ref, ok := grokMediaImageRef(item, profileKind); ok {
-				body, _ = sjson.SetRawBytes(body, fmt.Sprintf("reference_images.%d", idx), ref)
-				idx++
-			}
-		}
+	key := "url"
+	if profileKind == grokMediaProfileCLI {
+		key = "image_url"
+	}
+	if image != "" {
+		body, _ = sjson.SetBytes(body, "image."+key, image)
+	}
+	for idx, ref := range refs {
+		body, _ = sjson.SetBytes(body, fmt.Sprintf("reference_images.%d.%s", idx, key), ref)
 	}
 	if audios := gjson.GetBytes(rawBody, "reference_audios"); audios.IsArray() && len(audios.Array()) > 0 {
 		body, _ = sjson.SetRawBytes(body, "reference_audios", []byte(audios.Raw))
@@ -806,27 +797,59 @@ func buildGrokVideoBody(rawBody []byte, model, profileKind string) []byte {
 	return body
 }
 
-// grokMediaImageRef 接受字符串或 {url|image_url} 对象,输出 profile 对应字段名的对象。
-func grokMediaImageRef(value gjson.Result, profileKind string) ([]byte, bool) {
-	target := ""
-	switch {
-	case value.Type == gjson.String:
-		target = strings.TrimSpace(value.String())
-	case value.IsObject():
-		target = strings.TrimSpace(value.Get("url").String())
-		if target == "" {
-			target = strings.TrimSpace(value.Get("image_url").String())
+// grokVideoImages 兼容 images 别名。显式首帧与参考图可以同时存在，不能静默丢弃错误输入。
+func grokVideoImages(raw []byte) (string, []string, error) {
+	fields := gjson.GetManyBytes(raw, "image", "reference_images", "images")
+	first, refs, alias := fields[0], fields[1], fields[2]
+	if alias.Exists() {
+		if first.Exists() || refs.Exists() || !alias.IsArray() {
+			return "", nil, fmt.Errorf("images must be an array used without image or reference_images")
 		}
+		refs = alias
 	}
-	if target == "" {
-		return nil, false
+	image := grokVideoImageURL(first)
+	if first.Exists() && image == "" {
+		return "", nil, fmt.Errorf("invalid image")
 	}
-	key := "url"
-	if profileKind == grokMediaProfileCLI {
-		key = "image_url"
+	if !refs.Exists() {
+		return image, nil, nil
 	}
-	ref, _ := sjson.SetBytes([]byte(`{}`), key, target)
-	return ref, true
+	if !refs.IsArray() {
+		return "", nil, fmt.Errorf("expected an array of image references")
+	}
+	items := refs.Array()
+	if len(items) == 0 {
+		return "", nil, fmt.Errorf("empty image references")
+	}
+	urls := make([]string, 0, len(items))
+	for i, item := range items {
+		target := grokVideoImageURL(item)
+		if target == "" {
+			return "", nil, fmt.Errorf("invalid image reference at index %d", i)
+		}
+		urls = append(urls, target)
+	}
+	if alias.Exists() && len(urls) == 1 {
+		return urls[0], nil, nil
+	}
+	return image, urls, nil
+}
+
+func grokVideoImageURL(value gjson.Result) string {
+	if value.IsObject() {
+		target := value.Get("url")
+		if !target.Exists() {
+			target = value.Get("image_url")
+			if target.IsObject() {
+				target = target.Get("url")
+			}
+		}
+		value = target
+	}
+	if value.Type != gjson.String {
+		return ""
+	}
+	return strings.TrimSpace(value.String())
 }
 
 func grokMediaVideoRef(value gjson.Result) ([]byte, bool) {
@@ -886,7 +909,16 @@ func (h *Handler) grokVideoCreate(c *gin.Context, operation string) {
 	}
 
 	prompt := strings.TrimSpace(gjson.GetBytes(rawBody, "prompt").String())
-	if operation == "generations" && prompt == "" && !gjson.GetBytes(rawBody, "image").Exists() && !gjson.GetBytes(rawBody, "reference_images").Exists() {
+	image, refs, err := grokVideoImages(rawBody)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": "Invalid request: " + err.Error(), "type": "invalid_request_error"}})
+		return
+	}
+	if audio := gjson.GetBytes(rawBody, "generate_audio"); audio.Exists() && audio.Type != gjson.True && audio.Type != gjson.False {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": "Invalid request: generate_audio must be a boolean", "type": "invalid_request_error"}})
+		return
+	}
+	if operation == "generations" && prompt == "" && image == "" && len(refs) == 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": "Invalid request: prompt is required", "type": "invalid_request_error"}})
 		return
 	}
@@ -979,7 +1011,7 @@ func (h *Handler) grokVideoCreate(c *gin.Context, operation string) {
 
 		result, reqErr := sendGrokMediaWithProfiles(c.Request.Context(), account, proxyURL, http.MethodPost, inboundEndpoint, func(profile grokMediaProfile) ([]byte, string) {
 			m := mapGrokMediaModelForProfile(routedModel, profile.Kind)
-			return buildGrokVideoBody(rawBody, m, profile.Kind), m
+			return buildGrokVideoBody(rawBody, m, profile.Kind, image, refs), m
 		}, c.Request.Header.Clone())
 		durationMs := int(time.Since(start).Milliseconds())
 		if reqErr != nil {
