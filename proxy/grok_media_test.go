@@ -47,8 +47,8 @@ func TestGrokMediaModelClassification(t *testing.T) {
 }
 
 func TestMapGrokMediaModelForProfile(t *testing.T) {
-	if got := mapGrokMediaModelForProfile(grokImagineVideo15Model, grokMediaProfileXAI); got != grokImagineVideo15Preview {
-		t.Errorf("xai profile model = %q, want -preview", got)
+	if got := mapGrokMediaModelForProfile(grokImagineVideo15Model, grokMediaProfileXAI); got != grokImagineVideo15Model {
+		t.Errorf("xai profile model = %q, want stable 1.5", got)
 	}
 	if got := mapGrokMediaModelForProfile(grokImagineVideo15Preview, grokMediaProfileCLI); got != grokImagineVideo15Model {
 		t.Errorf("cli profile model = %q, want without -preview", got)
@@ -97,11 +97,11 @@ func TestGrokMediaProfilesForAccount(t *testing.T) {
 
 	oauth := &auth.Account{DBID: 2, UpstreamType: auth.UpstreamGrok, AccessToken: "at"}
 	profiles = grokMediaProfilesForAccount(oauth)
-	if len(profiles) != 2 || profiles[0].Kind != grokMediaProfileCLI || profiles[1].Kind != grokMediaProfileXAI {
-		t.Fatalf("oauth profiles = %+v, want cli then xai fallback", profiles)
+	if len(profiles) != 2 || profiles[0].Kind != grokMediaProfileXAI || profiles[1].Kind != grokMediaProfileCLI {
+		t.Fatalf("oauth profiles = %+v, want xai then cli fallback", profiles)
 	}
-	if profiles[1].BaseURL != auth.GrokDefaultAPIBaseURL {
-		t.Errorf("oauth fallback base = %q", profiles[1].BaseURL)
+	if profiles[0].BaseURL != auth.GrokDefaultAPIBaseURL {
+		t.Errorf("oauth primary base = %q", profiles[0].BaseURL)
 	}
 }
 
@@ -122,10 +122,19 @@ func TestBuildGrokImagesBody(t *testing.T) {
 	}
 }
 
+func testGrokVideoBody(t *testing.T, raw []byte, model, profile string) []byte {
+	t.Helper()
+	image, refs, err := grokVideoImages(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return buildGrokVideoBody(raw, model, profile, image, refs)
+}
+
 func TestBuildGrokVideoBodyProfileFieldNaming(t *testing.T) {
 	raw := []byte(`{"model":"grok-imagine-video-1.5","prompt":"waves","duration":"8","resolution":"720P","image":{"url":"https://example.com/a.png"},"reference_images":["https://example.com/b.png"],"output":{"upload_url":"https://evil.example"},"storage_options":{"x":1}}`)
 
-	cli := buildGrokVideoBody(raw, grokImagineVideo15Model, grokMediaProfileCLI)
+	cli := testGrokVideoBody(t, raw, grokImagineVideo15Model, grokMediaProfileCLI)
 	if gjson.GetBytes(cli, "image.image_url").String() == "" || gjson.GetBytes(cli, "image.url").Exists() {
 		t.Errorf("cli profile image field = %s", cli)
 	}
@@ -133,7 +142,7 @@ func TestBuildGrokVideoBodyProfileFieldNaming(t *testing.T) {
 		t.Errorf("cli profile reference field = %s", cli)
 	}
 
-	xai := buildGrokVideoBody(raw, grokImagineVideo15Preview, grokMediaProfileXAI)
+	xai := testGrokVideoBody(t, raw, grokImagineVideo15Preview, grokMediaProfileXAI)
 	if gjson.GetBytes(xai, "image.url").String() == "" || gjson.GetBytes(xai, "image.image_url").Exists() {
 		t.Errorf("xai profile image field = %s", xai)
 	}
@@ -530,8 +539,8 @@ func TestGrokVideoCreateStatusContentFlow(t *testing.T) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/videos/generations":
 			body := readUpstreamRequestBody(r)
-			// API Key 账号走 xai profile:1.5 模型名须归一成 -preview。
-			if got := gjson.GetBytes(body, "model").String(); got != grokImagineVideo15Preview {
+			// API Key 账号走 xai profile:保留正式版 1.5 模型名。
+			if got := gjson.GetBytes(body, "model").String(); got != grokImagineVideo15Model {
 				t.Errorf("upstream model = %q", got)
 			}
 			w.Header().Set("Content-Type", "application/json")
@@ -555,7 +564,7 @@ func TestGrokVideoCreateStatusContentFlow(t *testing.T) {
 	handler := newGrokMediaTestHandler(t, account)
 
 	// 1. 创建
-	ctx, rec := newGrokMediaTestContext(t, http.MethodPost, "/v1/videos/generations", []byte(`{"model":"grok-imagine-video-1.5","prompt":"waves","duration":8,"resolution":"720p"}`))
+	ctx, rec := newGrokMediaTestContext(t, http.MethodPost, "/v1/videos/generations", []byte(`{"model":"grok-imagine-video-1.5","prompt":"waves","duration":8,"resolution":"720p","generate_audio":null,"image":null,"reference_images":null,"images":null}`))
 	handler.VideosGenerations(ctx)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("create status = %d, body = %s", rec.Code, rec.Body.String())
@@ -864,5 +873,82 @@ func TestGrokMediaXAIProfileStripsCLIIdentityHeaders(t *testing.T) {
 	}
 	if seen.Get("x-grok-client-version") == "" || seen.Get("x-xai-token-auth") == "" {
 		t.Error("cli profile must keep CLI identity headers")
+	}
+}
+
+func TestGrokVideoInputCompatibility(t *testing.T) {
+	for _, tt := range []struct{ name, raw, field, want string }{
+		{"single image alias", `{"images":["https://example.com/a"]}`, "image", "https://example.com/a"},
+		{"reference list", `{"images":["https://example.com/a",{"url":"https://example.com/b"}]}`, "reference_images.1", "https://example.com/b"},
+		{"nested image", `{"image":{"image_url":{"url":"https://example.com/a"}}}`, "image", "https://example.com/a"},
+		{"nested reference", `{"reference_images":[{"image_url":{"url":"https://example.com/b"}}]}`, "reference_images.0", "https://example.com/b"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, profile := range []string{grokMediaProfileCLI, grokMediaProfileXAI} {
+				field := ".url"
+				if profile == grokMediaProfileCLI {
+					field = ".image_url"
+				}
+				body := testGrokVideoBody(t, []byte(tt.raw), grokImagineVideo15Model, profile)
+				if gjson.GetBytes(body, tt.field+field).String() != tt.want {
+					t.Errorf("%s: %s", profile, body)
+				}
+			}
+		})
+	}
+	for _, v := range []string{"true", "false"} {
+		body := testGrokVideoBody(t, []byte(`{"generate_audio":`+v+`}`), grokImagineVideo15Model, grokMediaProfileXAI)
+		if gjson.GetBytes(body, "generate_audio").Raw != v {
+			t.Errorf("lost generate_audio=%s: %s", v, body)
+		}
+	}
+	if gjson.GetBytes(testGrokVideoBody(t, []byte(`{}`), grokImagineVideo15Model, grokMediaProfileXAI), "generate_audio").Exists() {
+		t.Error("unexpected generate_audio default")
+	}
+}
+
+func TestGrokVideoRejectsInvalidInputsBeforeDispatch(t *testing.T) {
+	account := &auth.Account{DBID: 1, UpstreamType: auth.UpstreamGrok, APIKey: "xai-test"}
+	h := newGrokMediaTestHandler(t, account)
+	for _, raw := range []string{
+		`{"prompt":"waves","image":{"image_url":{}}}`,
+		`{"prompt":"waves","images":[]}`,
+		`{"prompt":"waves","images":["a",null]}`,
+		`{"prompt":"waves","images":["a"],"image":"b"}`,
+		`{"prompt":"waves","generate_audio":"false"}`,
+	} {
+		ctx, rec := newGrokMediaTestContext(t, http.MethodPost, "/v1/videos/generations", []byte(raw))
+		h.VideosGenerations(ctx)
+		if rec.Code != http.StatusBadRequest || gjson.GetBytes(rec.Body.Bytes(), "error.type").String() != "invalid_request_error" {
+			t.Fatalf("%s: %d %s", raw, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestGrokMediaPreservesCustomTargetAndBoundProfile(t *testing.T) {
+	custom := &auth.Account{DBID: 1, UpstreamType: auth.UpstreamGrok, AccessToken: "at", BaseURL: "https://example.org/v1"}
+	if profiles := grokMediaProfilesForAccount(custom); len(profiles) == 0 || profiles[0].BaseURL != custom.BaseURL {
+		t.Fatalf("custom target lost: %+v", profiles)
+	}
+	oauth := &auth.Account{DBID: 2, UpstreamType: auth.UpstreamGrok, AccessToken: "at"}
+	if profile, ok := grokMediaProfileForKind(oauth, grokMediaProfileCLI); !ok || profile.BaseURL != auth.GrokDefaultChatProxyBaseURL {
+		t.Fatalf("old job changed target: %+v", profile)
+	}
+	if got := mapGrokMediaModelForProfile(grokImagineVideo15Preview, grokMediaProfileXAI); got != grokImagineVideo15Preview {
+		t.Errorf("explicit preview changed: %s", got)
+	}
+}
+
+func TestGrokVideoNullOptionalFields(t *testing.T) {
+	for _, tc := range []struct{ input, want string }{
+		{`{"prompt":"waves","image":null,"images":null,"reference_images":null,"generate_audio":null}`, `{"prompt":"waves"}`},
+		{`{"image":null,"reference_images":null,"images":["https://example.org/a"]}`, `{"image":"https://example.org/a"}`},
+		{`{"images":null,"image":{"url":null,"image_url":{"url":"https://example.org/b"}}}`, `{"image":"https://example.org/b"}`},
+	} {
+		got := testGrokVideoBody(t, []byte(tc.input), grokImagineVideo15Model, grokMediaProfileXAI)
+		want := testGrokVideoBody(t, []byte(tc.want), grokImagineVideo15Model, grokMediaProfileXAI)
+		if string(got) != string(want) {
+			t.Fatalf("got %s want %s", got, want)
+		}
 	}
 }
